@@ -2,8 +2,6 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { URL } from 'url';
 
-// Returns an object that EXACTLY matches the DOMMetrics interface
-// so the orchestrator never reads an undefined field.
 function analyzePage(html: string, baseUrl: string) {
   const $ = cheerio.load(html);
 
@@ -18,12 +16,11 @@ function analyzePage(html: string, baseUrl: string) {
   let inlineStyleCount = 0;
   let internalLinks: string[] = [];
 
-  // SEO
   const title = $('title').first().text();
   const titleLength = title ? title.length : 0;
-  const hasMetaDescription = $('meta[name="description"]').length > 0;
+  // FIX: Explicit boolean conversion
+  const hasMetaDescription = Boolean($('meta[name="description"]').length);
 
-  // Accessibility + Headings
   $('img').each((_, el) => {
     if (!$(el).attr('alt') || $(el).attr('alt')!.trim() === '') imagesWithoutAlt++;
   });
@@ -50,14 +47,12 @@ function analyzePage(html: string, baseUrl: string) {
     lastLevel = level;
   });
 
-  // UI/UX + Performance
   const totalDomNodes = $('*').length;
   $('a, button, input, textarea, select, [onclick], [role="button"]').each(() => interactiveElementCount++);
   scriptTagCount = $('script').length;
   inlineStyleCount = $('[style]').length;
   const totalHtmlSizeKB = html.length / 1024;
 
-  // Internal links for multi-page crawl
   $('a').each((_, el) => {
     const href = $(el).attr('href');
     if (href && href.startsWith('/') && !href.startsWith('//')) {
@@ -97,14 +92,12 @@ export async function POST(request: NextRequest) {
 
     const headers = { 'User-Agent': 'ProductIntel-Bot/1.0' };
 
-    // 1. Main page
     const mainResponse = await fetch(url, { headers });
     if (!mainResponse.ok) throw new Error(`Target returned ${mainResponse.status}. Is the URL public?`);
     const mainHtml = await mainResponse.text();
     if (mainHtml.length < 100) throw new Error('Retrieved HTML is too small.');
     const mainMetrics = analyzePage(mainHtml, url);
 
-    // 2. Up to 4 internal pages
     const extraLinks = mainMetrics.internalLinks.slice(0, 4);
     const extraResults = await Promise.all(
       extraLinks.map(async (link) => {
@@ -116,22 +109,23 @@ export async function POST(request: NextRequest) {
       })
     );
 
-    // 3. Aggregate into ONE DOMMetrics-shaped object (sum numeric fields)
-    const pages = [mainMetrics, ...extraResults.filter(Boolean)];
+    // FIX: Filter out nulls and use optional chaining (?.) for safety
+    const pages = [mainMetrics, ...extraResults.filter((p): p is NonNullable<typeof p> => p !== null)];
+    
     const aggregate = {
       titleLength: mainMetrics.titleLength,
       hasMetaDescription: mainMetrics.hasMetaDescription,
-      h1Count: pages.reduce((a, p) => a + p.h1Count, 0),
-      headingHierarchyErrors: pages.reduce((a, p) => a + p.headingHierarchyErrors, 0),
-      imagesWithoutAlt: pages.reduce((a, p) => a + p.imagesWithoutAlt, 0),
-      buttonsWithoutText: pages.reduce((a, p) => a + p.buttonsWithoutText, 0),
-      inputsWithoutLabels: pages.reduce((a, p) => a + p.inputsWithoutLabels, 0),
-      totalDomNodes: pages.reduce((a, p) => a + p.totalDomNodes, 0),
-      formFieldCount: pages.reduce((a, p) => a + p.formFieldCount, 0),
-      interactiveElementCount: pages.reduce((a, p) => a + p.interactiveElementCount, 0),
-      scriptTagCount: pages.reduce((a, p) => a + p.scriptTagCount, 0),
-      inlineStyleCount: pages.reduce((a, p) => a + p.inlineStyleCount, 0),
-      totalHtmlSizeKB: pages.reduce((a, p) => a + p.totalHtmlSizeKB, 0),
+      h1Count: pages.reduce((a, p) => a + (p?.h1Count || 0), 0),
+      headingHierarchyErrors: pages.reduce((a, p) => a + (p?.headingHierarchyErrors || 0), 0),
+      imagesWithoutAlt: pages.reduce((a, p) => a + (p?.imagesWithoutAlt || 0), 0),
+      buttonsWithoutText: pages.reduce((a, p) => a + (p?.buttonsWithoutText || 0), 0),
+      inputsWithoutLabels: pages.reduce((a, p) => a + (p?.inputsWithoutLabels || 0), 0),
+      totalDomNodes: pages.reduce((a, p) => a + (p?.totalDomNodes || 0), 0),
+      formFieldCount: pages.reduce((a, p) => a + (p?.formFieldCount || 0), 0),
+      interactiveElementCount: pages.reduce((a, p) => a + (p?.interactiveElementCount || 0), 0),
+      scriptTagCount: pages.reduce((a, p) => a + (p?.scriptTagCount || 0), 0),
+      inlineStyleCount: pages.reduce((a, p) => a + (p?.inlineStyleCount || 0), 0),
+      totalHtmlSizeKB: pages.reduce((a, p) => a + (p?.totalHtmlSizeKB || 0), 0),
     };
 
     return NextResponse.json({ pagesCrawled: pages.length, metrics: aggregate });

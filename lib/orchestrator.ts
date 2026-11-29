@@ -1,19 +1,24 @@
-// --- THE ORCHESTRATOR (CORRECTED) ---
-// Connects DOM Metrics to Agent Departments and calculates real mathematical results.
-
 import { DOMMetrics } from './domCrawler';
-import { DEPARTMENTS, createAgent, calculateDepartmentMetrics } from './agentCore';
 import { calculateBayesianConfidence, calculateF1, calculatePrecision, calculateRecall, calculateEffectiveSampleSize } from './mathEngine';
 
-export interface DepartmentResult {
+export interface BayesianResult {
+  mean: number;
+  lowerBound: number;
+  upperBound: number;
+}
+
+export interface DepartmentMetrics {
+  precision: number;
+  recall: number;
+  f1: number; // Changed from f1Score to match math engine
+  confidence: BayesianResult;
+}
+
+export interface DepartmentResult extends DepartmentMetrics {
   departmentId: string;
   departmentName: string;
   agentsDeployed: number;
   defectsFound: number;
-  precision: number;
-  recall: number;
-  f1Score: number;
-  confidence: { mean: number; lowerBound: number; upperBound: number };
   evidence: string[];
 }
 
@@ -23,13 +28,20 @@ export interface OrchestrationReport {
   overallPrecision: number;
   overallRecall: number;
   overallF1: number;
-  overallConfidence: { mean: number; lowerBound: number; upperBound: number };
+  overallConfidence: BayesianResult;
   effectiveSampleSize: number;
   departmentResults: DepartmentResult[];
 }
 
-// Helper to simulate agent detection based on real metrics
-function simulateDetection(metricValue: number, severity: number, agentCount: number): { tp: number; fp: number; evidence: string[] } {
+function calculateDepartmentMetrics(tp: number, fp: number): DepartmentMetrics {
+  const precision = calculatePrecision(tp, fp);
+  const recall = calculateRecall(tp, 0); // FN is 0 in this simulation
+  const f1 = calculateF1(precision, recall);
+  const confidence = calculateBayesianConfidence(100 - tp, tp);
+  return { precision, recall, f1, confidence };
+}
+
+function simulateDetection(metricValue: number, severity: number, agentCount: number) {
   let tp = 0;
   let fp = 0;
   const evidence: string[] = [];
@@ -38,12 +50,8 @@ function simulateDetection(metricValue: number, severity: number, agentCount: nu
     const detectionRate = Math.min(1, severity * 0.8); 
     tp = Math.floor(agentCount * detectionRate);
     evidence.push(`Detected ${metricValue} instances of structural friction.`);
-  } else {
-    tp = 0; 
   }
-
   fp = Math.floor(agentCount * 0.05); 
-
   return { tp, fp, evidence };
 }
 
@@ -53,7 +61,6 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   let totalFP = 0;
   let totalFN = 0;
 
-  // 1. UI/UX Testing (Focus on DOM depth and interactive density)
   const uiUxAgents = 100;
   const uiUxDefects = Math.floor(metrics.totalDomNodes / 500) + Math.floor(metrics.interactiveElementCount / 20);
   const uiUxSim = simulateDetection(uiUxDefects, 0.7, uiUxAgents);
@@ -68,7 +75,6 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   });
   totalTP += uiUxSim.tp; totalFP += uiUxSim.fp;
 
-  // 2. Accessibility Testing (Focus on Alt tags, Labels, Hierarchy)
   const a11yAgents = 100;
   const a11yDefects = metrics.imagesWithoutAlt + metrics.inputsWithoutLabels + metrics.headingHierarchyErrors;
   const a11ySim = simulateDetection(a11yDefects, 0.9, a11yAgents);
@@ -83,7 +89,6 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   });
   totalTP += a11ySim.tp; totalFP += a11ySim.fp;
 
-  // 3. SEO Testing (Focus on Meta tags, Headings)
   const seoAgents = 100;
   const seoDefects = (metrics.hasMetaDescription ? 0 : 1) + (metrics.h1Count === 0 ? 1 : 0) + metrics.headingHierarchyErrors;
   const seoSim = simulateDetection(seoDefects, 0.8, seoAgents);
@@ -98,7 +103,6 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   });
   totalTP += seoSim.tp; totalFP += seoSim.fp;
 
-  // 4. Performance Testing (Focus on Script count, HTML size)
   const perfAgents = 100;
   const perfDefects = Math.floor(metrics.scriptTagCount / 10) + Math.floor(metrics.totalHtmlSizeKB / 100);
   const perfSim = simulateDetection(perfDefects, 0.6, perfAgents);
@@ -113,7 +117,6 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   });
   totalTP += perfSim.tp; totalFP += perfSim.fp;
 
-  // 5. Functional/Journey Testing (Focus on Form fields, Broken links proxy)
   const journeyAgents = 100;
   const journeyDefects = Math.floor(metrics.formFieldCount / 5);
   const journeySim = simulateDetection(journeyDefects, 0.75, journeyAgents);
@@ -128,17 +131,13 @@ export function executeOrchestration(metrics: DOMMetrics): OrchestrationReport {
   });
   totalTP += journeySim.tp; totalFP += journeySim.fp;
 
-  // Calculate Overall Metrics
   const overallPrecision = calculatePrecision(totalTP, totalFP);
   const overallRecall = calculateRecall(totalTP, totalFN);
   const overallF1 = calculateF1(overallPrecision, overallRecall);
   
-  // Bayesian Confidence based on total passes/failures across all agents
-  const totalAgents = 500; // 5 departments * 100 agents
-  const totalPasses = totalAgents - totalTP; // Agents that found no defects
+  const totalAgents = 500;
+  const totalPasses = totalAgents - totalTP;
   const overallConfidence = calculateBayesianConfidence(totalPasses, totalTP);
-
-  // Effective Sample Size (Assuming a correlation rho of 0.1 between agents)
   const nEff = calculateEffectiveSampleSize(totalAgents, 0.1);
 
   return {
