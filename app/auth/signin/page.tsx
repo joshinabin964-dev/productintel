@@ -5,14 +5,16 @@ import { useState, useEffect } from 'react';
 import { useRouter } from 'next/navigation';
 import { supabase } from '../../../lib/supabaseClient';
 
-export default function SignIn() {
+export default function SignUp() {
+  const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [workspace, setWorkspace] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const router = useRouter();
 
-  // 🔥 AUTH GUARD: If user is already signed in, redirect to dashboard
+  // Auth Guard
   useEffect(() => {
     const checkAuth = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -27,6 +29,7 @@ export default function SignIn() {
     const { error } = await supabase.auth.signInWithOAuth({
       provider: 'google',
       options: {
+        // 🔥 DYNAMIC REDIRECT: Works on localhost AND Vercel automatically
         redirectTo: `${window.location.origin}/dashboard/overview`,
       },
     });
@@ -38,9 +41,12 @@ export default function SignIn() {
     setError('');
     setLoading(true);
 
-    const { error } = await supabase.auth.signInWithPassword({
+    const { data, error } = await supabase.auth.signUp({
       email,
       password,
+      options: {
+        data: { name, workspace },
+      },
     });
 
     if (error) {
@@ -49,36 +55,36 @@ export default function SignIn() {
       return;
     }
 
-    router.push('/dashboard/overview');
+    if (data.user) {
+      localStorage.setItem('pi_session', JSON.stringify({ 
+        email: data.user.email, name, workspace 
+      }));
+      router.push('/onboarding');
+    }
   };
 
   return (
     <div className="min-h-screen bg-white flex">
-      {/* Left Panel - Branding */}
       <div className="hidden lg:flex w-1/2 bg-slate-50 border-r border-slate-200 p-12 flex-col justify-between">
         <div className="flex items-center gap-2">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-blue-600 flex items-center justify-center font-bold text-white text-sm">PI</div>
           <span className="font-semibold text-slate-900">ProductIntel</span>
         </div>
         <div>
-          <h2 className="text-3xl font-bold text-slate-900 mb-4">Welcome back.</h2>
-          <p className="text-slate-600">Continue understanding your users with evidence-based intelligence.</p>
+          <h2 className="text-3xl font-bold text-slate-900 mb-4">Start understanding your users today.</h2>
+          <p className="text-slate-600">Free forever for up to 1,000 monthly tracked users. No credit card required.</p>
         </div>
         <div className="text-xs text-slate-500">© 2026 ProductIntel</div>
       </div>
-
-      {/* Right Panel - Form */}
       <div className="flex-1 flex items-center justify-center p-8">
         <div className="w-full max-w-md">
           <Link href="/" className="inline-flex items-center gap-2 text-sm text-slate-600 hover:text-slate-900 mb-8">
             <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 19l-7-7 7-7"/></svg>
             Back to home
           </Link>
-          
-          <h1 className="text-2xl font-bold text-slate-900 mb-2">Sign in to your account</h1>
-          <p className="text-slate-600 mb-8">Enter your credentials to access your workspace.</p>
-          
-          {/* Google Sign In Button */}
+          <h1 className="text-2xl font-bold text-slate-900 mb-2">Create your account</h1>
+          <p className="text-slate-600 mb-8">Start your free workspace in under a minute.</p>
+
           <button 
             onClick={handleGoogleSignIn}
             className="w-full flex items-center justify-center gap-3 bg-white hover:bg-slate-50 text-slate-700 font-medium py-2.5 rounded-lg border border-slate-200 transition mb-6"
@@ -92,7 +98,6 @@ export default function SignIn() {
             Continue with Google
           </button>
 
-          {/* Divider */}
           <div className="relative mb-6">
             <div className="absolute inset-0 flex items-center"><div className="w-full border-t border-slate-200"></div></div>
             <div className="relative flex justify-center text-xs uppercase"><span className="bg-white px-2 text-slate-500">Or continue with email</span></div>
@@ -100,49 +105,28 @@ export default function SignIn() {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-sm font-medium text-slate-700 mb-1.5">Work email</label>
-              <input 
-                type="email" 
-                required 
-                value={email} 
-                onChange={(e) => setEmail(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" 
-                placeholder="jane@company.com" 
-              />
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Full name</label>
+              <input type="text" required value={name} onChange={(e) => setName(e.target.value)} className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" placeholder="Jane Doe" />
             </div>
-            
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Work email</label>
+              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" placeholder="jane@company.com" />
+            </div>
+            <div>
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">Workspace name</label>
+              <input type="text" required value={workspace} onChange={(e) => setWorkspace(e.target.value)} className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" placeholder="Acme Inc" />
+            </div>
             <div>
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Password</label>
-              <input 
-                type="password" 
-                required 
-                value={password} 
-                onChange={(e) => setPassword(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" 
-                placeholder="Enter your password" 
-              />
+              <input type="password" required minLength={6} value={password} onChange={(e) => setPassword(e.target.value)} className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition" placeholder="Min 6 characters" />
             </div>
-
-            {error && (
-              <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg p-3">
-                {error}
-              </div>
-            )}
-
-            <button 
-              type="submit" 
-              disabled={loading} 
-              className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-2.5 rounded-lg transition disabled:opacity-50"
-            >
-              {loading ? 'Signing in...' : 'Sign in'}
+            {error && <div className="text-sm text-red-600 bg-red-50 border border-red-100 rounded-lg p-3">{error}</div>}
+            <button type="submit" disabled={loading} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-2.5 rounded-lg transition disabled:opacity-50">
+              {loading ? 'Creating account...' : 'Create account'}
             </button>
           </form>
-
           <p className="text-sm text-slate-600 mt-6 text-center">
-            Don't have an account?{' '}
-            <Link href="/auth/signup" className="text-indigo-600 font-medium hover:underline">
-              Create account
-            </Link>
+            Already have an account? <Link href="/auth/signin" className="text-indigo-600 font-medium hover:underline">Sign in</Link>
           </p>
         </div>
       </div>
