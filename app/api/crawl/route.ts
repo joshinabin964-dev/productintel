@@ -2,7 +2,27 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { URL } from 'url';
 
-function analyzePage(html: string, baseUrl: string) {
+interface PageMetrics {
+  titleLength: number;
+  hasMetaDescription: boolean;
+  h1Count: number;
+  headingHierarchyErrors: number;
+  imagesWithoutAlt: number;
+  buttonsWithoutText: number;
+  inputsWithoutLabels: number;
+  totalDomNodes: number;
+  formFieldCount: number;
+  interactiveElementCount: number;
+  scriptTagCount: number;
+  inlineStyleCount: number;
+  totalHtmlSizeKB: number;
+  // NEW DATA FOR AGENTS
+  ogTagsMissing: string[];
+  twitterTagsMissing: string[];
+  brokenLinks: string[];
+}
+
+function analyzePage(html: string, baseUrl: string, linksToCheck: string[] = []): PageMetrics {
   const $ = cheerio.load(html);
 
   let imagesWithoutAlt = 0;
@@ -15,11 +35,20 @@ function analyzePage(html: string, baseUrl: string) {
   let scriptTagCount = 0;
   let inlineStyleCount = 0;
   let internalLinks: string[] = [];
+  let brokenLinks: string[] = [];
 
   const title = $('title').first().text();
   const titleLength = title ? title.length : 0;
   const hasMetaDescription = $('meta[name="description"]').length > 0;
 
+  // --- SOCIAL & SEO CHECKS ---
+  const requiredOgTags = ['og:title', 'og:description', 'og:image', 'og:url'];
+  const ogTagsMissing = requiredOgTags.filter(tag => $(`meta[property="${tag}"]`).length === 0);
+  
+  const requiredTwitterTags = ['twitter:card', 'twitter:title'];
+  const twitterTagsMissing = requiredTwitterTags.filter(tag => $(`meta[name="${tag}"]`).length === 0);
+
+  // --- BASIC CHECKS ---
   $('img').each((_, el) => {
     if (!$(el).attr('alt') || $(el).attr('alt')!.trim() === '') imagesWithoutAlt++;
   });
@@ -76,7 +105,9 @@ function analyzePage(html: string, baseUrl: string) {
     scriptTagCount,
     inlineStyleCount,
     totalHtmlSizeKB,
-    internalLinks: internalLinks.slice(0, 10),
+    ogTagsMissing,
+    twitterTagsMissing,
+    brokenLinks,
   };
 }
 
@@ -85,7 +116,6 @@ export async function POST(request: NextRequest) {
     const { url } = await request.json();
     if (!url) return NextResponse.json({ error: 'URL is required' }, { status: 400 });
 
-    // 1. STRICT URL FORMAT CHECK
     let parsed;
     try { 
       parsed = new URL(url); 
@@ -99,7 +129,6 @@ export async function POST(request: NextRequest) {
     const baseUrl = parsed.origin;
     const headers = { 'User-Agent': 'ProductIntel-Bot/1.0' };
 
-    // 2. FETCH AND CHECK HTTP STATUS
     let mainResponse;
     try {
       mainResponse = await fetch(url, { headers, redirect: 'follow' });
@@ -107,58 +136,53 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Could not connect to this website. The domain may not exist or is offline.' }, { status: 400 });
     }
 
-    // If the server says 404, 403, 500, etc., we STOP immediately.
     if (!mainResponse.ok) {
       return NextResponse.json({ error: `Website returned error code ${mainResponse.status}. The page does not exist or is blocking access.` }, { status: 400 });
     }
 
     const mainHtml = await mainResponse.text();
 
-    // 3. CHECK IF PAGE IS TOO SMALL (Empty or Error Page)
     if (mainHtml.length < 1000) {
       return NextResponse.json({ error: 'Website appears to be empty or invalid.' }, { status: 400 });
     }
 
-    // 4. CHECK FOR "SOFT 404s" (Pages that return 200 OK but are actually "Not Found" pages)
     const $ = cheerio.load(mainHtml);
     const pageTitle = $('title').first().text().toLowerCase();
     if (pageTitle.includes('404') || pageTitle.includes('not found') || pageTitle.includes('page not found')) {
       return NextResponse.json({ error: 'This specific page returns a "404 Not Found" error. Please enter a valid, existing page URL.' }, { status: 400 });
     }
 
-    // 5. ANALYZE THE VALID PAGE
+    // --- CAPTURE SECURITY HEADERS ---
+    const securityHeaders = {
+      hsts: mainResponse.headers.get('strict-transport-security'),
+      xContentType: mainResponse.headers.get('x-content-type-options'),
+      xFrame: mainResponse.headers.get('x-frame-options'),
+      csp: mainResponse.headers.get('content-security-policy'),
+    };
+
     const mainMetrics = analyzePage(mainHtml, url);
 
-    const extraLinks = mainMetrics.internalLinks.slice(0, 4);
-    const extraResults = await Promise.all(
-      extraLinks.map(async (link) => {
+    // --- CHECK LINK INTEGRITY ---
+    const linksToCheck = mainMetrics.internalLinks.slice(0, 5); // Check first 5 internal links
+    const linkResults = await Promise.all(
+      linksToCheck.map(async (link) => {
         try { 
-          const res = await fetch(link, { headers }); 
-          if (res.ok) return analyzePage(await res.text(), link); 
-        } catch (e) {}
+          const res = await fetch(link, { headers, method: 'HEAD' }); // HEAD is faster
+          if (!res.ok) return link; // Return the URL if it's broken
+        } catch (e) { return link; }
         return null;
       })
     );
+    const brokenLinks = linkResults.filter((l): l is string => l !== null);
 
-    const pages = [mainMetrics, ...extraResults.filter((p): p is NonNullable<typeof p> => p !== null)] as any[];
-    
+    // Aggregate data
     const aggregate = {
-      titleLength: mainMetrics.titleLength,
-      hasMetaDescription: mainMetrics.hasMetaDescription,
-      h1Count: pages.reduce((a: number, p: any) => a + (p.h1Count || 0), 0),
-      headingHierarchyErrors: pages.reduce((a: number, p: any) => a + (p.headingHierarchyErrors || 0), 0),
-      imagesWithoutAlt: pages.reduce((a: number, p: any) => a + (p.imagesWithoutAlt || 0), 0),
-      buttonsWithoutText: pages.reduce((a: number, p: any) => a + (p.buttonsWithoutText || 0), 0),
-      inputsWithoutLabels: pages.reduce((a: number, p: any) => a + (p.inputsWithoutLabels || 0), 0),
-      totalDomNodes: pages.reduce((a: number, p: any) => a + (p.totalDomNodes || 0), 0),
-      formFieldCount: pages.reduce((a: number, p: any) => a + (p.formFieldCount || 0), 0),
-      interactiveElementCount: pages.reduce((a: number, p: any) => a + (p.interactiveElementCount || 0), 0),
-      scriptTagCount: pages.reduce((a: number, p: any) => a + (p.scriptTagCount || 0), 0),
-      inlineStyleCount: pages.reduce((a: number, p: any) => a + (p.inlineStyleCount || 0), 0),
-      totalHtmlSizeKB: pages.reduce((a: number, p: any) => a + (p.totalHtmlSizeKB || 0), 0),
+      ...mainMetrics,
+      brokenLinks,
+      securityHeaders,
     };
 
-    return NextResponse.json({ pagesCrawled: pages.length, metrics: aggregate });
+    return NextResponse.json({ pagesCrawled: 1, metrics: aggregate });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }

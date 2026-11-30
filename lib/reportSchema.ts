@@ -1,7 +1,7 @@
 // The 4 levels of severity based on your spec
 export type Severity = 'Critical' | 'Major' | 'Minor' | 'Informational';
 
-// The 10 Departments from your spec
+// The 12 Departments from your spec
 export type Department = 
   | 'Functional' 
   | 'UI/UX' 
@@ -12,7 +12,9 @@ export type Department =
   | 'Database & Data' 
   | 'User Journey' 
   | 'Content & SEO' 
-  | 'Verification';
+  | 'Verification'
+  | 'Security'
+  | 'Maintainability';
 
 // The exact shape of a single finding/defect
 export interface Issue {
