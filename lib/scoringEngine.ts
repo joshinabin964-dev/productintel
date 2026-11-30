@@ -1,46 +1,28 @@
 import { Issue, ScoringSummary } from './reportSchema';
 
-export function calculateReportScore(issues: Issue[]): ScoringSummary {
-  let score = 100;
-  let critical = 0;
-  let major = 0;
-  let minor = 0;
-  let info = 0;
-
-  // 1. Calculate deductions based on severity
+export function calculateReportScore(issues: Issue[], totalChecksPerformed: number): ScoringSummary {
+  // 1. Calculate Pass Rate
+  const passedChecks = Math.max(0, totalChecksPerformed - issues.length);
+  const rawScore = totalChecksPerformed > 0 ? (passedChecks / totalChecksPerformed) * 100 : 0;
+  
+  // 2. Count Severities
+  let critical = 0, major = 0, minor = 0, info = 0;
   issues.forEach(issue => {
-    switch (issue.severity) {
-      case 'Critical':
-        score -= 5;
-        critical++;
-        break;
-      case 'Major':
-        score -= 2;
-        major++;
-        break;
-      case 'Minor':
-        score -= 0.5;
-        minor++;
-        break;
-      case 'Informational':
-        info++;
-        break;
-    }
+    if (issue.severity === 'Critical') critical++;
+    if (issue.severity === 'Major') major++;
+    if (issue.severity === 'Minor') minor++;
+    if (issue.severity === 'Informational') info++;
   });
 
-  // 2. Clamp the score between 0 and 100
-  score = Math.max(0, Math.min(100, score));
-
-  // 3. Determine the Quality Classification
+  // 3. Determine Classification
   let classification: ScoringSummary['classification'] = 'Excellent';
-  if (score < 40) classification = 'Critical';
-  else if (score < 65) classification = 'Poor';
-  else if (score < 80) classification = 'Average';
-  else if (score < 90) classification = 'Good';
+  if (rawScore < 40) classification = 'Critical';
+  else if (rawScore < 65) classification = 'Poor';
+  else if (rawScore < 80) classification = 'Average';
+  else if (rawScore < 90) classification = 'Good';
 
-  // 4. Return the structured summary
   return {
-    overallScore: Math.round(score * 10) / 10, // Keep 1 decimal place
+    overallScore: Math.round(rawScore * 10) / 10,
     classification,
     totalIssues: issues.length,
     criticalCount: critical,

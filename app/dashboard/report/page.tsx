@@ -21,29 +21,34 @@ const CLASSIFICATION_COLORS = {
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
+// The agent performs exactly 6 checks. This is our denominator.
+const TOTAL_CHECKS_PERFORMED = 6; 
+
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [issues, setIssues] = useState<Issue[]>([]);
   const [error, setError] = useState('');
+  const [hasRun, setHasRun] = useState(false);
 
-  const scoreData = calculateReportScore(issues);
+  // 🔥 REAL MATH: Pass the total checks to the engine
+  const scoreData = calculateReportScore(issues, TOTAL_CHECKS_PERFORMED);
+  const passedTests = Math.max(0, TOTAL_CHECKS_PERFORMED - issues.length);
 
   const chartData = [
-    { name: 'Passed', value: Math.max(0, 150 - issues.length), color: '#10b981' },
+    { name: 'Passed', value: passedTests, color: '#10b981' },
     { name: 'Failed', value: issues.length, color: '#ef4444' },
-    { name: 'Blocked', value: 0, color: '#6b7280' },
-    { name: 'Inconclusive', value: 0, color: '#f59e0b' },
   ];
 
   const totalTests = chartData.reduce((acc, curr) => acc + curr.value, 0);
-  const passRate = totalTests > 0 ? ((chartData[0].value / totalTests) * 100).toFixed(1) : '0.0';
+  const passRate = totalTests > 0 ? ((passedTests / totalTests) * 100).toFixed(1) : '0.0';
 
   const runAudit = async () => {
     if (!url) return;
     setLoading(true);
     setError('');
     setIssues([]);
+    setHasRun(false);
 
     try {
       const res = await fetch('/api/crawl', {
@@ -51,12 +56,19 @@ export default function ReportDashboard() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url }),
       });
+      
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Crawl failed');
+      
+      // 🔥 STRICT VALIDATION: If the crawl failed or returned garbage, stop.
+      if (!res.ok) throw new Error(data.error || 'Crawl failed.');
+      if (!data.metrics || data.metrics.titleLength === undefined) {
+        throw new Error('Target returned invalid data. The site may be blocking bots or the URL is incorrect.');
+      }
 
-      // 🔥 RUN THE REAL AGENT 🔥
+      // Run the real agent
       const generatedIssues = runSeoAccessibilityAgent(data.metrics, url);
       setIssues(generatedIssues);
+      setHasRun(true);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -89,8 +101,8 @@ export default function ReportDashboard() {
         {error && <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>}
       </div>
 
-      {/* Show results only if we have issues or a score */}
-      {issues.length > 0 && (
+      {/* Show results only if audit has run */}
+      {hasRun && (
         <>
           {/* SECTION 2: OVERALL SCORE */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -105,9 +117,10 @@ export default function ReportDashboard() {
             <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">AI Executive Summary</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
-                The audit identified <strong>{scoreData.totalIssues} issues</strong> across SEO and Accessibility. 
+                The audit performed <strong>{TOTAL_CHECKS_PERFORMED} strict checks</strong> on the target URL. 
+                It found <strong>{scoreData.totalIssues} failures</strong>. 
                 {scoreData.criticalCount > 0 && ` There are ${scoreData.criticalCount} critical defects requiring immediate attention.`} 
-                Addressing these will improve search visibility and compliance.
+                {scoreData.overallScore < 50 && ' This site is currently failing basic standards.'}
               </p>
             </div>
           </div>
@@ -129,7 +142,7 @@ export default function ReportDashboard() {
               <div className="space-y-4">
                 <div className="grid grid-cols-2 gap-4">
                   <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
-                    <div className="text-xs text-slate-500 uppercase font-bold">Total Tests</div>
+                    <div className="text-xs text-slate-500 uppercase font-bold">Total Checks</div>
                     <div className="text-2xl font-bold text-slate-900">{totalTests}</div>
                   </div>
                   <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
@@ -175,29 +188,33 @@ export default function ReportDashboard() {
             </div>
           </div>
 
-          {/* SECTIONS 6, 7, 8: ACTUAL ISSUES LIST */}
+          {/* DETAILED FINDINGS */}
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <h3 className="text-lg font-semibold text-slate-900 mb-4">Detailed Findings</h3>
-            <div className="space-y-3">
-              {issues.map((issue) => (
-                <div key={issue.id} className="border border-slate-100 rounded-lg p-4 hover:bg-slate-50 transition">
-                  <div className="flex items-start justify-between mb-2">
-                    <div className="flex items-center gap-3">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white`} style={{ backgroundColor: COLORS[issue.severity] }}>
-                        {issue.severity}
-                      </span>
-                      <h4 className="font-semibold text-slate-900">{issue.title}</h4>
+            {issues.length === 0 ? (
+              <div className="text-center py-8 text-slate-500">No issues found. The site passed all 6 checks.</div>
+            ) : (
+              <div className="space-y-3">
+                {issues.map((issue) => (
+                  <div key={issue.id} className="border border-slate-100 rounded-lg p-4 hover:bg-slate-50 transition">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center gap-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white`} style={{ backgroundColor: COLORS[issue.severity] }}>
+                          {issue.severity}
+                        </span>
+                        <h4 className="font-semibold text-slate-900">{issue.title}</h4>
+                      </div>
+                      <span className="text-xs text-slate-500">{issue.department}</span>
                     </div>
-                    <span className="text-xs text-slate-500">{issue.department}</span>
+                    <p className="text-sm text-slate-600 mb-2">{issue.description}</p>
+                    <div className="flex gap-4 text-xs text-slate-500">
+                      <span><strong>Evidence:</strong> {issue.evidence}</span>
+                      {issue.recommendedFix && <span><strong>Fix:</strong> {issue.recommendedFix}</span>}
+                    </div>
                   </div>
-                  <p className="text-sm text-slate-600 mb-2">{issue.description}</p>
-                  <div className="flex gap-4 text-xs text-slate-500">
-                    <span><strong>Evidence:</strong> {issue.evidence}</span>
-                    {issue.recommendedFix && <span><strong>Fix:</strong> {issue.recommendedFix}</span>}
-                  </div>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </>
       )}
