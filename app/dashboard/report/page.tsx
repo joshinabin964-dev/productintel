@@ -5,6 +5,8 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip } from 'recharts';
 import { calculateReportScore } from '../../../lib/scoringEngine';
 import { Issue } from '../../../lib/reportSchema';
 import { runSeoAccessibilityAgent } from '../../../lib/agents/seoAccessibilityAgent';
+import { runPerformanceAgent } from '../../../lib/agents/performanceAgent';
+import { runMaintainabilityAgent } from '../../../lib/agents/maintainabilityAgent';
 
 const COLORS = {
   Critical: '#ef4444',
@@ -21,8 +23,8 @@ const CLASSIFICATION_COLORS = {
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
-// The agent performs exactly 6 checks. This is our denominator.
-const TOTAL_CHECKS_PERFORMED = 6; 
+// The agents perform exactly 12 checks combined. This is our denominator.
+const TOTAL_CHECKS_PERFORMED = 12; 
 
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
@@ -65,9 +67,12 @@ export default function ReportDashboard() {
         throw new Error('Target returned invalid data. The site may be blocking bots or the URL is incorrect.');
       }
 
-      // Run the real agent
-      const generatedIssues = runSeoAccessibilityAgent(data.metrics, url);
-      setIssues(generatedIssues);
+      // Run all 3 real agents
+      const seoIssues = runSeoAccessibilityAgent(data.metrics, url);
+      const perfIssues = runPerformanceAgent(data.metrics, url);
+      const maintIssues = runMaintainabilityAgent(data.metrics, url);
+      
+      setIssues([...seoIssues, ...perfIssues, ...maintIssues]);
       setHasRun(true);
     } catch (err: any) {
       setError(err.message);
@@ -192,7 +197,7 @@ export default function ReportDashboard() {
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <h3 className="text-lg font-semibold text-slate-900 mb-4">Detailed Findings</h3>
             {issues.length === 0 ? (
-              <div className="text-center py-8 text-slate-500">No issues found. The site passed all 6 checks.</div>
+              <div className="text-center py-8 text-slate-500">No issues found. The site passed all 12 checks.</div>
             ) : (
               <div className="space-y-3">
                 {issues.map((issue) => (
