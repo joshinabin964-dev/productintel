@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabaseClient';
+import TrackingScript from '../../components/TrackingScript';
 
 const navItems = [
   { id: 'overview', label: 'Overview', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
@@ -30,7 +31,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   useEffect(() => {
     const checkAuth = async () => {
-      // 1. Check Supabase Auth
       const { data: { user } } = await supabase.auth.getUser();
       
       if (!user) {
@@ -38,14 +38,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         return;
       }
 
-      // 2. Fetch Profile Data from Supabase
       const { data: profile } = await supabase
         .from('profiles')
         .select('name, workspace')
         .eq('id', user.id)
         .single();
 
-      // 3. Fetch Onboarding Data
       const { data: onboardData } = await supabase
         .from('onboarding')
         .select('product_url, objectives')
@@ -145,7 +143,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
               <span className="absolute top-1.5 right-1.5 w-2 h-2 bg-red-500 rounded-full" />
             </button>
             
-            {/* Premium Profile Dropdown */}
             <div className="relative">
               <button onClick={() => setProfileOpen(!profileOpen)} className="w-8 h-8 rounded-full bg-gradient-to-br from-indigo-500 to-blue-500 flex items-center justify-center text-white text-xs font-semibold hover:ring-2 hover:ring-indigo-200 transition">
                 {session.name?.[0]?.toUpperCase() || 'U'}
@@ -172,8 +169,12 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
             </div>
           </div>
         </header>
+        
         <main className="flex-1 overflow-y-auto">{children}</main>
       </div>
+
+      {/* 🔥 REAL TRACKING SDK INJECTED HERE 🔥 */}
+      <TrackingScript />
     </div>
   );
 }
