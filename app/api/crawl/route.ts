@@ -35,6 +35,9 @@ interface PageMetrics {
   lighthouseScore: number;
   axeViolations: LighthouseViolation[];
   coreWebVitals: { lcp: number; cls: number; inp: number };
+  // 🔥 NEW: SKIMMING PERSONA DATA
+  totalWordCount: number;
+  subheadingCount: number;
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -81,6 +84,10 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     lastLevel = level;
   });
 
+  // 🔥 SKIMMING PERSONA: count words + subheadings (h2-h6)
+  const totalWordCount = bodyText.split(/\s+/).filter(Boolean).length;
+  const subheadingCount = $('h2, h3, h4, h5, h6').length;
+
   const totalDomNodes = $('*').length;
   $('a, button, input, textarea, select, [onclick], [role="button"]').each(() => interactiveElementCount++);
   scriptTagCount = $('script').length;
@@ -118,7 +125,9 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, 
     trackerCount, hasCookieBanner, exposedEmails,
     // Placeholders for real tools
-    lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 }
+    lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 },
+    // 🔥 NEW: skimming data
+    totalWordCount, subheadingCount
   };
 }
 
@@ -173,10 +182,8 @@ export async function POST(request: NextRequest) {
         const psData = await psResponse.json();
         const lighthouse = psData.lighthouseResult;
         
-        // 1. Real Lighthouse Score
         mainMetrics.lighthouseScore = Math.round(lighthouse.categories.accessibility.score * 100);
         
-        // 2. Real axe-core Violations (The "Confirmed Bugs" from Rule 5)
         const axeAudits = [
           'color-contrast', 'image-alt', 'label', 'link-name', 'list', 
           'listitem', 'meta-viewport', 'document-title', 'html-has-lang'
@@ -186,7 +193,6 @@ export async function POST(request: NextRequest) {
           .filter(auditId => lighthouse.audits[auditId] && lighthouse.audits[auditId].score === 0)
           .map(auditId => {
             const audit = lighthouse.audits[auditId];
-            // Extract the exact CSS selector of the broken element (Rule 4)
             const selector = audit.details?.items?.[0]?.node?.selector || 'Unknown element';
             return {
               id: auditId,
@@ -197,7 +203,6 @@ export async function POST(request: NextRequest) {
             };
           });
 
-        // 3. Real Core Web Vitals
         const metrics = lighthouse.audits;
         mainMetrics.coreWebVitals = {
           lcp: metrics['largest-contentful-paint']?.numericValue || 0,

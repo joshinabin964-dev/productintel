@@ -13,6 +13,7 @@ import { runLinkAgent } from '../../../lib/agents/linkAgent';
 import { runPrivacyAgent } from '../../../lib/agents/privacyAgent';
 import { runAxeCoreAgent } from '../../../lib/agents/axeCoreAgent';
 import { runImpatientPersonaAgent } from '../../../lib/agents/impatientPersonaAgent';
+import { runSkimmingPersonaAgent } from '../../../lib/agents/skimmingPersonaAgent';
 
 const COLORS = { Critical: '#ef4444', Major: '#f97316', Minor: '#eab308', Informational: '#3b82f6' };
 const CLASSIFICATION_COLORS = {
@@ -21,8 +22,8 @@ const CLASSIFICATION_COLORS = {
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
-// 25 previous checks + 2 Impatient Shopper checks = 27 total
-const TOTAL_CHECKS_PERFORMED = 27; 
+// 27 previous checks + 2 Skimming Persona checks = 29 total
+const TOTAL_CHECKS_PERFORMED = 29; 
 
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
@@ -65,9 +66,10 @@ export default function ReportDashboard() {
       const link = runLinkAgent(data.metrics.brokenLinks || [], url);
       const privacy = runPrivacyAgent(data.metrics, url); 
       const axeIssues = runAxeCoreAgent(data.metrics, url); 
-      const impatientIssues = runImpatientPersonaAgent(data.metrics, url); // 🔥 PERSONA 2
+      const impatientIssues = runImpatientPersonaAgent(data.metrics, url);
+      const skimmingIssues = runSkimmingPersonaAgent(data.metrics, url); // 🔥 PERSONA 3
       
-      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues, ...impatientIssues]);
+      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues, ...impatientIssues, ...skimmingIssues]);
       setHasRun(true);
     } catch (err: any) { setError(err.message); } finally { setLoading(false); }
   };
