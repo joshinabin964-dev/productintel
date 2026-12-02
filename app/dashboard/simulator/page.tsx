@@ -1,18 +1,47 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
 export default function SimulatorPage() {
   const [visitors, setVisitors] = useState(1000);
   const [conversionRate, setConversionRate] = useState(5);
+  const [productUrl, setProductUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
 
+  // 🔥 Pull the REAL connected product URL from onboarding
+  useEffect(() => {
+    const fetchProduct = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase
+        .from('onboarding')
+        .select('product_url')
+        .eq('user_id', user.id)
+        .single();
+      if (data?.product_url) setProductUrl(data.product_url);
+    };
+    fetchProduct();
+  }, []);
+
   const runSimulation = async () => {
+    if (!productUrl) {
+      setStatus('❌ No product connected. Add your product URL in Settings/Integrations first.');
+      return;
+    }
+    if (!Number.isFinite(visitors) || visitors < 1) {
+      setStatus('❌ Enter a valid number of visitors (1 - 5000).');
+      return;
+    }
+    if (visitors > 5000) {
+      setStatus('❌ Max 5000 visitors per run to avoid timeouts. Split into multiple runs.');
+      return;
+    }
+
     setLoading(true);
     setStatus('Generating human behavior patterns...');
-    
+
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
@@ -20,18 +49,18 @@ export default function SimulatorPage() {
       const res = await fetch('/api/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ 
-          token: user.id, 
-          visitors, 
+        body: JSON.stringify({
+          token: user.id,
+          visitors,
           conversionRate,
-          url: 'https://your-product.com' 
+          productUrl, // 🔥 send the REAL url
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      setStatus(`✅ Success! Injected ${data.eventsGenerated} realistic events into your dashboard.`);
+      setStatus(`✅ Success! Injected ${data.eventsGenerated} realistic events for ${productUrl}`);
     } catch (err: any) {
       setStatus(`❌ Error: ${err.message}`);
     } finally {
@@ -44,37 +73,51 @@ export default function SimulatorPage() {
       <h1 className="text-2xl font-bold text-slate-900 mb-2">Beta Traffic Simulator</h1>
       <p className="text-slate-600 mb-8">Simulate realistic human traffic to test your analytics dashboard before launch.</p>
 
+      {/* 🔥 Show which product we're simulating for */}
+      <div className={`mb-6 p-4 rounded-lg border ${productUrl ? 'bg-indigo-50 border-indigo-200' : 'bg-amber-50 border-amber-200'}`}>
+        <div className="text-[10px] uppercase tracking-wider font-semibold mb-1 text-slate-500">Simulating traffic for</div>
+        {productUrl ? (
+          <div className="text-sm font-mono text-indigo-900 break-all">{productUrl}</div>
+        ) : (
+          <div className="text-sm text-amber-800 font-medium">⚠️ No product connected — add your product URL first.</div>
+        )}
+      </div>
+
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-2">Number of Visitors</label>
-          <input 
-            type="number" 
-            value={visitors} 
-            onChange={(e) => setVisitors(Number(e.target.value))}
+          <input
+            type="number"
+            min={1}
+            max={5000}
+            value={visitors}
+            onChange={(e) => setVisitors(e.target.value === '' ? 0 : Number(e.target.value))}
             className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
           />
         </div>
 
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-2">Expected Conversion Rate (%)</label>
-          <input 
-            type="number" 
-            value={conversionRate} 
-            onChange={(e) => setConversionRate(Number(e.target.value))}
+          <input
+            type="number"
+            min={0}
+            max={100}
+            value={conversionRate}
+            onChange={(e) => setConversionRate(e.target.value === '' ? 0 : Number(e.target.value))}
             className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
           />
         </div>
 
-        <button 
+        <button
           onClick={runSimulation}
-          disabled={loading}
-          className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-3 rounded-lg transition disabled:opacity-50"
+          disabled={loading || !productUrl}
+          className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
         >
           {loading ? 'Simulating...' : 'Run Simulation'}
         </button>
 
         {status && (
-          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-700">
+          <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-700 whitespace-pre-wrap">
             {status}
           </div>
         )}
