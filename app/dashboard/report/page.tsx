@@ -16,6 +16,7 @@ import { runImpatientPersonaAgent } from '../../../lib/agents/impatientPersonaAg
 import { runSkimmingPersonaAgent } from '../../../lib/agents/skimmingPersonaAgent';
 import { runKeyboardPersonaAgent } from '../../../lib/agents/keyboardPersonaAgent';
 import { runNonNativePersonaAgent } from '../../../lib/agents/nonNativePersonaAgent';
+import { runExplorerPersonaAgent } from '../../../lib/agents/explorerPersonaAgent';
 
 const COLORS = { Critical: '#ef4444', Major: '#f97316', Minor: '#eab308', Informational: '#3b82f6' };
 const CLASSIFICATION_COLORS = {
@@ -24,8 +25,8 @@ const CLASSIFICATION_COLORS = {
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
-// 30 previous checks + 1 Non-Native English Persona check = 31 total
-const TOTAL_CHECKS_PERFORMED = 31; 
+// 31 previous checks + 1 Persistent Explorer Persona check = 32 total
+const TOTAL_CHECKS_PERFORMED = 32; 
 
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
@@ -71,9 +72,10 @@ export default function ReportDashboard() {
       const impatientIssues = runImpatientPersonaAgent(data.metrics, url);
       const skimmingIssues = runSkimmingPersonaAgent(data.metrics, url); 
       const keyboardIssues = runKeyboardPersonaAgent(data.metrics, url); 
-      const nonNativeIssues = runNonNativePersonaAgent(data.metrics, url); // 🔥 PERSONA 5
+      const nonNativeIssues = runNonNativePersonaAgent(data.metrics, url); 
+      const explorerIssues = runExplorerPersonaAgent(data.metrics, url); // 🔥 PERSONA 6 (FINAL)
       
-      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues, ...impatientIssues, ...skimmingIssues, ...keyboardIssues, ...nonNativeIssues]);
+      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues, ...impatientIssues, ...skimmingIssues, ...keyboardIssues, ...nonNativeIssues, ...explorerIssues]);
       setHasRun(true);
     } catch (err: any) { setError(err.message); } finally { setLoading(false); }
   };

@@ -37,8 +37,9 @@ interface PageMetrics {
   totalWordCount: number;
   subheadingCount: number;
   keyboardTraps: number;
-  // 🔥 NEW: NON-NATIVE ENGLISH PERSONA DATA
   complexWordRatio: number;
+  // 🔥 NEW: PERSISTENT EXPLORER PERSONA DATA
+  missingTrustLinks: string[];
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -89,9 +90,19 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
   const subheadingCount = $('h2, h3, h4, h5, h6').length;
   const keyboardTraps = $('div[onclick]:not([tabindex]), span[onclick]:not([tabindex]), div[role="button"]:not([tabindex]), span[role="button"]:not([tabindex])').length;
   
-  // 🔥 NON-NATIVE ENGLISH PERSONA: count long words and calculate ratio
   const longWords = bodyText.split(/\s+/).filter(w => w.length > 10).length;
   const complexWordRatio = totalWordCount > 0 ? longWords / totalWordCount : 0;
+
+  // 🔥 PERSISTENT EXPLORER PERSONA: scan for trust links
+  const trustKeywords = ['privacy', 'terms', 'contact'];
+  const foundTrustLinks = new Set<string>();
+  $('a').each((_, el) => {
+    const text = $(el).text().toLowerCase();
+    trustKeywords.forEach(kw => {
+      if (text.includes(kw)) foundTrustLinks.add(kw);
+    });
+  });
+  const missingTrustLinks = trustKeywords.filter(kw => !foundTrustLinks.has(kw));
 
   const totalDomNodes = $('*').length;
   $('a, button, input, textarea, select, [onclick], [role="button"]').each(() => interactiveElementCount++);
@@ -132,7 +143,8 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 },
     totalWordCount, subheadingCount,
     keyboardTraps,
-    complexWordRatio
+    complexWordRatio,
+    missingTrustLinks
   };
 }
 
