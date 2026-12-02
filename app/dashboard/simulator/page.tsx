@@ -30,6 +30,8 @@ export default function SimulatorPage() {
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
   const [selectedGoal, setSelectedGoal] = useState('signup');
+  const [showWipeConfirm, setShowWipeConfirm] = useState(false);
+  const [simulatedEventCount, setSimulatedEventCount] = useState(0);
 
   const [personas, setPersonas] = useState({
     impatient: 30,
@@ -56,7 +58,7 @@ export default function SimulatorPage() {
 
   const totalPercent = Object.values(personas).reduce((a, b) => a + b, 0);
   const isValid = totalPercent === 100 && productUrl && visitors >= 1 && visitors <= 5000;
-  const estimatedTime = Math.ceil(visitors * 0.6); // ~0.6 seconds per visitor
+  const estimatedTime = Math.ceil(visitors * 0.6);
 
   const handleSliderChange = (key: string, value: number) => {
     setPersonas(prev => ({ ...prev, [key]: value }));
@@ -103,6 +105,33 @@ export default function SimulatorPage() {
       if (!res.ok) throw new Error(data.error);
 
       setStatus(`✅ Complete! ${data.eventsGenerated} events generated. Check your Analytics dashboard to see what each persona did.`);
+    } catch (err: any) {
+      setStatus(`❌ Error: ${err.message}`);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const wipeSimulatedData = async () => {
+    setLoading(true);
+    setStatus('Wiping all simulated data...');
+
+    try {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) throw new Error('Not authenticated');
+
+      const res = await fetch('/api/simulate/clear', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token: user.id }),
+      });
+
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
+
+      setStatus(`✅ Wiped ${data.deleted} simulated events. Your dashboard is now clean.`);
+      setShowWipeConfirm(false);
+      setSimulatedEventCount(0);
     } catch (err: any) {
       setStatus(`❌ Error: ${err.message}`);
     } finally {
@@ -235,12 +264,56 @@ export default function SimulatorPage() {
           {loading ? 'Running tests...' : 'Run Simulation'}
         </button>
 
+        {/* 🔥 Wipe Button */}
+        <div className="border-t border-slate-200 pt-6">
+          <div className="flex items-center justify-between">
+            <div>
+              <h4 className="text-sm font-semibold text-slate-900">Danger Zone</h4>
+              <p className="text-xs text-slate-500 mt-1">Remove all simulated data from your dashboard</p>
+            </div>
+            <button
+              onClick={() => setShowWipeConfirm(true)}
+              disabled={loading}
+              className="px-4 py-2 bg-red-50 hover:bg-red-100 text-red-700 text-sm font-medium rounded-lg border border-red-200 transition disabled:opacity-50"
+            >
+              Wipe Simulated Data
+            </button>
+          </div>
+        </div>
+
         {status && (
           <div className="p-4 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-700 whitespace-pre-wrap">
             {status}
           </div>
         )}
       </div>
+
+      {/* 🔥 Confirmation Modal */}
+      {showWipeConfirm && (
+        <div className="fixed inset-0 bg-black/50 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-xl p-6 max-w-md w-full shadow-2xl">
+            <h3 className="text-lg font-bold text-slate-900 mb-2">⚠️ Confirm Data Wipe</h3>
+            <p className="text-sm text-slate-600 mb-6">
+              This will permanently delete all simulated events from your dashboard. Real customer data will not be affected. This action cannot be undone.
+            </p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => setShowWipeConfirm(false)}
+                className="flex-1 px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={wipeSimulatedData}
+                disabled={loading}
+                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-medium rounded-lg transition disabled:opacity-50"
+              >
+                {loading ? 'Wiping...' : 'Yes, Wipe Data'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
