@@ -31,13 +31,13 @@ interface PageMetrics {
   trackerCount: number;
   hasCookieBanner: boolean;
   exposedEmails: string[];
-  // 🔥 NEW REAL TOOLS DATA
   lighthouseScore: number;
   axeViolations: LighthouseViolation[];
   coreWebVitals: { lcp: number; cls: number; inp: number };
-  // 🔥 NEW: SKIMMING PERSONA DATA
   totalWordCount: number;
   subheadingCount: number;
+  // 🔥 NEW: KEYBOARD PERSONA DATA
+  keyboardTraps: number;
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -84,9 +84,11 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     lastLevel = level;
   });
 
-  // 🔥 SKIMMING PERSONA: count words + subheadings (h2-h6)
   const totalWordCount = bodyText.split(/\s+/).filter(Boolean).length;
   const subheadingCount = $('h2, h3, h4, h5, h6').length;
+
+  // 🔥 KEYBOARD PERSONA: count fake buttons missing tabindex
+  const keyboardTraps = $('div[onclick]:not([tabindex]), span[onclick]:not([tabindex]), div[role="button"]:not([tabindex]), span[role="button"]:not([tabindex])').length;
 
   const totalDomNodes = $('*').length;
   $('a, button, input, textarea, select, [onclick], [role="button"]').each(() => interactiveElementCount++);
@@ -124,10 +126,9 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     brokenLinks: [], 
     securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, 
     trackerCount, hasCookieBanner, exposedEmails,
-    // Placeholders for real tools
     lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 },
-    // 🔥 NEW: skimming data
-    totalWordCount, subheadingCount
+    totalWordCount, subheadingCount,
+    keyboardTraps
   };
 }
 
@@ -173,7 +174,6 @@ export async function POST(request: NextRequest) {
     }));
     mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
 
-    // 🔥 REAL TOOLS: Google PageSpeed API (Lighthouse + axe-core)
     try {
       const pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=accessibility`;
       const psResponse = await fetch(pageSpeedUrl);
