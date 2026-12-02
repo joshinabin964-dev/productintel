@@ -3,21 +3,41 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
+const PERSONA_INFO: Record<string, string> = {
+  impatient: 'High bounce rate. Clicks CTA immediately or leaves within 2 seconds.',
+  skimming: 'Scans headlines only. Low time on page, skips long text.',
+  explorer: 'Deep diver. Visits 4+ pages, checks footer links (Privacy, Terms).',
+  nonNative: 'Reads slowly. Longer time on page, lower conversion rate.',
+  keyboard: 'No mouse. Uses Tab/Enter only. Flags missing focus states.',
+  beginner: 'On slow 3G. High latency between clicks, easily confused.',
+};
+
+const PRESETS = {
+  launch: { label: '🚀 Launch Check', values: { impatient: 40, skimming: 25, explorer: 15, nonNative: 10, keyboard: 5, beginner: 5 } },
+  mobile: { label: '📱 Mobile-Heavy', values: { impatient: 35, skimming: 30, explorer: 10, nonNative: 10, keyboard: 5, beginner: 10 } },
+  accessibility: { label: '♿ Accessibility Focus', values: { impatient: 10, skimming: 10, explorer: 20, nonNative: 15, keyboard: 25, beginner: 20 } },
+};
+
+const GOALS = [
+  { id: 'signup', label: 'Sign Up' },
+  { id: 'checkout', label: 'Complete Checkout' },
+  { id: 'contact', label: 'Submit Contact Form' },
+];
+
 export default function SimulatorPage() {
-  const [visitors, setVisitors] = useState(1000);
-  const [conversionRate, setConversionRate] = useState(5);
+  const [visitors, setVisitors] = useState(50);
   const [productUrl, setProductUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [status, setStatus] = useState('');
+  const [selectedGoal, setSelectedGoal] = useState('signup');
 
-  // 🔥 Persona Distribution (Must equal 100%)
   const [personas, setPersonas] = useState({
-    impatient: 30, // 30% Impatient Shoppers
-    skimming: 25,  // 25% Skimming Laptop Users
-    explorer: 15,  // 15% Persistent Explorers
-    nonNative: 10, // 10% Non-Native English Readers
-    keyboard: 10,  // 10% Keyboard-Only Users
-    beginner: 10,  // 10% Beginners on 3G
+    impatient: 30,
+    skimming: 25,
+    explorer: 15,
+    nonNative: 10,
+    keyboard: 10,
+    beginner: 10,
   });
 
   useEffect(() => {
@@ -34,28 +54,34 @@ export default function SimulatorPage() {
     fetchProduct();
   }, []);
 
-  const handlePersonaChange = (key: string, value: number) => {
+  const totalPercent = Object.values(personas).reduce((a, b) => a + b, 0);
+  const isValid = totalPercent === 100 && productUrl && visitors >= 1 && visitors <= 5000;
+  const estimatedTime = Math.ceil(visitors * 0.6); // ~0.6 seconds per visitor
+
+  const handleSliderChange = (key: string, value: number) => {
     setPersonas(prev => ({ ...prev, [key]: value }));
   };
 
-  const totalPersonaPercent = Object.values(personas).reduce((a, b) => a + b, 0);
+  const applyPreset = (presetKey: keyof typeof PRESETS) => {
+    setPersonas(PRESETS[presetKey].values);
+  };
+
+  const autoBalance = () => {
+    const keys = Object.keys(personas);
+    const base = Math.floor(100 / keys.length);
+    const remainder = 100 - (base * keys.length);
+    const balanced: any = {};
+    keys.forEach((k, i) => {
+      balanced[k] = base + (i < remainder ? 1 : 0);
+    });
+    setPersonas(balanced);
+  };
 
   const runSimulation = async () => {
-    if (!productUrl) {
-      setStatus('❌ No product connected. Add your product URL in Settings/Integrations first.');
-      return;
-    }
-    if (!Number.isFinite(visitors) || visitors < 1) {
-      setStatus('❌ Enter a valid number of visitors (1 - 5000).');
-      return;
-    }
-    if (totalPersonaPercent !== 100) {
-      setStatus(`❌ Persona distribution must equal 100%. Currently: ${totalPersonaPercent}%`);
-      return;
-    }
+    if (!isValid) return;
 
     setLoading(true);
-    setStatus('Generating human behavior patterns based on 6 Personas...');
+    setStatus(`Running ${visitors} simulated user tests...`);
 
     try {
       const { data: { user } } = await supabase.auth.getUser();
@@ -67,16 +93,16 @@ export default function SimulatorPage() {
         body: JSON.stringify({
           token: user.id,
           visitors,
-          conversionRate,
           productUrl,
-          personas, // 🔥 Send the persona mix to the engine
+          personas,
+          goal: selectedGoal,
         }),
       });
 
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      setStatus(`✅ Success! Injected ${data.eventsGenerated} realistic events for ${productUrl} using your 6-Persona Engine.`);
+      setStatus(`✅ Complete! ${data.eventsGenerated} events generated. Check your Analytics dashboard to see what each persona did.`);
     } catch (err: any) {
       setStatus(`❌ Error: ${err.message}`);
     } finally {
@@ -86,11 +112,11 @@ export default function SimulatorPage() {
 
   return (
     <div className="p-6 md:p-8 max-w-4xl mx-auto">
-      <h1 className="text-2xl font-bold text-slate-900 mb-2">Beta Traffic Simulator</h1>
-      <p className="text-slate-600 mb-8">Simulate realistic human traffic using your 6-Persona Engine.</p>
+      <h1 className="text-2xl font-bold text-slate-900 mb-2">Run Simulated User Tests</h1>
+      <p className="text-slate-600 mb-8">Stress-test your product with different user behavior patterns before launch.</p>
 
       <div className={`mb-6 p-4 rounded-lg border ${productUrl ? 'bg-indigo-50 border-indigo-200' : 'bg-amber-50 border-amber-200'}`}>
-        <div className="text-[10px] uppercase tracking-wider font-semibold mb-1 text-slate-500">Simulating traffic for</div>
+        <div className="text-[10px] uppercase tracking-wider font-semibold mb-1 text-slate-500">Testing product</div>
         {productUrl ? (
           <div className="text-sm font-mono text-indigo-900 break-all">{productUrl}</div>
         ) : (
@@ -99,56 +125,114 @@ export default function SimulatorPage() {
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl p-6 space-y-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Number of Visitors</label>
-            <input
-              type="number"
-              min={1}
-              max={5000}
-              value={visitors}
-              onChange={(e) => setVisitors(e.target.value === '' ? 0 : Number(e.target.value))}
-              className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-            />
-          </div>
-          <div>
-            <label className="block text-sm font-medium text-slate-700 mb-2">Expected Conversion Rate (%)</label>
-            <input
-              type="number"
-              min={0}
-              max={100}
-              value={conversionRate}
-              onChange={(e) => setConversionRate(e.target.value === '' ? 0 : Number(e.target.value))}
-              className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-            />
+        {/* Goal Selection */}
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-3">What should users try to do?</label>
+          <div className="grid grid-cols-3 gap-3">
+            {GOALS.map(goal => (
+              <button
+                key={goal.id}
+                onClick={() => setSelectedGoal(goal.id)}
+                className={`px-4 py-2 rounded-lg border text-sm font-medium transition ${
+                  selectedGoal === goal.id
+                    ? 'bg-indigo-600 text-white border-indigo-600'
+                    : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'
+                }`}
+              >
+                {goal.label}
+              </button>
+            ))}
           </div>
         </div>
 
+        {/* Visitor Count */}
+        <div>
+          <label className="block text-sm font-medium text-slate-700 mb-2">Number of Test Runs</label>
+          <input
+            type="number"
+            min={1}
+            max={5000}
+            value={visitors}
+            onChange={(e) => setVisitors(e.target.value === '' ? 0 : Number(e.target.value))}
+            className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+          />
+          <div className="mt-2 text-xs text-slate-500">
+            ⏱️ Estimated time: <span className="font-medium text-slate-700">{estimatedTime} seconds</span>
+          </div>
+        </div>
+
+        {/* Persona Distribution */}
         <div className="border-t border-slate-200 pt-6">
-          <h3 className="text-lg font-semibold text-slate-900 mb-4">Persona Distribution (Total: {totalPersonaPercent}%)</h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div className="flex items-center justify-between mb-4">
+            <h3 className="text-lg font-semibold text-slate-900">User Behavior Mix</h3>
+            <button
+              onClick={autoBalance}
+              className="text-xs font-medium text-indigo-600 hover:text-indigo-700 transition"
+            >
+              Auto-balance (equal split)
+            </button>
+          </div>
+
+          {/* Presets */}
+          <div className="flex gap-2 mb-6">
+            {Object.entries(PRESETS).map(([key, preset]) => (
+              <button
+                key={key}
+                onClick={() => applyPreset(key as keyof typeof PRESETS)}
+                className="px-3 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-50 transition"
+              >
+                {preset.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Sliders */}
+          <div className="space-y-4">
             {Object.entries(personas).map(([key, value]) => (
               <div key={key}>
-                <label className="block text-xs font-medium text-slate-600 mb-1 capitalize">{key.replace(/([A-Z])/g, ' $1').trim()} (%)</label>
+                <div className="flex items-center justify-between mb-1">
+                  <div className="flex items-center gap-2">
+                    <label className="text-sm font-medium text-slate-700 capitalize">
+                      {key.replace(/([A-Z])/g, ' $1').trim()}
+                    </label>
+                    <div className="group relative">
+                      <svg className="w-4 h-4 text-slate-400 cursor-help" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z" />
+                      </svg>
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 w-64 p-2 bg-slate-900 text-white text-xs rounded-lg opacity-0 group-hover:opacity-100 transition pointer-events-none">
+                        {PERSONA_INFO[key]}
+                      </div>
+                    </div>
+                  </div>
+                  <span className="text-sm font-mono text-slate-600">{value}%</span>
+                </div>
                 <input
-                  type="number"
+                  type="range"
                   min={0}
                   max={100}
                   value={value}
-                  onChange={(e) => handlePersonaChange(key, Number(e.target.value))}
-                  className="w-full px-3 py-1.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+                  onChange={(e) => handleSliderChange(key, Number(e.target.value))}
+                  className="w-full h-2 bg-slate-200 rounded-lg appearance-none cursor-pointer accent-indigo-600"
                 />
               </div>
             ))}
+          </div>
+
+          {/* Total Indicator */}
+          <div className={`mt-4 p-3 rounded-lg border ${totalPercent === 100 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
+            <div className="text-sm font-medium">
+              Total: <span className={totalPercent === 100 ? 'text-emerald-700' : 'text-red-700'}>{totalPercent}%</span>
+              {totalPercent === 100 ? ' ✓' : ` (must equal 100%)`}
+            </div>
           </div>
         </div>
 
         <button
           onClick={runSimulation}
-          disabled={loading || !productUrl || totalPersonaPercent !== 100}
+          disabled={loading || !isValid}
           className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-medium py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed"
         >
-          {loading ? 'Simulating...' : 'Run Simulation'}
+          {loading ? 'Running tests...' : 'Run Simulation'}
         </button>
 
         {status && (
