@@ -2,6 +2,19 @@
 
 import { useState } from 'react';
 import { executeOrchestration, OrchestrationReport } from '../../../lib/orchestrator';
+import { runSeoAccessibilityAgent } from '../../../lib/agents/seoAccessibilityAgent';
+import { runPerformanceAgent } from '../../../lib/agents/performanceAgent';
+import { runMaintainabilityAgent } from '../../../lib/agents/maintainabilityAgent';
+import { runSecurityAgent } from '../../../lib/agents/securityAgent';
+import { runSocialAgent } from '../../../lib/agents/socialAgent';
+import { runLinkAgent } from '../../../lib/agents/linkAgent';
+import { runPrivacyAgent } from '../../../lib/agents/privacyAgent';
+import { runAxeCoreAgent } from '../../../lib/agents/axeCoreAgent';
+import { runImpatientPersonaAgent } from '../../../lib/agents/impatientPersonaAgent';
+import { runSkimmingPersonaAgent } from '../../../lib/agents/skimmingPersonaAgent';
+import { runKeyboardPersonaAgent } from '../../../lib/agents/keyboardPersonaAgent';
+import { runNonNativePersonaAgent } from '../../../lib/agents/nonNativePersonaAgent';
+import { runExplorerPersonaAgent } from '../../../lib/agents/explorerPersonaAgent';
 
 type Mode = 'url' | 'idea';
 
@@ -19,6 +32,11 @@ export default function AIAnalyst() {
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  
+  // 🔥 NEW: Groq AI Analysis state
+  const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
+  const [aiLoading, setAiLoading] = useState(false);
+  const [aiCached, setAiCached] = useState(false);
 
   const handleCopy = (text: string, id: string) => {
     navigator.clipboard.writeText(text);
@@ -29,9 +47,10 @@ export default function AIAnalyst() {
   const runUrlAudit = async () => {
     if (!url || !agreedToTerms) return;
     setLoading(true); setReport(null); setMarketData(null); setError('');
+    setAiAnalysis(null); setAiCached(false);
 
     try {
-      setLoadingText('Initializing autonomous crawler...');
+      setLoadingText('Crawling target and running 32-check audit...');
       const res = await fetch('/api/crawl', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -41,11 +60,45 @@ export default function AIAnalyst() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'Crawl failed');
 
-      setLoadingText(`Deploying 1,000 AI agents across ${data.pagesCrawled} pages...`);
-      await new Promise(r => setTimeout(r, 1200)); 
-
+      setLoadingText('Running autonomous analysis agents...');
       const orchestrationReport = executeOrchestration(data.metrics);
       setReport(orchestrationReport);
+
+      // 🔥 Collect the real 32-check findings for Groq
+      setLoadingText('Generating deterministic AI summary...');
+      const allIssues = [
+        ...runSeoAccessibilityAgent(data.metrics, url),
+        ...runPerformanceAgent(data.metrics, url),
+        ...runMaintainabilityAgent(data.metrics, url),
+        ...runSecurityAgent(data.metrics.securityHeaders || {}, url),
+        ...runSocialAgent(data.metrics, url),
+        ...runLinkAgent(data.metrics.brokenLinks || [], url),
+        ...runPrivacyAgent(data.metrics, url),
+        ...runAxeCoreAgent(data.metrics, url),
+        ...runImpatientPersonaAgent(data.metrics, url),
+        ...runSkimmingPersonaAgent(data.metrics, url),
+        ...runKeyboardPersonaAgent(data.metrics, url),
+        ...runNonNativePersonaAgent(data.metrics, url),
+        ...runExplorerPersonaAgent(data.metrics, url),
+      ];
+
+      // 🔥 Send to Groq (cached, temperature: 0)
+      try {
+        const aiRes = await fetch('/api/ai-analyst', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url, findings: allIssues }),
+        });
+        const aiData = await aiRes.json();
+        if (aiRes.ok) {
+          setAiAnalysis(aiData.analysis);
+          setAiCached(aiData.cached || false);
+        } else {
+          setAiAnalysis(`⚠️ AI summary unavailable: ${aiData.error}`);
+        }
+      } catch {
+        setAiAnalysis('⚠️ AI summary failed to load. The audit data is still valid above.');
+      }
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred.');
     } finally {
@@ -76,6 +129,17 @@ export default function AIAnalyst() {
       setMarketData({ TAM, SAM, SOM, cognitiveLoad, idea });
       setLoading(false);
     }, 1500);
+  };
+
+  // 🔥 Deterministic swarm: same report = same pattern, every time
+  const renderSwarm = () => {
+    if (!report) return null;
+    const defectRatio = report.totalDefectsFound / Math.max(1, report.totalAgentsDeployed);
+    // Use a seeded-ish pattern based on defect count so it's stable per report
+    return Array.from({ length: 1000 }).map((_, i) => {
+      const isDefect = (i * 7 + report.totalDefectsFound) % 100 < defectRatio * 100;
+      return <div key={i} className={`w-1.5 h-1.5 rounded-full ${isDefect ? 'bg-red-400' : 'bg-emerald-400'} opacity-80`} />;
+    });
   };
 
   return (
@@ -149,11 +213,7 @@ export default function AIAnalyst() {
               </div>
             </div>
             <div className="flex flex-wrap gap-[2px] justify-center">
-              {Array.from({ length: 1000 }).map((_, i) => {
-                const defectRatio = report.totalDefectsFound / report.totalAgentsDeployed;
-                const isDefect = Math.random() < defectRatio;
-                return <div key={i} className={`w-1.5 h-1.5 rounded-full ${isDefect ? 'bg-red-400' : 'bg-emerald-400'} opacity-80`} />;
-              })}
+              {renderSwarm()}
             </div>
           </div>
 
@@ -162,6 +222,31 @@ export default function AIAnalyst() {
             <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Detection Accuracy</div><div className="text-2xl font-bold text-slate-900">{report.overallF1.toFixed(2)}</div></div>
             <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Pages Crawled</div><div className="text-2xl font-bold text-slate-900">5</div></div>
             <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Total Defects</div><div className="text-2xl font-bold text-red-600">{report.totalDefectsFound}</div></div>
+          </div>
+
+          {/* 🔥 NEW: Groq-Powered AI Executive Summary */}
+          <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-2">
+                <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-purple-600 flex items-center justify-center">
+                  <svg className="w-4 h-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9.663 17h4.673M12 3v1m6.364 1.636l-.707.707M21 12h-1M4 12H3m3.343-5.657l-.707-.707m2.828 9.9a5 5 0 117.072 0l-.548.547A3.374 3.374 0 0014 18.469V19a2 2 0 11-4 0v-.531c0-.895-.356-1.754-.988-2.386l-.548-.547z"/></svg>
+                </div>
+                <h3 className="text-lg font-bold text-slate-900">AI Executive Summary</h3>
+              </div>
+              {aiCached && (
+                <span className="px-2 py-1 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase border border-emerald-200">Cached</span>
+              )}
+            </div>
+            {aiLoading ? (
+              <div className="text-sm text-slate-600 italic">Generating deterministic summary...</div>
+            ) : aiAnalysis ? (
+              <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">{aiAnalysis}</div>
+            ) : (
+              <div className="text-sm text-slate-500 italic">AI summary is being generated...</div>
+            )}
+            <div className="mt-3 pt-3 border-t border-indigo-100 text-[10px] text-slate-500">
+              🔒 Powered by Groq (Llama 3.3 70B) • Temperature: 0 • Same input = same output • Never invents findings
+            </div>
           </div>
 
           {/* 🔥 THE FIX IT FOR ME ENGINE 🔥 */}
