@@ -36,8 +36,9 @@ interface PageMetrics {
   coreWebVitals: { lcp: number; cls: number; inp: number };
   totalWordCount: number;
   subheadingCount: number;
-  // 🔥 NEW: KEYBOARD PERSONA DATA
   keyboardTraps: number;
+  // 🔥 NEW: NON-NATIVE ENGLISH PERSONA DATA
+  complexWordRatio: number;
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -86,9 +87,11 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
 
   const totalWordCount = bodyText.split(/\s+/).filter(Boolean).length;
   const subheadingCount = $('h2, h3, h4, h5, h6').length;
-
-  // 🔥 KEYBOARD PERSONA: count fake buttons missing tabindex
   const keyboardTraps = $('div[onclick]:not([tabindex]), span[onclick]:not([tabindex]), div[role="button"]:not([tabindex]), span[role="button"]:not([tabindex])').length;
+  
+  // 🔥 NON-NATIVE ENGLISH PERSONA: count long words and calculate ratio
+  const longWords = bodyText.split(/\s+/).filter(w => w.length > 10).length;
+  const complexWordRatio = totalWordCount > 0 ? longWords / totalWordCount : 0;
 
   const totalDomNodes = $('*').length;
   $('a, button, input, textarea, select, [onclick], [role="button"]').each(() => interactiveElementCount++);
@@ -128,7 +131,8 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     trackerCount, hasCookieBanner, exposedEmails,
     lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 },
     totalWordCount, subheadingCount,
-    keyboardTraps
+    keyboardTraps,
+    complexWordRatio
   };
 }
 
