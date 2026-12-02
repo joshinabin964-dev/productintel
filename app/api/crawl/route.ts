@@ -2,6 +2,14 @@ import { NextRequest, NextResponse } from 'next/server';
 import * as cheerio from 'cheerio';
 import { URL } from 'url';
 
+interface LighthouseViolation {
+  id: string;
+  title: string;
+  description: string;
+  selector: string;
+  score: number | null;
+}
+
 interface PageMetrics {
   titleLength: number;
   hasMetaDescription: boolean;
@@ -20,10 +28,13 @@ interface PageMetrics {
   twitterTagsMissing: string[];
   brokenLinks: string[];
   securityHeaders: { hsts: string | null; xContentType: string | null; xFrame: string | null; csp: string | null };
-  // NEW PRIVACY DATA
   trackerCount: number;
   hasCookieBanner: boolean;
   exposedEmails: string[];
+  // 🔥 NEW REAL TOOLS DATA
+  lighthouseScore: number;
+  axeViolations: LighthouseViolation[];
+  coreWebVitals: { lcp: number; cls: number; inp: number };
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -76,7 +87,6 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
   inlineStyleCount = $('[style]').length;
   const totalHtmlSizeKB = html.length / 1024;
 
-  // --- PRIVACY CHECKS ---
   const trackerKeywords = ['google-analytics', 'gtag', 'facebook', 'fbevents', 'hotjar', 'mixpanel', 'segment', 'googletagmanager'];
   $('script[src]').each((_, el) => {
     const src = $(el).attr('src')?.toLowerCase() || '';
@@ -88,7 +98,6 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
 
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
   const rawEmails = bodyText.match(emailRegex) || [];
-  // Filter out common false positives
   const exposedEmails = rawEmails.filter(e => !e.includes('schema.org') && !e.includes('w3.org') && !e.includes('example.com')).slice(0, 5);
 
   $('a').each((_, el) => {
@@ -105,9 +114,11 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     titleLength, hasMetaDescription, h1Count, headingHierarchyErrors, imagesWithoutAlt,
     buttonsWithoutText, inputsWithoutLabels, totalDomNodes, formFieldCount, interactiveElementCount,
     scriptTagCount, inlineStyleCount, totalHtmlSizeKB, ogTagsMissing, twitterTagsMissing,
-    brokenLinks: [], // Populated later
-    securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, // Populated later
-    trackerCount, hasCookieBanner, exposedEmails
+    brokenLinks: [], 
+    securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, 
+    trackerCount, hasCookieBanner, exposedEmails,
+    // Placeholders for real tools
+    lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 }
   };
 }
 
@@ -139,7 +150,6 @@ export async function POST(request: NextRequest) {
 
     const mainMetrics = analyzePage(mainHtml, url);
 
-    // Capture Headers
     mainMetrics.securityHeaders = {
       hsts: mainResponse.headers.get('strict-transport-security'),
       xContentType: mainResponse.headers.get('x-content-type-options'),
@@ -147,13 +157,57 @@ export async function POST(request: NextRequest) {
       csp: mainResponse.headers.get('content-security-policy'),
     };
 
-    // Check Link Integrity
     const linksToCheck = mainMetrics.internalLinks.slice(0, 5);
     const linkResults = await Promise.all(linksToCheck.map(async (link) => {
       try { const res = await fetch(link, { headers, method: 'HEAD' }); if (!res.ok) return link; } catch (e) { return link; }
       return null;
     }));
     mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
+
+    // 🔥 REAL TOOLS: Google PageSpeed API (Lighthouse + axe-core)
+    try {
+      const pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=accessibility`;
+      const psResponse = await fetch(pageSpeedUrl);
+      
+      if (psResponse.ok) {
+        const psData = await psResponse.json();
+        const lighthouse = psData.lighthouseResult;
+        
+        // 1. Real Lighthouse Score
+        mainMetrics.lighthouseScore = Math.round(lighthouse.categories.accessibility.score * 100);
+        
+        // 2. Real axe-core Violations (The "Confirmed Bugs" from Rule 5)
+        const axeAudits = [
+          'color-contrast', 'image-alt', 'label', 'link-name', 'list', 
+          'listitem', 'meta-viewport', 'document-title', 'html-has-lang'
+        ];
+        
+        mainMetrics.axeViolations = axeAudits
+          .filter(auditId => lighthouse.audits[auditId] && lighthouse.audits[auditId].score === 0)
+          .map(auditId => {
+            const audit = lighthouse.audits[auditId];
+            // Extract the exact CSS selector of the broken element (Rule 4)
+            const selector = audit.details?.items?.[0]?.node?.selector || 'Unknown element';
+            return {
+              id: auditId,
+              title: audit.title,
+              description: audit.description,
+              selector: selector,
+              score: audit.score
+            };
+          });
+
+        // 3. Real Core Web Vitals
+        const metrics = lighthouse.audits;
+        mainMetrics.coreWebVitals = {
+          lcp: metrics['largest-contentful-paint']?.numericValue || 0,
+          cls: metrics['cumulative-layout-shift']?.numericValue || 0,
+          inp: metrics['interaction-to-next-paint']?.numericValue || 0
+        };
+      }
+    } catch (e) {
+      console.error('PageSpeed API failed, continuing with static checks:', e.message);
+    }
 
     return NextResponse.json({ pagesCrawled: 1, metrics: mainMetrics });
   } catch (error: any) {

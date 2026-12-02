@@ -11,6 +11,7 @@ import { runSecurityAgent } from '../../../lib/agents/securityAgent';
 import { runSocialAgent } from '../../../lib/agents/socialAgent';
 import { runLinkAgent } from '../../../lib/agents/linkAgent';
 import { runPrivacyAgent } from '../../../lib/agents/privacyAgent';
+import { runAxeCoreAgent } from '../../../lib/agents/axeCoreAgent';
 
 const COLORS = { Critical: '#ef4444', Major: '#f97316', Minor: '#eab308', Informational: '#3b82f6' };
 const CLASSIFICATION_COLORS = {
@@ -19,8 +20,8 @@ const CLASSIFICATION_COLORS = {
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
-// 19 previous checks + 3 new privacy checks = 22 total
-const TOTAL_CHECKS_PERFORMED = 22; 
+// 22 previous checks + 3 Core Web Vitals checks = 25 total
+const TOTAL_CHECKS_PERFORMED = 25; 
 
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
@@ -61,9 +62,10 @@ export default function ReportDashboard() {
       const sec = runSecurityAgent(data.metrics.securityHeaders || {}, url);
       const social = runSocialAgent(data.metrics, url);
       const link = runLinkAgent(data.metrics.brokenLinks || [], url);
-      const privacy = runPrivacyAgent(data.metrics, url); // 🔥 NEW AGENT
+      const privacy = runPrivacyAgent(data.metrics, url); 
+      const axeIssues = runAxeCoreAgent(data.metrics, url); // 🔥 REAL TOOLS AGENT
       
-      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy]);
+      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues]);
       setHasRun(true);
     } catch (err: any) { setError(err.message); } finally { setLoading(false); }
   };
@@ -172,7 +174,12 @@ export default function ReportDashboard() {
                     <div className="flex items-start justify-between mb-2">
                       <div className="flex items-center gap-3">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white`} style={{ backgroundColor: COLORS[issue.severity] }}>{issue.severity}</span>
-                        <h4 className="font-semibold text-slate-900">{issue.title}</h4>
+                        <h4 className="font-semibold text-slate-900 flex items-center gap-2">
+                          {issue.title}
+                          {issue.title.includes('[CONFIRMED]') && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold uppercase border border-indigo-200">Verified by Lighthouse</span>
+                          )}
+                        </h4>
                       </div>
                       <span className="text-xs text-slate-500">{issue.department}</span>
                     </div>
