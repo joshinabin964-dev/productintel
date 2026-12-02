@@ -10,24 +10,17 @@ import { runMaintainabilityAgent } from '../../../lib/agents/maintainabilityAgen
 import { runSecurityAgent } from '../../../lib/agents/securityAgent';
 import { runSocialAgent } from '../../../lib/agents/socialAgent';
 import { runLinkAgent } from '../../../lib/agents/linkAgent';
+import { runPrivacyAgent } from '../../../lib/agents/privacyAgent';
 
-const COLORS = {
-  Critical: '#ef4444',
-  Major: '#f97316',
-  Minor: '#eab308',
-  Informational: '#3b82f6',
-};
-
+const COLORS = { Critical: '#ef4444', Major: '#f97316', Minor: '#eab308', Informational: '#3b82f6' };
 const CLASSIFICATION_COLORS = {
-  Excellent: 'bg-emerald-100 text-emerald-800 border-emerald-200',
-  Good: 'bg-blue-100 text-blue-800 border-blue-200',
-  Average: 'bg-yellow-100 text-yellow-800 border-yellow-200',
-  Poor: 'bg-orange-100 text-orange-800 border-orange-200',
+  Excellent: 'bg-emerald-100 text-emerald-800 border-emerald-200', Good: 'bg-blue-100 text-blue-800 border-blue-200',
+  Average: 'bg-yellow-100 text-yellow-800 border-yellow-200', Poor: 'bg-orange-100 text-orange-800 border-orange-200',
   Critical: 'bg-red-100 text-red-800 border-red-200',
 };
 
-// The agents perform exactly 19 checks combined. This is our denominator.
-const TOTAL_CHECKS_PERFORMED = 19; 
+// 19 previous checks + 3 new privacy checks = 22 total
+const TOTAL_CHECKS_PERFORMED = 22; 
 
 export default function ReportDashboard() {
   const [url, setUrl] = useState('');
@@ -35,96 +28,67 @@ export default function ReportDashboard() {
   const [issues, setIssues] = useState<Issue[]>([]);
   const [error, setError] = useState('');
   const [hasRun, setHasRun] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
-  // 🔥 REAL MATH: Pass the total checks to the engine
   const scoreData = calculateReportScore(issues, TOTAL_CHECKS_PERFORMED);
   const passedTests = Math.max(0, TOTAL_CHECKS_PERFORMED - issues.length);
-
   const chartData = [
     { name: 'Passed', value: passedTests, color: '#10b981' },
     { name: 'Failed', value: issues.length, color: '#ef4444' },
   ];
-
   const totalTests = chartData.reduce((acc, curr) => acc + curr.value, 0);
   const passRate = totalTests > 0 ? ((passedTests / totalTests) * 100).toFixed(1) : '0.0';
 
+  const handleCopy = (text: string, id: string) => {
+    navigator.clipboard.writeText(text);
+    setCopiedId(id);
+    setTimeout(() => setCopiedId(null), 2000);
+  };
+
   const runAudit = async () => {
     if (!url) return;
-    setLoading(true);
-    setError('');
-    setIssues([]);
-    setHasRun(false);
+    setLoading(true); setError(''); setIssues([]); setHasRun(false);
 
     try {
-      const res = await fetch('/api/crawl', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ url }),
-      });
-      
+      const res = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
       const data = await res.json();
-      
-      // 🔥 STRICT VALIDATION: If the crawl failed or returned garbage, stop.
       if (!res.ok) throw new Error(data.error || 'Crawl failed.');
-      if (!data.metrics || data.metrics.titleLength === undefined) {
-        throw new Error('Target returned invalid data. The site may be blocking bots or the URL is incorrect.');
-      }
+      if (!data.metrics || data.metrics.titleLength === undefined) throw new Error('Target returned invalid data.');
 
-      // Run all 6 real agents
-      const seoIssues = runSeoAccessibilityAgent(data.metrics, url);
-      const perfIssues = runPerformanceAgent(data.metrics, url);
-      const maintIssues = runMaintainabilityAgent(data.metrics, url);
-      const securityIssues = runSecurityAgent(data.metrics.securityHeaders || {}, url);
-      const socialIssues = runSocialAgent(data.metrics, url);
-      const linkIssues = runLinkAgent(data.metrics.brokenLinks || [], url);
+      const seo = runSeoAccessibilityAgent(data.metrics, url);
+      const perf = runPerformanceAgent(data.metrics, url);
+      const maint = runMaintainabilityAgent(data.metrics, url);
+      const sec = runSecurityAgent(data.metrics.securityHeaders || {}, url);
+      const social = runSocialAgent(data.metrics, url);
+      const link = runLinkAgent(data.metrics.brokenLinks || [], url);
+      const privacy = runPrivacyAgent(data.metrics, url); // 🔥 NEW AGENT
       
-      setIssues([...seoIssues, ...perfIssues, ...maintIssues, ...securityIssues, ...socialIssues, ...linkIssues]);
+      setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy]);
       setHasRun(true);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
+    } catch (err: any) { setError(err.message); } finally { setLoading(false); }
   };
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
-      
-      {/* Input Section */}
       <div className="bg-white border border-slate-200 rounded-xl p-6">
         <h2 className="text-lg font-semibold text-slate-900 mb-4">Run New Audit</h2>
         <div className="flex gap-4">
-          <input 
-            type="url" 
-            value={url} 
-            onChange={(e) => setUrl(e.target.value)} 
-            placeholder="https://example.com" 
-            className="flex-1 px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20" 
-          />
-          <button 
-            onClick={runAudit} 
-            disabled={loading || !url}
-            className="bg-slate-900 hover:bg-slate-800 text-white font-medium px-6 py-2 rounded-lg transition disabled:opacity-50"
-          >
+          <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://example.com" className="flex-1 px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+          <button onClick={runAudit} disabled={loading || !url} className="bg-slate-900 hover:bg-slate-800 text-white font-medium px-6 py-2 rounded-lg transition disabled:opacity-50">
             {loading ? 'Crawling...' : 'Run Agents'}
           </button>
         </div>
         {error && <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>}
       </div>
 
-      {/* Show results only if audit has run */}
       {hasRun && (
         <>
-          {/* SECTION 2: OVERALL SCORE */}
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col items-center justify-center text-center">
               <div className="text-sm font-medium text-slate-500 uppercase tracking-wider mb-2">Overall Quality Score</div>
               <div className="text-6xl font-bold text-slate-900 mb-3">{scoreData.overallScore}<span className="text-2xl text-slate-400">/100</span></div>
-              <span className={`px-3 py-1 rounded-full text-xs font-bold border ${CLASSIFICATION_COLORS[scoreData.classification]}`}>
-                {scoreData.classification}
-              </span>
+              <span className={`px-3 py-1 rounded-full text-xs font-bold border ${CLASSIFICATION_COLORS[scoreData.classification]}`}>{scoreData.classification}</span>
             </div>
-
             <div className="lg:col-span-2 bg-white border border-slate-200 rounded-xl p-6">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-3">AI Executive Summary</h3>
               <p className="text-slate-600 text-sm leading-relaxed">
@@ -136,7 +100,6 @@ export default function ReportDashboard() {
             </div>
           </div>
 
-          {/* SECTION 3: DONUT CHART */}
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <h3 className="text-lg font-semibold text-slate-900 mb-4">Testing Execution Summary</h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
@@ -176,7 +139,6 @@ export default function ReportDashboard() {
             </div>
           </div>
 
-          {/* SECTION 4: SEVERITY SUMMARY */}
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <h3 className="text-lg font-semibold text-slate-900 mb-4">Defect Severity Summary</h3>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
@@ -199,28 +161,35 @@ export default function ReportDashboard() {
             </div>
           </div>
 
-          {/* DETAILED FINDINGS */}
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <h3 className="text-lg font-semibold text-slate-900 mb-4">Detailed Findings</h3>
             {issues.length === 0 ? (
-              <div className="text-center py-8 text-slate-500">No issues found. The site passed all 19 checks.</div>
+              <div className="text-center py-8 text-slate-500">No issues found. The site passed all {TOTAL_CHECKS_PERFORMED} checks.</div>
             ) : (
               <div className="space-y-3">
                 {issues.map((issue) => (
                   <div key={issue.id} className="border border-slate-100 rounded-lg p-4 hover:bg-slate-50 transition">
                     <div className="flex items-start justify-between mb-2">
                       <div className="flex items-center gap-3">
-                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white`} style={{ backgroundColor: COLORS[issue.severity] }}>
-                          {issue.severity}
-                        </span>
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white`} style={{ backgroundColor: COLORS[issue.severity] }}>{issue.severity}</span>
                         <h4 className="font-semibold text-slate-900">{issue.title}</h4>
                       </div>
                       <span className="text-xs text-slate-500">{issue.department}</span>
                     </div>
                     <p className="text-sm text-slate-600 mb-2">{issue.description}</p>
-                    <div className="flex gap-4 text-xs text-slate-500">
+                    <div className="flex flex-col gap-2 text-xs text-slate-500">
                       <span><strong>Evidence:</strong> {issue.evidence}</span>
-                      {issue.recommendedFix && <span><strong>Fix:</strong> {issue.recommendedFix}</span>}
+                      {issue.recommendedFix && (
+                        <div className="flex items-center justify-between bg-slate-50 p-2 rounded border border-slate-200">
+                          <span><strong>Fix:</strong> {issue.recommendedFix}</span>
+                          <button 
+                            onClick={() => handleCopy(issue.recommendedFix!, issue.id)}
+                            className="ml-4 bg-slate-900 hover:bg-slate-800 text-white text-[10px] px-2 py-1 rounded transition whitespace-nowrap"
+                          >
+                            {copiedId === issue.id ? 'Copied!' : 'Copy Fix'}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 ))}

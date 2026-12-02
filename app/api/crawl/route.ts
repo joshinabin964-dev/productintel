@@ -16,39 +16,34 @@ interface PageMetrics {
   scriptTagCount: number;
   inlineStyleCount: number;
   totalHtmlSizeKB: number;
-  // NEW DATA FOR AGENTS
   ogTagsMissing: string[];
   twitterTagsMissing: string[];
   brokenLinks: string[];
+  securityHeaders: { hsts: string | null; xContentType: string | null; xFrame: string | null; csp: string | null };
+  // NEW PRIVACY DATA
+  trackerCount: number;
+  hasCookieBanner: boolean;
+  exposedEmails: string[];
 }
 
-function analyzePage(html: string, baseUrl: string, linksToCheck: string[] = []): PageMetrics {
+function analyzePage(html: string, baseUrl: string): PageMetrics {
   const $ = cheerio.load(html);
+  const bodyText = $('body').text().toLowerCase();
 
-  let imagesWithoutAlt = 0;
-  let buttonsWithoutText = 0;
-  let inputsWithoutLabels = 0;
-  let headingHierarchyErrors = 0;
-  let h1Count = 0;
-  let formFieldCount = 0;
-  let interactiveElementCount = 0;
-  let scriptTagCount = 0;
-  let inlineStyleCount = 0;
+  let imagesWithoutAlt = 0, buttonsWithoutText = 0, inputsWithoutLabels = 0;
+  let headingHierarchyErrors = 0, h1Count = 0, formFieldCount = 0, interactiveElementCount = 0;
+  let scriptTagCount = 0, inlineStyleCount = 0, trackerCount = 0;
   let internalLinks: string[] = [];
-  let brokenLinks: string[] = [];
 
   const title = $('title').first().text();
   const titleLength = title ? title.length : 0;
   const hasMetaDescription = $('meta[name="description"]').length > 0;
 
-  // --- SOCIAL & SEO CHECKS ---
   const requiredOgTags = ['og:title', 'og:description', 'og:image', 'og:url'];
   const ogTagsMissing = requiredOgTags.filter(tag => $(`meta[property="${tag}"]`).length === 0);
-  
   const requiredTwitterTags = ['twitter:card', 'twitter:title'];
   const twitterTagsMissing = requiredTwitterTags.filter(tag => $(`meta[name="${tag}"]`).length === 0);
 
-  // --- BASIC CHECKS ---
   $('img').each((_, el) => {
     if (!$(el).attr('alt') || $(el).attr('alt')!.trim() === '') imagesWithoutAlt++;
   });
@@ -81,6 +76,21 @@ function analyzePage(html: string, baseUrl: string, linksToCheck: string[] = [])
   inlineStyleCount = $('[style]').length;
   const totalHtmlSizeKB = html.length / 1024;
 
+  // --- PRIVACY CHECKS ---
+  const trackerKeywords = ['google-analytics', 'gtag', 'facebook', 'fbevents', 'hotjar', 'mixpanel', 'segment', 'googletagmanager'];
+  $('script[src]').each((_, el) => {
+    const src = $(el).attr('src')?.toLowerCase() || '';
+    if (trackerKeywords.some(k => src.includes(k))) trackerCount++;
+  });
+
+  const hasCookieBanner = (bodyText.includes('cookie') && (bodyText.includes('consent') || bodyText.includes('accept'))) || 
+                          $('[id*="cookie"], [class*="cookie"], [id*="consent"], [class*="consent"]').length > 0;
+
+  const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+  const rawEmails = bodyText.match(emailRegex) || [];
+  // Filter out common false positives
+  const exposedEmails = rawEmails.filter(e => !e.includes('schema.org') && !e.includes('w3.org') && !e.includes('example.com')).slice(0, 5);
+
   $('a').each((_, el) => {
     const href = $(el).attr('href');
     if (href && href.startsWith('/') && !href.startsWith('//')) {
@@ -92,22 +102,12 @@ function analyzePage(html: string, baseUrl: string, linksToCheck: string[] = [])
   });
 
   return {
-    titleLength,
-    hasMetaDescription,
-    h1Count,
-    headingHierarchyErrors,
-    imagesWithoutAlt,
-    buttonsWithoutText,
-    inputsWithoutLabels,
-    totalDomNodes,
-    formFieldCount,
-    interactiveElementCount,
-    scriptTagCount,
-    inlineStyleCount,
-    totalHtmlSizeKB,
-    ogTagsMissing,
-    twitterTagsMissing,
-    brokenLinks,
+    titleLength, hasMetaDescription, h1Count, headingHierarchyErrors, imagesWithoutAlt,
+    buttonsWithoutText, inputsWithoutLabels, totalDomNodes, formFieldCount, interactiveElementCount,
+    scriptTagCount, inlineStyleCount, totalHtmlSizeKB, ogTagsMissing, twitterTagsMissing,
+    brokenLinks: [], // Populated later
+    securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, // Populated later
+    trackerCount, hasCookieBanner, exposedEmails
   };
 }
 
@@ -119,70 +119,43 @@ export async function POST(request: NextRequest) {
     let parsed;
     try { 
       parsed = new URL(url); 
-      if (!parsed.protocol.startsWith('http')) {
-        return NextResponse.json({ error: 'URL must start with http:// or https://' }, { status: 400 });
-      }
-    } catch { 
-      return NextResponse.json({ error: 'Invalid URL format. Please check for typos.' }, { status: 400 }); 
-    }
+      if (!parsed.protocol.startsWith('http')) return NextResponse.json({ error: 'URL must start with http:// or https://' }, { status: 400 });
+    } catch { return NextResponse.json({ error: 'Invalid URL format.' }, { status: 400 }); }
     
     const baseUrl = parsed.origin;
     const headers = { 'User-Agent': 'ProductIntel-Bot/1.0' };
 
     let mainResponse;
-    try {
-      mainResponse = await fetch(url, { headers, redirect: 'follow' });
-    } catch (e) {
-      return NextResponse.json({ error: 'Could not connect to this website. The domain may not exist or is offline.' }, { status: 400 });
-    }
+    try { mainResponse = await fetch(url, { headers, redirect: 'follow' }); } 
+    catch (e) { return NextResponse.json({ error: 'Could not connect to this website.' }, { status: 400 }); }
 
-    if (!mainResponse.ok) {
-      return NextResponse.json({ error: `Website returned error code ${mainResponse.status}. The page does not exist or is blocking access.` }, { status: 400 });
-    }
-
+    if (!mainResponse.ok) return NextResponse.json({ error: `Website returned error code ${mainResponse.status}.` }, { status: 400 });
     const mainHtml = await mainResponse.text();
-
-    if (mainHtml.length < 1000) {
-      return NextResponse.json({ error: 'Website appears to be empty or invalid.' }, { status: 400 });
-    }
+    if (mainHtml.length < 1000) return NextResponse.json({ error: 'Website appears to be empty.' }, { status: 400 });
 
     const $ = cheerio.load(mainHtml);
     const pageTitle = $('title').first().text().toLowerCase();
-    if (pageTitle.includes('404') || pageTitle.includes('not found') || pageTitle.includes('page not found')) {
-      return NextResponse.json({ error: 'This specific page returns a "404 Not Found" error. Please enter a valid, existing page URL.' }, { status: 400 });
-    }
+    if (pageTitle.includes('404') || pageTitle.includes('not found')) return NextResponse.json({ error: 'Page returns a 404 error.' }, { status: 400 });
 
-    // --- CAPTURE SECURITY HEADERS ---
-    const securityHeaders = {
+    const mainMetrics = analyzePage(mainHtml, url);
+
+    // Capture Headers
+    mainMetrics.securityHeaders = {
       hsts: mainResponse.headers.get('strict-transport-security'),
       xContentType: mainResponse.headers.get('x-content-type-options'),
       xFrame: mainResponse.headers.get('x-frame-options'),
       csp: mainResponse.headers.get('content-security-policy'),
     };
 
-    const mainMetrics = analyzePage(mainHtml, url);
+    // Check Link Integrity
+    const linksToCheck = mainMetrics.internalLinks.slice(0, 5);
+    const linkResults = await Promise.all(linksToCheck.map(async (link) => {
+      try { const res = await fetch(link, { headers, method: 'HEAD' }); if (!res.ok) return link; } catch (e) { return link; }
+      return null;
+    }));
+    mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
 
-    // --- CHECK LINK INTEGRITY ---
-    const linksToCheck = mainMetrics.internalLinks.slice(0, 5); // Check first 5 internal links
-    const linkResults = await Promise.all(
-      linksToCheck.map(async (link) => {
-        try { 
-          const res = await fetch(link, { headers, method: 'HEAD' }); // HEAD is faster
-          if (!res.ok) return link; // Return the URL if it's broken
-        } catch (e) { return link; }
-        return null;
-      })
-    );
-    const brokenLinks = linkResults.filter((l): l is string => l !== null);
-
-    // Aggregate data
-    const aggregate = {
-      ...mainMetrics,
-      brokenLinks,
-      securityHeaders,
-    };
-
-    return NextResponse.json({ pagesCrawled: 1, metrics: aggregate });
+    return NextResponse.json({ pagesCrawled: 1, metrics: mainMetrics });
   } catch (error: any) {
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
