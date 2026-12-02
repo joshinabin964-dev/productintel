@@ -35,6 +35,8 @@ export default function ReportDashboard() {
   const [error, setError] = useState('');
   const [hasRun, setHasRun] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  // 🔥 NEW: Filter state
+  const [filter, setFilter] = useState('all');
 
   const scoreData = calculateReportScore(issues, TOTAL_CHECKS_PERFORMED);
   const passedTests = Math.max(0, TOTAL_CHECKS_PERFORMED - issues.length);
@@ -53,7 +55,7 @@ export default function ReportDashboard() {
 
   const runAudit = async () => {
     if (!url) return;
-    setLoading(true); setError(''); setIssues([]); setHasRun(false);
+    setLoading(true); setError(''); setIssues([]); setHasRun(false); setFilter('all');
 
     try {
       const res = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
@@ -73,12 +75,21 @@ export default function ReportDashboard() {
       const skimmingIssues = runSkimmingPersonaAgent(data.metrics, url); 
       const keyboardIssues = runKeyboardPersonaAgent(data.metrics, url); 
       const nonNativeIssues = runNonNativePersonaAgent(data.metrics, url); 
-      const explorerIssues = runExplorerPersonaAgent(data.metrics, url); // 🔥 PERSONA 6 (FINAL)
+      const explorerIssues = runExplorerPersonaAgent(data.metrics, url); 
       
       setIssues([...seo, ...perf, ...maint, ...sec, ...social, ...link, ...privacy, ...axeIssues, ...impatientIssues, ...skimmingIssues, ...keyboardIssues, ...nonNativeIssues, ...explorerIssues]);
       setHasRun(true);
     } catch (err: any) { setError(err.message); } finally { setLoading(false); }
   };
+
+  // 🔥 NEW: Filter logic based on the title tags we set in the agents
+  const filteredIssues = issues.filter((issue) => {
+    if (filter === 'all') return true;
+    if (filter === 'persona') return issue.title.includes('[Persona:');
+    if (filter === 'lighthouse') return issue.title.includes('[CONFIRMED]');
+    if (filter === 'technical') return !issue.title.includes('[Persona:') && !issue.title.includes('[CONFIRMED]');
+    return true;
+  });
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto space-y-6">
@@ -174,12 +185,40 @@ export default function ReportDashboard() {
           </div>
 
           <div className="bg-white border border-slate-200 rounded-xl p-6">
-            <h3 className="text-lg font-semibold text-slate-900 mb-4">Detailed Findings</h3>
-            {issues.length === 0 ? (
-              <div className="text-center py-8 text-slate-500">No issues found. The site passed all {TOTAL_CHECKS_PERFORMED} checks.</div>
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 mb-6">
+              <h3 className="text-lg font-semibold text-slate-900">Detailed Findings</h3>
+              {/* 🔥 NEW: Filter Bar */}
+              <div className="flex flex-wrap gap-2">
+                {[
+                  { id: 'all', label: 'All Findings' },
+                  { id: 'technical', label: 'Technical Bugs' },
+                  { id: 'persona', label: 'Persona Tests' },
+                  { id: 'lighthouse', label: 'Verified by Lighthouse' },
+                ].map((btn) => (
+                  <button
+                    key={btn.id}
+                    onClick={() => setFilter(btn.id)}
+                    className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition border ${
+                      filter === btn.id
+                        ? 'bg-slate-900 text-white border-slate-900'
+                        : 'bg-white text-slate-600 border-slate-200 hover:bg-slate-50'
+                    }`}
+                  >
+                    {btn.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {filteredIssues.length === 0 ? (
+              <div className="text-center py-8 text-slate-500">
+                {issues.length === 0 
+                  ? `No issues found. The site passed all ${TOTAL_CHECKS_PERFORMED} checks.` 
+                  : `No findings match the "${filter}" filter.`}
+              </div>
             ) : (
               <div className="space-y-3">
-                {issues.map((issue) => (
+                {filteredIssues.map((issue) => (
                   <div key={issue.id} className="border border-slate-100 rounded-lg p-4 hover:bg-slate-50 transition">
                     <div className="flex items-start justify-between mb-2">
                       <div className="flex items-center gap-3">
