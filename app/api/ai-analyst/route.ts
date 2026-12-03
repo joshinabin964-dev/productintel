@@ -2,124 +2,114 @@ import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'crypto';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const MODEL = 'openai/gpt-oss-120b';
 
 export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
-    const { url, findings } = body;
+    const { url, metrics } = body;
 
-    if (!url || !findings || !Array.isArray(findings)) {
-      return NextResponse.json({ error: 'Missing URL or findings' }, { status: 400 });
+    if (!url || !metrics) {
+      return NextResponse.json({ error: 'Missing URL or metrics' }, { status: 400 });
     }
 
-    // 1. Deterministic cache key
     const cacheKey = createHash('sha256')
-      .update(`${url}::${JSON.stringify(findings)}`)
+      .update(`${url}::${JSON.stringify(metrics)}`)
       .digest('hex');
 
-    // 2. Durable Supabase cache check
-    const { data: cachedRow, error: cacheError } = await supabaseAdmin
+    const { data: cachedRow } = await supabaseAdmin
       .from('ai_audit_cache')
       .select('analysis, created_at')
       .eq('cache_key', cacheKey)
       .single();
 
-    if (!cacheError && cachedRow) {
+    if (cachedRow) {
       const age = Date.now() - new Date(cachedRow.created_at).getTime();
       if (age < CACHE_TTL_MS) {
         return NextResponse.json({ analysis: cachedRow.analysis, cached: true });
       }
-      // Expired: delete it to keep table clean (fire and forget)
-      supabaseAdmin.from('ai_audit_cache').delete().eq('cache_key', cacheKey);
     }
 
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
-      return NextResponse.json({ 
-        analysis: '⚠️ AI summary unavailable: Groq API key not configured.', 
-        cached: false 
-      });
+      return NextResponse.json({ analysis: '⚠️ Groq API key missing.', cached: false });
     }
 
-    // 3. Build strict prompt
-    const findingsText = findings.length === 0
-      ? 'No defects detected. The site passed all checks.'
-      : findings.map((f: any, i: number) => 
-          `${i + 1}. [${f.severity}] ${f.title}\n   Description: ${f.description}\n   Fix: ${f.recommendedFix || 'N/A'}\n   Evidence: ${f.evidence || 'N/A'}`
-        ).join('\n\n');
+    const prompt = `You are a senior product analyst. Analyze these raw website metrics and generate a plain-English executive summary and a list of specific findings.
 
-    const prompt = `You are a senior product analyst writing a plain-English executive summary for a non-technical founder.
+URL: ${url}
 
-RULES (VIOLATING ANY RULE FAILS THE TASK):
-- You may ONLY reference findings listed below. NEVER invent a finding, metric, or recommendation that isn't in the data.
-- If there are 0 findings, say the site is clean. Do not fabricate issues.
-- Be direct. No fluff. No "As an AI language model."
+RAW METRICS:
+- Title Length: ${metrics.titleLength}
+- Has Meta Description: ${metrics.hasMetaDescription}
+- H1 Count: ${metrics.h1Count}
+- Heading Hierarchy Errors: ${metrics.headingHierarchyErrors}
+- Images Without Alt: ${metrics.imagesWithoutAlt}
+- Buttons Without Text: ${metrics.buttonsWithoutText}
+- Inputs Without Labels: ${metrics.inputsWithoutLabels}
+- Total DOM Nodes: ${metrics.totalDomNodes}
+- Form Fields: ${metrics.formFieldCount}
+- Interactive Elements: ${metrics.interactiveElementCount}
+- Script Tags: ${metrics.scriptTagCount}
+- Inline Styles: ${metrics.inlineStyleCount}
+- HTML Size (KB): ${metrics.totalHtmlSizeKB}
 
-URL analyzed: ${url}
+OUTPUT FORMAT (JSON):
+{
+  "summary": "2-3 sentence executive summary of the site's health.",
+  "findings": [
+    {
+      "severity": "Critical" | "Major" | "Minor" | "Informational",
+      "title": "Short title of the issue",
+      "description": "1-2 sentence description",
+      "fix": "Specific action to fix it"
+    }
+  ]
+}
 
-FINDINGS (${findings.length} total):
-${findingsText}
-
-OUTPUT FORMAT (max 250 words):
-1. **Overall Health:** One sentence on the site's state.
-2. **Top 3 Issues:** The highest-severity findings and why they matter to users/revenue.
-3. **First Fix:** The single highest-impact action to take today.
-4. **Persona Risk:** Which user persona (Impatient, Explorer, etc.) is most harmed, if any findings mention personas.`;
+RULES:
+- If a metric is 0 or good (e.g., hasMetaDescription is true), DO NOT list it as a finding.
+- Only list actual problems based on the metrics above.
+- If there are no problems, return an empty findings array.`;
 
     const callGroq = async () => {
       return fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
-        headers: {
-          'Authorization': `Bearer ${apiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          model: MODEL,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0,
-          max_tokens: 500,
-        }),
+        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: MODEL, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: 1000 }),
       });
     };
 
-    // 4. Call Groq with one retry on 429
     let response = await callGroq();
-    
     if (response.status === 429) {
-      // Rate limited: wait 1.5s and retry once
       await new Promise(r => setTimeout(r, 1500));
       response = await callGroq();
     }
 
     if (!response.ok) {
-      // Graceful fallback: don't break the UI, just inform the user
-      return NextResponse.json({ 
-        analysis: '⚠️ AI summary temporarily unavailable (rate limit or outage). Your deterministic findings below are still 100% valid.', 
-        cached: false 
-      });
+      return NextResponse.json({ analysis: '⚠️ AI unavailable.', cached: false });
     }
 
     const data = await response.json();
-    const analysis = data.choices?.[0]?.message?.content || 'No analysis generated.';
+    const content = data.choices?.[0]?.message?.content || '{}';
+    
+    // Parse the JSON from the AI response
+    let aiResult;
+    try {
+      // Groq might wrap JSON in markdown, strip it
+      const jsonStr = content.replace(/```json\n?/g, '').replace(/```/g, '').trim();
+      aiResult = JSON.parse(jsonStr);
+    } catch {
+      aiResult = { summary: content, findings: [] };
+    }
 
-    // 5. Insert into durable cache
-    await supabaseAdmin
-      .from('ai_audit_cache')
-      .upsert({ 
-        cache_key: cacheKey, 
-        url, 
-        analysis, 
-        model: MODEL,
-        created_at: new Date().toISOString() 
-      });
+    const finalOutput = `**EXECUTIVE SUMMARY**\n\n${aiResult.summary}\n\n**FINDINGS**\n\n${aiResult.findings.map((f: any, i: number) => `${i+1}. [${f.severity}] ${f.title}\n${f.description}\nFix: ${f.fix}`).join('\n\n')}`;
 
-    return NextResponse.json({ analysis, cached: false });
+    await supabaseAdmin.from('ai_audit_cache').upsert({ cache_key: cacheKey, url, analysis: finalOutput, model: MODEL, created_at: new Date().toISOString() });
+
+    return NextResponse.json({ analysis: finalOutput, findings: aiResult.findings, cached: false });
   } catch (e: any) {
-    return NextResponse.json({ 
-      analysis: '⚠️ AI summary failed to generate. Your deterministic findings below are still 100% valid.', 
-      cached: false 
-    });
+    return NextResponse.json({ error: e.message }, { status: 500 });
   }
 }
