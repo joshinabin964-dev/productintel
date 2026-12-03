@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { executeOrchestration, OrchestrationReport } from '../../../lib/orchestrator';
 import { runSeoAccessibilityAgent } from '../../../lib/agents/seoAccessibilityAgent';
 import { runPerformanceAgent } from '../../../lib/agents/performanceAgent';
 import { runMaintainabilityAgent } from '../../../lib/agents/maintainabilityAgent';
@@ -27,15 +26,14 @@ export default function AIAnalyst() {
   
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('');
-  const [report, setReport] = useState<OrchestrationReport | null>(null);
+  const [issues, setIssues] = useState<any[]>([]);
   const [marketData, setMarketData] = useState<any>(null);
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
   
-  // 🔥 NEW: Groq AI Analysis state
+  // 🔥 Groq AI Analysis state
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
-  const [aiLoading, setAiLoading] = useState(false);
   const [aiCached, setAiCached] = useState(false);
 
   const handleCopy = (text: string, id: string) => {
@@ -46,8 +44,7 @@ export default function AIAnalyst() {
 
   const runUrlAudit = async () => {
     if (!url || !agreedToTerms) return;
-    setLoading(true); setReport(null); setMarketData(null); setError('');
-    setAiAnalysis(null); setAiCached(false);
+    setLoading(true); setIssues([]); setAiAnalysis(null); setAiCached(false); setError('');
 
     try {
       setLoadingText('Crawling target and running 32-check audit...');
@@ -61,11 +58,6 @@ export default function AIAnalyst() {
       if (!res.ok) throw new Error(data.error || 'Crawl failed');
 
       setLoadingText('Running autonomous analysis agents...');
-      const orchestrationReport = executeOrchestration(data.metrics);
-      setReport(orchestrationReport);
-
-      // 🔥 Collect the real 32-check findings for Groq
-      setLoadingText('Generating deterministic AI summary...');
       const allIssues = [
         ...runSeoAccessibilityAgent(data.metrics, url),
         ...runPerformanceAgent(data.metrics, url),
@@ -82,7 +74,10 @@ export default function AIAnalyst() {
         ...runExplorerPersonaAgent(data.metrics, url),
       ];
 
-      // 🔥 Send to Groq (cached, temperature: 0)
+      setIssues(allIssues);
+
+      // 🔥 Send to Groq for AI summary
+      setLoadingText('Generating deterministic AI summary...');
       try {
         const aiRes = await fetch('/api/ai-analyst', {
           method: 'POST',
@@ -97,7 +92,7 @@ export default function AIAnalyst() {
           setAiAnalysis(`⚠️ AI summary unavailable: ${aiData.error}`);
         }
       } catch {
-        setAiAnalysis('⚠️ AI summary failed to load. The audit data is still valid above.');
+        setAiAnalysis('⚠️ AI summary failed to load. The audit data is still valid below.');
       }
     } catch (err: any) {
       setError(err.message || 'An unexpected error occurred.');
@@ -108,7 +103,7 @@ export default function AIAnalyst() {
 
   const runIdeaSimulation = () => {
     if (!idea || !price || !audience || !agreedToTerms) return;
-    setLoading(true); setReport(null); setMarketData(null); setError('');
+    setLoading(true); setIssues([]); setAiAnalysis(null); setMarketData(null); setError('');
     setLoadingText('Simulating buyer behavior and market penetration...');
 
     const p = parseFloat(price);
@@ -123,30 +118,18 @@ export default function AIAnalyst() {
     const TAM = a * p * 12; 
     const SAM = TAM * 0.10; 
     const SOM = SAM * 0.05; 
-    const cognitiveLoad = Math.min(10, Math.floor(idea.length / 50)); 
     
     setTimeout(() => {
-      setMarketData({ TAM, SAM, SOM, cognitiveLoad, idea });
+      setMarketData({ TAM, SAM, SOM, idea });
       setLoading(false);
     }, 1500);
-  };
-
-  // 🔥 Deterministic swarm: same report = same pattern, every time
-  const renderSwarm = () => {
-    if (!report) return null;
-    const defectRatio = report.totalDefectsFound / Math.max(1, report.totalAgentsDeployed);
-    // Use a seeded-ish pattern based on defect count so it's stable per report
-    return Array.from({ length: 1000 }).map((_, i) => {
-      const isDefect = (i * 7 + report.totalDefectsFound) % 100 < defectRatio * 100;
-      return <div key={i} className={`w-1.5 h-1.5 rounded-full ${isDefect ? 'bg-red-400' : 'bg-emerald-400'} opacity-80`} />;
-    });
   };
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
       <div className="mb-8">
-        <h1 className="text-2xl font-bold text-slate-900">1,000-Agent Command Center</h1>
-        <p className="text-slate-600 mt-1">Zero hallucinations. Autonomous behavioral simulation and live DOM crawling.</p>
+        <h1 className="text-2xl font-bold text-slate-900">AI Analyst</h1>
+        <p className="text-slate-600 mt-1">Deterministic 32-check audit with AI-powered executive summary.</p>
       </div>
 
       <div className="flex gap-2 mb-6 bg-slate-100 p-1 rounded-lg w-fit">
@@ -189,7 +172,7 @@ export default function AIAnalyst() {
         </div>
 
         <button onClick={mode === 'url' ? runUrlAudit : runIdeaSimulation} disabled={(!url && mode === 'url') || (!idea && mode === 'idea') || loading || !agreedToTerms} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium px-6 py-3 rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed">
-          {loading ? 'Processing...' : mode === 'url' ? 'Deploy 1,000 Agents' : 'Run Market Simulation'}
+          {loading ? 'Processing...' : mode === 'url' ? 'Run Audit' : 'Run Market Simulation'}
         </button>
         {error && <div className="mt-4 p-3 bg-red-50 border border-red-200 rounded-lg text-sm text-red-700">{error}</div>}
       </div>
@@ -201,30 +184,10 @@ export default function AIAnalyst() {
         </div>
       )}
 
-      {/* RESULTS: URL AUDIT + FIXES */}
-      {report && mode === 'url' && (
+      {/* RESULTS: URL AUDIT */}
+      {issues.length > 0 && mode === 'url' && (
         <div className="space-y-6">
-          <div className="bg-slate-900 rounded-xl p-6">
-            <div className="flex justify-between items-center mb-4">
-              <h3 className="text-white font-semibold">Live Agent Swarm (1,000 Nodes)</h3>
-              <div className="flex gap-4 text-xs">
-                <span className="flex items-center gap-1 text-emerald-400"><span className="w-2 h-2 rounded-full bg-emerald-400"></span> Passed</span>
-                <span className="flex items-center gap-1 text-red-400"><span className="w-2 h-2 rounded-full bg-red-400"></span> Defect Found</span>
-              </div>
-            </div>
-            <div className="flex flex-wrap gap-[2px] justify-center">
-              {renderSwarm()}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">System Confidence</div><div className="text-2xl font-bold text-indigo-600">{(report.overallConfidence.mean * 100).toFixed(1)}%</div></div>
-            <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Detection Accuracy</div><div className="text-2xl font-bold text-slate-900">{report.overallF1.toFixed(2)}</div></div>
-            <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Pages Crawled</div><div className="text-2xl font-bold text-slate-900">5</div></div>
-            <div className="bg-white border border-slate-200 rounded-xl p-5"><div className="text-xs text-slate-500 mb-1">Total Defects</div><div className="text-2xl font-bold text-red-600">{report.totalDefectsFound}</div></div>
-          </div>
-
-          {/* 🔥 NEW: Groq-Powered AI Executive Summary */}
+          {/* 🔥 AI Executive Summary */}
           <div className="bg-gradient-to-br from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6">
             <div className="flex items-center justify-between mb-4">
               <div className="flex items-center gap-2">
@@ -237,9 +200,7 @@ export default function AIAnalyst() {
                 <span className="px-2 py-1 rounded bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase border border-emerald-200">Cached</span>
               )}
             </div>
-            {aiLoading ? (
-              <div className="text-sm text-slate-600 italic">Generating deterministic summary...</div>
-            ) : aiAnalysis ? (
+            {aiAnalysis ? (
               <div className="text-sm text-slate-700 leading-relaxed whitespace-pre-wrap">{aiAnalysis}</div>
             ) : (
               <div className="text-sm text-slate-500 italic">AI summary is being generated...</div>
@@ -249,34 +210,53 @@ export default function AIAnalyst() {
             </div>
           </div>
 
-          {/* 🔥 THE FIX IT FOR ME ENGINE 🔥 */}
-          <div className="space-y-4">
-            <h3 className="text-xl font-bold text-slate-900">Auto-Generated Fixes</h3>
-            <p className="text-sm text-slate-600">Copy and paste these exact snippets into your website to instantly resolve the detected defects.</p>
-            
-            {report.departmentResults.map((dept) => (
-              <div key={dept.departmentId} className="bg-white border border-slate-200 rounded-xl overflow-hidden">
-                <div className="p-5 border-b border-slate-100 flex justify-between items-center">
-                  <div>
-                    <h4 className="font-semibold text-slate-900">{dept.departmentName}</h4>
-                    <p className="text-xs text-slate-500 mt-1">{dept.fixExplanation}</p>
+          {/* 🔥 32-Check Findings */}
+          <div className="bg-white border border-slate-200 rounded-xl p-6">
+            <h3 className="text-lg font-bold text-slate-900 mb-4">32-Check Audit Findings ({issues.length} issues found)</h3>
+            {issues.length === 0 ? (
+              <div className="text-center py-8 text-slate-500">No issues found. The site passed all checks.</div>
+            ) : (
+              <div className="space-y-3">
+                {issues.map((issue, idx) => (
+                  <div key={idx} className="border border-slate-100 rounded-lg p-4 hover:bg-slate-50 transition">
+                    <div className="flex items-start justify-between mb-2">
+                      <div className="flex items-center gap-3">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase text-white ${
+                          issue.severity === 'Critical' ? 'bg-red-500' :
+                          issue.severity === 'Major' ? 'bg-orange-500' :
+                          issue.severity === 'Minor' ? 'bg-yellow-500' : 'bg-blue-500'
+                        }`}>{issue.severity}</span>
+                        <h4 className="font-semibold text-slate-900 flex items-center gap-2 flex-wrap">
+                          {issue.title}
+                          {issue.title.includes('[CONFIRMED]') && (
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-700 text-[9px] font-bold uppercase border border-indigo-200">Verified by Lighthouse</span>
+                          )}
+                          {issue.title.includes('[Persona:') && (
+                            <span className="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[9px] font-bold uppercase border border-purple-200">Persona Test</span>
+                          )}
+                        </h4>
+                      </div>
+                      <span className="text-xs text-slate-500">{issue.department}</span>
+                    </div>
+                    <p className="text-sm text-slate-600 mb-2">{issue.description}</p>
+                    <div className="flex flex-col gap-2 text-xs text-slate-500">
+                      <span><strong>Evidence:</strong> {issue.evidence}</span>
+                      {issue.recommendedFix && (
+                        <div className="flex items-center justify-between bg-slate-50 p-2 rounded border border-slate-200">
+                          <span><strong>Fix:</strong> {issue.recommendedFix}</span>
+                          <button 
+                            onClick={() => handleCopy(issue.recommendedFix, `issue-${idx}`)}
+                            className="ml-4 bg-slate-900 hover:bg-slate-800 text-white text-[10px] px-2 py-1 rounded transition whitespace-nowrap"
+                          >
+                            {copiedId === `issue-${idx}` ? 'Copied!' : 'Copy Fix'}
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <div className="text-2xl font-bold text-red-600">{dept.defectsFound}</div>
-                    <div className="text-[10px] text-slate-400 uppercase">Issues Found</div>
-                  </div>
-                </div>
-                <div className="bg-slate-900 p-4 relative group">
-                  <pre className="text-xs font-mono text-emerald-400 overflow-x-auto whitespace-pre-wrap">{dept.fixCode}</pre>
-                  <button 
-                    onClick={() => handleCopy(dept.fixCode, dept.departmentId)}
-                    className="absolute top-3 right-3 bg-slate-800 hover:bg-slate-700 text-white text-xs px-3 py-1.5 rounded-md transition opacity-0 group-hover:opacity-100"
-                  >
-                    {copiedId === dept.departmentId ? 'Copied!' : 'Copy Code'}
-                  </button>
-                </div>
+                ))}
               </div>
-            ))}
+            )}
           </div>
         </div>
       )}
