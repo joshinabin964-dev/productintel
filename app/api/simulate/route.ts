@@ -4,12 +4,9 @@ import { createHash } from 'crypto';
 
 // 🔥 Seeded Random Number Generator for deterministic results
 function getSeededRNG(seedString: string) {
-  // Create a numeric seed from the string using SHA-256
   const hash = createHash('sha256').update(seedString).digest('hex');
-  // Take the first 8 characters and convert to an integer
   const seed = parseInt(hash.substring(0, 8), 16);
-  
-  // Mulberry32 algorithm
+
   let s = seed;
   return function() {
     let t = s += 0x6D2B79F5;
@@ -23,9 +20,8 @@ export async function POST(request: NextRequest) {
   try {
     const body = await request.json();
     const { token, visitors, productUrl, personas, goal } = body;
-    
-    // Default conversion rate if not provided (since UI removed it)
-    const conversionRate = body.conversionRate || 5; 
+
+    const conversionRate = body.conversionRate || 5;
 
     if (!token || !visitors) return NextResponse.json({ error: 'Missing data' }, { status: 400 });
 
@@ -40,10 +36,10 @@ export async function POST(request: NextRequest) {
 
     if (visitors > 5000) return NextResponse.json({ error: 'Max 5000 visitors per run.' }, { status: 400 });
 
-    const { data: profile } = await supabaseAdmin.from('profiles').select('id').eq('id', token).single();
+    // 🔥 FIX: Check onboarding table instead of profiles
+    const { data: profile } = await supabaseAdmin.from('onboarding').select('user_id').eq('user_id', token).single();
     if (!profile) return NextResponse.json({ error: 'Invalid workspace' }, { status: 401 });
 
-    // 🔥 Generate deterministic seed from inputs
     const seedString = `${productUrl}-${visitors}-${JSON.stringify(personas)}-${goal || 'signup'}`;
     const random = getSeededRNG(seedString);
 
@@ -55,7 +51,6 @@ export async function POST(request: NextRequest) {
     const sources = ['google.com', 'twitter.com', 'linkedin.com', 'facebook.com', 'direct'];
     const devices = ['Desktop', 'Mobile', 'Tablet'];
 
-    // 🔥 Helper to assign a persona based on the user's distribution using seeded random
     const getPersona = () => {
       const rand = random() * 100;
       let cumulative = 0;
@@ -71,35 +66,33 @@ export async function POST(request: NextRequest) {
       const ts = new Date(sevenDaysAgo + random() * (now - sevenDaysAgo));
       const source = sources[Math.floor(random() * sources.length)];
       const device = devices[Math.floor(random() * devices.length)];
-      
+
       let pageDepth = 1;
-      let timeOnPage = 5000; // 5 seconds default
+      let timeOnPage = 5000;
       let willConvert = random() * 100 < conversionRate;
 
-      // 🔥 Apply Persona Behavior Rules using seeded random
       if (persona === 'impatient') {
-        pageDepth = random() > 0.6 ? 1 : 2; // 60% bounce rate
-        timeOnPage = 2000; // 2 seconds
+        pageDepth = random() > 0.6 ? 1 : 2;
+        timeOnPage = 2000;
       } else if (persona === 'skimming') {
-        pageDepth = Math.floor(random() * 3) + 1; // 1-3 pages
-        timeOnPage = 3000; // 3 seconds
+        pageDepth = Math.floor(random() * 3) + 1;
+        timeOnPage = 3000;
       } else if (persona === 'explorer') {
-        pageDepth = Math.floor(random() * 4) + 3; // 3-6 pages (deep dive)
-        timeOnPage = 15000; // 15 seconds
-        willConvert = willConvert || random() > 0.5; // Explorers convert more
+        pageDepth = Math.floor(random() * 4) + 3;
+        timeOnPage = 15000;
+        willConvert = willConvert || random() > 0.5;
       } else if (persona === 'nonNative') {
         pageDepth = 2;
-        timeOnPage = 25000; // 25 seconds (reading slowly)
-        willConvert = random() * 100 < (conversionRate * 0.5); // Lower conversion
+        timeOnPage = 25000;
+        willConvert = random() * 100 < (conversionRate * 0.5);
       } else if (persona === 'keyboard') {
         pageDepth = 2;
         timeOnPage = 8000;
       } else if (persona === 'beginner') {
-        pageDepth = random() > 0.7 ? 1 : 2; // 70% bounce rate
-        timeOnPage = 12000; // Slow due to 3G
+        pageDepth = random() > 0.7 ? 1 : 2;
+        timeOnPage = 12000;
       }
 
-      // Generate Pageviews based on Persona Depth
       for (let p = 0; p < pageDepth; p++) {
         const path = p === 0 ? '/' : paths[Math.floor(random() * paths.length)];
         const fullUrl = `${origin}${path}`;
@@ -116,7 +109,6 @@ export async function POST(request: NextRequest) {
         });
       }
 
-      // Generate Conversion Event
       if (willConvert) {
         const convPath = random() > 0.5 ? '/signup' : '/pricing';
         eventsToInsert.push({
@@ -131,7 +123,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 🔥 BATCH inserts (500 at a time)
     const CHUNK = 500;
     for (let i = 0; i < eventsToInsert.length; i += CHUNK) {
       const chunk = eventsToInsert.slice(i, i + CHUNK);
