@@ -10,20 +10,20 @@ export default function Overview() {
   const [hour, setHour] = useState(new Date().getHours());
   const [feedbackCount, setFeedbackCount] = useState(0);
   const [loading, setLoading] = useState(true);
-  
-  // 🔥 NEW: Auto-Audit State
+
   const [auditMetrics, setAuditMetrics] = useState<any>(null);
   const [auditLoading, setAuditLoading] = useState(false);
+  // 🔥 Track failed image loads so we show a clean fallback, not a broken icon
+  const [imgFailed, setImgFailed] = useState<{ desktop: boolean; mobile: boolean }>({ desktop: false, mobile: false });
 
   useEffect(() => {
     setHour(new Date().getHours());
-    
     const loadData = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (user) {
         const { data: profile } = await supabase.from('profiles').select('name, workspace').eq('id', user.id).single();
         const { data: onboardData } = await supabase.from('onboarding').select('product_url').eq('user_id', user.id).single();
-        
+
         let displayName = 'there';
         if (profile?.name) displayName = profile.name.split(' ')[0];
         else if (user.user_metadata?.full_name) displayName = user.user_metadata.full_name.split(' ')[0];
@@ -39,10 +39,10 @@ export default function Overview() {
     loadData();
   }, []);
 
-  // 🔥 NEW: Automatically run audit when product URL is loaded
   useEffect(() => {
     if (onboarding?.url) {
       setAuditLoading(true);
+      setImgFailed({ desktop: false, mobile: false });
       fetch('/api/crawl', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -59,7 +59,6 @@ export default function Overview() {
 
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
-  // Helper to color-code Core Web Vitals
   const getCWVColor = (value: number, type: 'lcp' | 'cls' | 'inp') => {
     if (type === 'lcp') return value <= 2500 ? 'text-emerald-600' : value <= 4000 ? 'text-amber-600' : 'text-red-600';
     if (type === 'cls') return value <= 0.1 ? 'text-emerald-600' : value <= 0.25 ? 'text-amber-600' : 'text-red-600';
@@ -67,11 +66,30 @@ export default function Overview() {
     return 'text-slate-900';
   };
 
+  // 🔥 Reusable screenshot card with graceful fallback
+  const ScreenshotCard = ({ title, size, src, failed, onFail }: any) => (
+    <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
+      <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
+        <h3 className="text-sm font-bold text-slate-900">{title}</h3>
+        <span className="text-[10px] uppercase font-bold text-slate-500">{size}</span>
+      </div>
+      <div className={`bg-slate-100 flex items-center justify-center ${size === '1024px' ? 'aspect-video' : 'aspect-[9/16] max-h-[320px] mx-auto w-full max-w-[220px] rounded-b-xl border-x border-b border-slate-200'}`}>
+        {src && !failed ? (
+          <img src={src} alt={title} className="w-full h-full object-cover" loading="lazy" onError={onFail} />
+        ) : (
+          <div className="text-center p-4 text-slate-400 text-xs">
+            <svg className="w-8 h-8 mx-auto mb-2 opacity-50" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg>
+            Screenshot unavailable — page may be private or require login.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
   if (loading) return <div className="p-8 text-center text-slate-500">Loading dashboard...</div>;
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
-      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-8 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{greeting}, {session?.name}.</h1>
@@ -80,46 +98,33 @@ export default function Overview() {
           </p>
         </div>
         {!onboarding?.url && (
-          <Link href="/onboarding" className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium px-4 py-2 rounded-lg transition">
-            + Connect Product
-          </Link>
+          <Link href="/onboarding" className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium px-4 py-2 rounded-lg transition">+ Connect Product</Link>
         )}
       </div>
 
-      {/* 🔥 VISUAL INSPECTION BLOCK (Replaces the old status card) */}
       {onboarding?.url ? (
         auditLoading ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 mb-8 text-center">
             <div className="w-10 h-10 border-2 border-indigo-500 border-t-transparent rounded-full animate-spin mx-auto mb-4" />
-            <div className="text-sm text-slate-600">Running silent visual audit on {onboarding.url}...</div>
+            <div className="text-sm text-slate-600">Running silent visual audit (Google PageSpeed) on {onboarding.url}...</div>
           </div>
         ) : auditMetrics ? (
           <div className="space-y-6 mb-8">
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              {/* Desktop Screenshot */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">Desktop Inspection</h3>
-                  <span className="text-[10px] uppercase font-bold text-slate-500">1024px</span>
-                </div>
-                <div className="aspect-video bg-slate-100 flex items-center justify-center">
-                  <img src={`https://image.thum.io/get/width/1024/crop/768/noanimate/${encodeURIComponent(onboarding.url)}`} alt="Desktop" className="w-full h-full object-cover" loading="lazy" />
-                </div>
-              </div>
-
-              {/* Mobile Screenshot */}
-              <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
-                <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
-                  <h3 className="text-sm font-bold text-slate-900">Mobile Inspection</h3>
-                  <span className="text-[10px] uppercase font-bold text-slate-500">375px</span>
-                </div>
-                <div className="aspect-[9/16] max-h-[300px] bg-slate-100 flex items-center justify-center mx-auto w-full max-w-[200px] rounded-b-xl border-x border-b border-slate-200">
-                  <img src={`https://image.thum.io/get/width/375/crop/812/noanimate/${encodeURIComponent(onboarding.url)}`} alt="Mobile" className="w-full h-full object-cover" loading="lazy" />
-                </div>
-              </div>
+              <ScreenshotCard
+                title="Desktop Inspection" size="1024px"
+                src={auditMetrics.pageScreenshotDesktop}
+                failed={imgFailed.desktop}
+                onFail={() => setImgFailed(p => ({ ...p, desktop: true }))}
+              />
+              <ScreenshotCard
+                title="Mobile Inspection" size="375px"
+                src={auditMetrics.pageScreenshotMobile}
+                failed={imgFailed.mobile}
+                onFail={() => setImgFailed(p => ({ ...p, mobile: true }))}
+              />
             </div>
 
-            {/* Core Web Vitals */}
             <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
               <div className="flex items-center justify-between mb-4">
                 <h3 className="text-lg font-bold text-slate-900">Real Performance Metrics (Google PageSpeed)</h3>
@@ -128,9 +133,7 @@ export default function Overview() {
                     auditMetrics.lighthouseScore >= 90 ? 'bg-emerald-100 text-emerald-800 border-emerald-200' :
                     auditMetrics.lighthouseScore >= 50 ? 'bg-amber-100 text-amber-800 border-amber-200' :
                     'bg-red-100 text-red-800 border-red-200'
-                  }`}>
-                    Accessibility: {auditMetrics.lighthouseScore}/100
-                  </span>
+                  }`}>Accessibility: {auditMetrics.lighthouseScore}/100</span>
                 )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -157,7 +160,7 @@ export default function Overview() {
           </div>
         ) : (
           <div className="bg-red-50 border border-red-200 rounded-xl p-5 mb-8 text-center text-red-700">
-            Could not fetch visual metrics for this URL. Please check the AI Analyst tab for details.
+            Could not fetch visual metrics for this URL. Check the AI Analyst tab for details.
           </div>
         )
       ) : (
@@ -172,7 +175,6 @@ export default function Overview() {
         </div>
       )}
 
-      {/* KPI Grid - HONEST NUMBERS */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         {[
           { label: 'Total registered users', value: '0' },
@@ -192,31 +194,23 @@ export default function Overview() {
         ))}
       </div>
 
-      {/* Charts - Clean Empty State */}
       <div className="grid md:grid-cols-2 gap-6 mb-8">
         <div className="bg-white border border-slate-200 rounded-xl p-6">
           <h3 className="font-semibold text-slate-900 mb-4">User activity</h3>
-          <div className="h-48 flex items-center justify-center bg-slate-50 rounded-lg border border-dashed border-slate-200">
-            <p className="text-sm text-slate-400">No data yet</p>
-          </div>
+          <div className="h-48 flex items-center justify-center bg-slate-50 rounded-lg border border-dashed border-slate-200"><p className="text-sm text-slate-400">No data yet</p></div>
         </div>
         <div className="bg-white border border-slate-200 rounded-xl p-6">
           <h3 className="font-semibold text-slate-900 mb-4">Retention trend</h3>
-          <div className="h-48 flex items-center justify-center bg-slate-50 rounded-lg border border-dashed border-slate-200">
-            <p className="text-sm text-slate-400">No data yet</p>
-          </div>
+          <div className="h-48 flex items-center justify-center bg-slate-50 rounded-lg border border-dashed border-slate-200"><p className="text-sm text-slate-400">No data yet</p></div>
         </div>
       </div>
 
-      {/* Action Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
           <h3 className="font-semibold text-slate-900 text-lg">Deep Dive AI Analysis</h3>
           <p className="text-sm text-slate-600 mt-1">Run a full 32-check deterministic audit with AI executive summary on your connected product.</p>
         </div>
-        <Link href="/dashboard/ai-analyst" className="bg-slate-900 hover:bg-slate-800 text-white font-medium px-6 py-2.5 rounded-lg transition whitespace-nowrap">
-          Open AI Analyst
-        </Link>
+        <Link href="/dashboard/ai-analyst" className="bg-slate-900 hover:bg-slate-800 text-white font-medium px-6 py-2.5 rounded-lg transition whitespace-nowrap">Open AI Analyst</Link>
       </div>
     </div>
   );

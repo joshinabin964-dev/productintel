@@ -38,9 +38,11 @@ interface PageMetrics {
   subheadingCount: number;
   keyboardTraps: number;
   complexWordRatio: number;
-  // 🔥 NEW: PERSISTENT EXPLORER PERSONA DATA
   missingTrustLinks: string[];
   internalLinks: string[];
+  // 🔥 NEW: PageSpeed-rendered screenshots (base64 data URLs)
+  pageScreenshotDesktop: string | null;
+  pageScreenshotMobile: string | null;
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -90,11 +92,10 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
   const totalWordCount = bodyText.split(/\s+/).filter(Boolean).length;
   const subheadingCount = $('h2, h3, h4, h5, h6').length;
   const keyboardTraps = $('div[onclick]:not([tabindex]), span[onclick]:not([tabindex]), div[role="button"]:not([tabindex]), span[role="button"]:not([tabindex])').length;
-  
+
   const longWords = bodyText.split(/\s+/).filter(w => w.length > 10).length;
   const complexWordRatio = totalWordCount > 0 ? longWords / totalWordCount : 0;
 
-  // 🔥 PERSISTENT EXPLORER PERSONA: scan for trust links
   const trustKeywords = ['privacy', 'terms', 'contact'];
   const foundTrustLinks = new Set<string>();
   $('a').each((_, el) => {
@@ -117,7 +118,7 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     if (trackerKeywords.some(k => src.includes(k))) trackerCount++;
   });
 
-  const hasCookieBanner = (bodyText.includes('cookie') && (bodyText.includes('consent') || bodyText.includes('accept'))) || 
+  const hasCookieBanner = (bodyText.includes('cookie') && (bodyText.includes('consent') || bodyText.includes('accept'))) ||
                           $('[id*="cookie"], [class*="cookie"], [id*="consent"], [class*="consent"]').length > 0;
 
   const emailRegex = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
@@ -138,15 +139,17 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     titleLength, hasMetaDescription, h1Count, headingHierarchyErrors, imagesWithoutAlt,
     buttonsWithoutText, inputsWithoutLabels, totalDomNodes, formFieldCount, interactiveElementCount,
     scriptTagCount, inlineStyleCount, totalHtmlSizeKB, ogTagsMissing, twitterTagsMissing,
-    brokenLinks: [], 
-    securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null }, 
+    brokenLinks: [],
+    securityHeaders: { hsts: null, xContentType: null, xFrame: null, csp: null },
     trackerCount, hasCookieBanner, exposedEmails,
     lighthouseScore: 0, axeViolations: [], coreWebVitals: { lcp: 0, cls: 0, inp: 0 },
     totalWordCount, subheadingCount,
     keyboardTraps,
     complexWordRatio,
     missingTrustLinks,
-    internalLinks // 🔥 FIXED: Added missing internalLinks to return object
+    internalLinks,
+    pageScreenshotDesktop: null,
+    pageScreenshotMobile: null,
   };
 }
 
@@ -156,16 +159,16 @@ export async function POST(request: NextRequest) {
     if (!url) return NextResponse.json({ error: 'URL is required' }, { status: 400 });
 
     let parsed;
-    try { 
-      parsed = new URL(url); 
+    try {
+      parsed = new URL(url);
       if (!parsed.protocol.startsWith('http')) return NextResponse.json({ error: 'URL must start with http:// or https://' }, { status: 400 });
     } catch { return NextResponse.json({ error: 'Invalid URL format.' }, { status: 400 }); }
-    
+
     const baseUrl = parsed.origin;
     const headers = { 'User-Agent': 'ProductIntel-Bot/1.0' };
 
     let mainResponse;
-    try { mainResponse = await fetch(url, { headers, redirect: 'follow' }); } 
+    try { mainResponse = await fetch(url, { headers, redirect: 'follow' }); }
     catch (e) { return NextResponse.json({ error: 'Could not connect to this website.' }, { status: 400 }); }
 
     if (!mainResponse.ok) return NextResponse.json({ error: `Website returned error code ${mainResponse.status}.` }, { status: 400 });
@@ -192,43 +195,51 @@ export async function POST(request: NextRequest) {
     }));
     mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
 
+    // 🔥 PARALLEL PageSpeed: mobile + desktop, same trusted source as CWV
+    const fetchPageSpeed = async (strategy: 'mobile' | 'desktop') => {
+      const pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance&category=accessibility`;
+      const res = await fetch(pageSpeedUrl);
+      if (!res.ok) return null;
+      const data = await res.json();
+      return data.lighthouseResult || null;
+    };
+
     try {
-      const pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=accessibility`;
-      const psResponse = await fetch(pageSpeedUrl);
-      
-      if (psResponse.ok) {
-        const psData = await psResponse.json();
-        const lighthouse = psData.lighthouseResult;
-        
-        mainMetrics.lighthouseScore = Math.round(lighthouse.categories.accessibility.score * 100);
-        
+      const [mobileLH, desktopLH] = await Promise.all([
+        fetchPageSpeed('mobile'),
+        fetchPageSpeed('desktop'),
+      ]);
+
+      if (mobileLH) {
+        mainMetrics.lighthouseScore = Math.round((mobileLH.categories?.accessibility?.score ?? 0) * 100);
+
         const axeAudits = [
-          'color-contrast', 'image-alt', 'label', 'link-name', 'list', 
+          'color-contrast', 'image-alt', 'label', 'link-name', 'list',
           'listitem', 'meta-viewport', 'document-title', 'html-has-lang'
         ];
-        
         mainMetrics.axeViolations = axeAudits
-          .filter(auditId => lighthouse.audits[auditId] && lighthouse.audits[auditId].score === 0)
+          .filter(auditId => mobileLH.audits[auditId] && mobileLH.audits[auditId].score === 0)
           .map(auditId => {
-            const audit = lighthouse.audits[auditId];
+            const audit = mobileLH.audits[auditId];
             const selector = audit.details?.items?.[0]?.node?.selector || 'Unknown element';
-            return {
-              id: auditId,
-              title: audit.title,
-              description: audit.description,
-              selector: selector,
-              score: audit.score
-            };
+            return { id: auditId, title: audit.title, description: audit.description, selector, score: audit.score };
           });
 
-        const metrics = lighthouse.audits;
+        const m = mobileLH.audits;
         mainMetrics.coreWebVitals = {
-          lcp: metrics['largest-contentful-paint']?.numericValue || 0,
-          cls: metrics['cumulative-layout-shift']?.numericValue || 0,
-          inp: metrics['interaction-to-next-paint']?.numericValue || 0
+          lcp: m['largest-contentful-paint']?.numericValue || 0,
+          cls: m['cumulative-layout-shift']?.numericValue || 0,
+          inp: m['interaction-to-next-paint']?.numericValue || 0
         };
+        // 🔥 Mobile screenshot from PageSpeed itself
+        mainMetrics.pageScreenshotMobile = m['screenshot']?.dataUrl || null;
       }
-    } catch (e) {
+
+      if (desktopLH) {
+        // 🔥 Desktop screenshot from PageSpeed itself
+        mainMetrics.pageScreenshotDesktop = desktopLH.audits['screenshot']?.dataUrl || null;
+      }
+    } catch (e: any) {
       console.error('PageSpeed API failed, continuing with static checks:', e.message);
     }
 
