@@ -46,16 +46,17 @@ export default function Onboarding() {
       // 1. Simulate a real connection check (In production, this would be a backend ping)
       await new Promise(resolve => setTimeout(resolve, 2000));
 
-      // 2. Save to Supabase 'onboarding' table
+      // 2. Save to Supabase 'onboarding' table (using upsert to handle existing rows)
       const { error } = await supabase
         .from('onboarding')
-        .insert([
+        .upsert(
           { 
             user_id: userId, 
             product_url: url, 
             objectives: objectives 
           },
-        ]);
+          { onConflict: 'user_id' }
+        );
 
       if (error) throw error;
 
