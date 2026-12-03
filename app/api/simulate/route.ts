@@ -36,7 +36,7 @@ export async function POST(request: NextRequest) {
 
     if (visitors > 5000) return NextResponse.json({ error: 'Max 5000 visitors per run.' }, { status: 400 });
 
-    // 🔥 FIX: Check onboarding table instead of profiles
+    // 🔥 Check onboarding table to validate workspace
     const { data: profile } = await supabaseAdmin.from('onboarding').select('user_id').eq('user_id', token).single();
     if (!profile) return NextResponse.json({ error: 'Invalid workspace' }, { status: 401 });
 
@@ -48,8 +48,17 @@ export async function POST(request: NextRequest) {
     const sevenDaysAgo = now - (7 * 24 * 60 * 60 * 1000);
 
     const paths = ['/', '/features', '/pricing', '/about', '/blog', '/contact', '/docs', '/signup'];
-    const sources = ['google.com', 'twitter.com', 'linkedin.com', 'facebook.com', 'direct'];
     const devices = ['Desktop', 'Mobile', 'Tablet'];
+
+    // 🔥 REALISTIC SOURCES: Each persona gets sources that match their behavior
+    const personaSources: Record<string, string[]> = {
+      impatient: ['twitter.com', 'facebook.com', 'instagram.com'],
+      skimming: ['google.com', 'bing.com', 'duckduckgo.com'],
+      explorer: ['direct', 'google.com', 'reddit.com'],
+      nonNative: ['google.com', 'bing.com', 'translate.google.com'],
+      keyboard: ['direct', 'github.com', 'stackoverflow.com'],
+      beginner: ['facebook.com', 'linkedin.com', 'youtube.com'],
+    };
 
     const getPersona = () => {
       const rand = random() * 100;
@@ -64,7 +73,11 @@ export async function POST(request: NextRequest) {
     for (let i = 0; i < visitors; i++) {
       const persona = getPersona();
       const ts = new Date(sevenDaysAgo + random() * (now - sevenDaysAgo));
-      const source = sources[Math.floor(random() * sources.length)];
+      
+      // 🔥 Pick source from the persona's specific list
+      const personaSourceList = personaSources[persona] || ['google.com'];
+      const source = personaSourceList[Math.floor(random() * personaSourceList.length)];
+      
       const device = devices[Math.floor(random() * devices.length)];
 
       let pageDepth = 1;
