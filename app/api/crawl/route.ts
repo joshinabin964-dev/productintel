@@ -40,6 +40,7 @@ interface PageMetrics {
   complexWordRatio: number;
   // 🔥 NEW: PERSISTENT EXPLORER PERSONA DATA
   missingTrustLinks: string[];
+  internalLinks: string[];
 }
 
 function analyzePage(html: string, baseUrl: string): PageMetrics {
@@ -144,7 +145,8 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
     totalWordCount, subheadingCount,
     keyboardTraps,
     complexWordRatio,
-    missingTrustLinks
+    missingTrustLinks,
+    internalLinks // 🔥 FIXED: Added missing internalLinks to return object
   };
 }
 
