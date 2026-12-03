@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { createHash } from 'crypto';
+import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-// 🔥 In-memory cache (per server instance). For production at scale, use Redis or Supabase.
-const cache = new Map<string, { analysis: string; timestamp: number }>();
-const CACHE_TTL = 1000 * 60 * 60 * 24; // 24 hours
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000; // 24 hours
+const MODEL = 'openai/gpt-oss-120b';
 
 export async function POST(request: NextRequest) {
   try {
@@ -14,22 +14,36 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Missing URL or findings' }, { status: 400 });
     }
 
-    // 🔥 Deterministic cache key: same URL + same findings = same result, $0
+    // 1. Deterministic cache key
     const cacheKey = createHash('sha256')
       .update(`${url}::${JSON.stringify(findings)}`)
       .digest('hex');
 
-    const cached = cache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL) {
-      return NextResponse.json({ analysis: cached.analysis, cached: true });
+    // 2. Durable Supabase cache check
+    const { data: cachedRow, error: cacheError } = await supabaseAdmin
+      .from('ai_audit_cache')
+      .select('analysis, created_at')
+      .eq('cache_key', cacheKey)
+      .single();
+
+    if (!cacheError && cachedRow) {
+      const age = Date.now() - new Date(cachedRow.created_at).getTime();
+      if (age < CACHE_TTL_MS) {
+        return NextResponse.json({ analysis: cachedRow.analysis, cached: true });
+      }
+      // Expired: delete it to keep table clean (fire and forget)
+      supabaseAdmin.from('ai_audit_cache').delete().eq('cache_key', cacheKey);
     }
 
     const apiKey = process.env.GROQ_API_KEY;
     if (!apiKey) {
-      return NextResponse.json({ error: 'Groq API key not configured in Vercel env vars' }, { status: 500 });
+      return NextResponse.json({ 
+        analysis: '⚠️ AI summary unavailable: Groq API key not configured.', 
+        cached: false 
+      });
     }
 
-    // 🔥 Build a strict, finding-only prompt. The LLM is a translator, not an inventor.
+    // 3. Build strict prompt
     const findingsText = findings.length === 0
       ? 'No defects detected. The site passed all checks.'
       : findings.map((f: any, i: number) => 
@@ -54,32 +68,58 @@ OUTPUT FORMAT (max 250 words):
 3. **First Fix:** The single highest-impact action to take today.
 4. **Persona Risk:** Which user persona (Impatient, Explorer, etc.) is most harmed, if any findings mention personas.`;
 
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'Authorization': `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        model: 'openai/gpt-oss-120b',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0, // 🔥 deterministic — same input, same output
-        max_tokens: 500,
-      }),
-    });
+    const callGroq = async () => {
+      return fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: {
+          'Authorization': `Bearer ${apiKey}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          model: MODEL,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0,
+          max_tokens: 500,
+        }),
+      });
+    };
+
+    // 4. Call Groq with one retry on 429
+    let response = await callGroq();
+    
+    if (response.status === 429) {
+      // Rate limited: wait 1.5s and retry once
+      await new Promise(r => setTimeout(r, 1500));
+      response = await callGroq();
+    }
 
     if (!response.ok) {
-      const errText = await response.text();
-      return NextResponse.json({ error: `Groq API error: ${errText}` }, { status: 502 });
+      // Graceful fallback: don't break the UI, just inform the user
+      return NextResponse.json({ 
+        analysis: '⚠️ AI summary temporarily unavailable (rate limit or outage). Your deterministic findings below are still 100% valid.', 
+        cached: false 
+      });
     }
 
     const data = await response.json();
     const analysis = data.choices?.[0]?.message?.content || 'No analysis generated.';
 
-    cache.set(cacheKey, { analysis, timestamp: Date.now() });
+    // 5. Insert into durable cache
+    await supabaseAdmin
+      .from('ai_audit_cache')
+      .upsert({ 
+        cache_key: cacheKey, 
+        url, 
+        analysis, 
+        model: MODEL,
+        created_at: new Date().toISOString() 
+      });
 
     return NextResponse.json({ analysis, cached: false });
   } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    return NextResponse.json({ 
+      analysis: '⚠️ AI summary failed to generate. Your deterministic findings below are still 100% valid.', 
+      cached: false 
+    });
   }
 }
