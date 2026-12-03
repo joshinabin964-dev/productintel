@@ -1,7 +1,6 @@
 'use client';
 
 import { useState } from 'react';
-import { useRouter } from 'next/navigation';
 
 export default function AIAnalyst() {
   const [url, setUrl] = useState('');
@@ -12,7 +11,6 @@ export default function AIAnalyst() {
   const [aiCached, setAiCached] = useState(false);
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
-  const router = useRouter();
 
   const runAudit = async () => {
     if (!url || !agreedToTerms) return;
@@ -20,7 +18,6 @@ export default function AIAnalyst() {
 
     try {
       setLoadingText('Crawling target...');
-      // 1. Crawl
       const crawlRes = await fetch('/api/crawl', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -30,7 +27,6 @@ export default function AIAnalyst() {
       if (!crawlRes.ok) throw new Error(crawlData.error || 'Crawl failed');
 
       setLoadingText('AI is analyzing raw metrics...');
-      // 2. Send raw metrics to AI (No more 13 agents!)
       const aiRes = await fetch('/api/ai-analyst', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -57,6 +53,14 @@ export default function AIAnalyst() {
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900">AI Analyst</h1>
         <p className="text-slate-600 mt-1">Direct AI analysis of your website's raw metrics.</p>
+      </div>
+
+      {/* 🔥 OPTION B: The Professional Disclaimer */}
+      <div className="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-6 flex gap-3">
+        <svg className="w-5 h-5 text-amber-600 flex-shrink-0 mt-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+        <div className="text-sm text-amber-800">
+          <span className="font-semibold">Scanner Limitation:</span> This tool analyzes raw server-rendered HTML. It does not execute JavaScript. If your site relies heavily on client-side rendering (like React/Vue), some interactive elements may not be visible to this specific scanner.
+        </div>
       </div>
 
       <div className="bg-white border border-slate-200 rounded-xl p-6 mb-6">

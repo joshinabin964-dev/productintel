@@ -36,7 +36,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ analysis: '⚠️ Groq API key missing.', cached: false });
     }
 
-    const prompt = `You are a senior product analyst. Analyze these raw website metrics and generate a plain-English executive summary and a list of specific findings.
+    // 🔥 TIGHTENED PROMPT (Option A)
+    const prompt = `You are a senior product analyst analyzing raw server-rendered HTML metrics. You are a structural scanner, not a visual browser. 
 
 URL: ${url}
 
@@ -57,7 +58,7 @@ RAW METRICS:
 
 OUTPUT FORMAT (JSON):
 {
-  "summary": "2-3 sentence executive summary of the site's health.",
+  "summary": "2-3 sentence executive summary of the site's structural health.",
   "findings": [
     {
       "severity": "Critical" | "Major" | "Minor" | "Informational",
@@ -68,9 +69,10 @@ OUTPUT FORMAT (JSON):
   ]
 }
 
-RULES:
-- If a metric is 0 or good (e.g., hasMetaDescription is true), DO NOT list it as a finding.
+RULES (STRICT):
+- If a metric is 0 or good, DO NOT list it as a finding.
 - Only list actual problems based on the metrics above.
+- NEVER say "no errors exist". Instead, say "no structural errors detected in the raw HTML".
 - If there are no problems, return an empty findings array.`;
 
     const callGroq = async () => {
@@ -94,10 +96,8 @@ RULES:
     const data = await response.json();
     const content = data.choices?.[0]?.message?.content || '{}';
     
-    // Parse the JSON from the AI response
     let aiResult;
     try {
-      // Groq might wrap JSON in markdown, strip it
       const jsonStr = content.replace(/```json\n?/g, '').replace(/```/g, '').trim();
       aiResult = JSON.parse(jsonStr);
     } catch {
