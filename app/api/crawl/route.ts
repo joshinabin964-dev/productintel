@@ -40,7 +40,6 @@ interface PageMetrics {
   complexWordRatio: number;
   missingTrustLinks: string[];
   internalLinks: string[];
-  // 🔥 NEW: PageSpeed-rendered screenshots (base64 data URLs)
   pageScreenshotDesktop: string | null;
   pageScreenshotMobile: string | null;
 }
@@ -195,11 +194,17 @@ export async function POST(request: NextRequest) {
     }));
     mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
 
-    // 🔥 PARALLEL PageSpeed: mobile + desktop, same trusted source as CWV
+    // 🔥 PageSpeed now uses an OPTIONAL free API key, and the CORRECT audit name.
+    const psKey = process.env.PAGESPEED_API_KEY;
     const fetchPageSpeed = async (strategy: 'mobile' | 'desktop') => {
-      const pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance&category=accessibility`;
+      let pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance&category=accessibility`;
+      if (psKey) pageSpeedUrl += `&key=${psKey}`;
       const res = await fetch(pageSpeedUrl);
-      if (!res.ok) return null;
+      if (!res.ok) {
+        const errText = await res.text();
+        console.error(`PageSpeed ${strategy} failed (${res.status}):`, errText.slice(0, 200));
+        return null;
+      }
       const data = await res.json();
       return data.lighthouseResult || null;
     };
@@ -231,13 +236,13 @@ export async function POST(request: NextRequest) {
           cls: m['cumulative-layout-shift']?.numericValue || 0,
           inp: m['interaction-to-next-paint']?.numericValue || 0
         };
-        // 🔥 Mobile screenshot from PageSpeed itself
-        mainMetrics.pageScreenshotMobile = m['screenshot']?.dataUrl || null;
+        // 🔥 FIXED: correct audit name is 'final-screenshot'
+        mainMetrics.pageScreenshotMobile = m['final-screenshot']?.dataUrl || null;
       }
 
       if (desktopLH) {
-        // 🔥 Desktop screenshot from PageSpeed itself
-        mainMetrics.pageScreenshotDesktop = desktopLH.audits['screenshot']?.dataUrl || null;
+        // 🔥 FIXED: correct audit name is 'final-screenshot'
+        mainMetrics.pageScreenshotDesktop = desktopLH.audits['final-screenshot']?.dataUrl || null;
       }
     } catch (e: any) {
       console.error('PageSpeed API failed, continuing with static checks:', e.message);
