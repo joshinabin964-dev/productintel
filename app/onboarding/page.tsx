@@ -13,7 +13,6 @@ export default function Onboarding() {
   const [userId, setUserId] = useState<string | null>(null);
   const router = useRouter();
 
-  // Get the current user's ID from Supabase
   useEffect(() => {
     const getUser = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -43,24 +42,22 @@ export default function Onboarding() {
     setVerifying(true);
 
     try {
-      // 1. Simulate a real connection check (In production, this would be a backend ping)
       await new Promise(resolve => setTimeout(resolve, 2000));
 
-      // 2. Save to Supabase 'onboarding' table (using upsert to handle existing rows)
-      const { error } = await supabase
-        .from('onboarding')
-        .upsert(
-          { 
-            user_id: userId, 
-            product_url: url, 
-            objectives: objectives 
-          },
-          { onConflict: 'user_id' }
-        );
+      // 🔥 Call the backend API instead of the browser client
+      const res = await fetch('/api/onboarding', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ userId, product_url: url, objectives }),
+      });
 
-      if (error) throw error;
+      const data = await res.json();
 
-      // 3. Update local session for the UI
+      if (!res.ok) {
+        // If it still fails, the alert will now show the REAL database error
+        throw new Error(data.error || 'Failed to save');
+      }
+
       const sessionStr = localStorage.getItem('pi_session');
       if (sessionStr) {
         const session = JSON.parse(sessionStr);
@@ -68,11 +65,11 @@ export default function Onboarding() {
       }
 
       setVerifying(false);
-      setStep(4); // Move to success screen
-    } catch (err) {
+      setStep(4);
+    } catch (err: any) {
       console.error('Error saving onboarding:', err);
       setVerifying(false);
-      alert('Failed to save progress. Please try again.');
+      alert(`Error: ${err.message}`);
     }
   };
 
@@ -85,7 +82,6 @@ export default function Onboarding() {
         </div>
 
         <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
-          {/* Progress */}
           <div className="flex gap-2 mb-8">
             {[1, 2, 3].map(n => (
               <div key={n} className={`h-1 flex-1 rounded-full ${n <= step ? 'bg-indigo-600' : 'bg-slate-200'}`} />
