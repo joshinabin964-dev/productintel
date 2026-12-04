@@ -30,13 +30,28 @@ export default function ReportsPage() {
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
-      {/* 🔥 Print Styles: Hides sidebar/buttons when saving as PDF */}
+      {/* 🔥 Print Styles: Only hide UI elements, show the report */}
       <style>{`
         @media print {
-          body * { visibility: hidden; }
-          #printable-report, #printable-report * { visibility: visible; }
-          #printable-report { position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 20px; }
-          .no-print { display: none !important; }
+          body * {
+            visibility: hidden;
+          }
+          #printable-report,
+          #printable-report * {
+            visibility: visible;
+          }
+          #printable-report {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            margin: 0;
+            padding: 20px;
+            background: white;
+          }
+          .no-print {
+            display: none !important;
+          }
         }
       `}</style>
 
