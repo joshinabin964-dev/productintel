@@ -9,8 +9,7 @@ export default function Overview() {
   const [onboarding, setOnboarding] = useState<any>(null);
   const [hour, setHour] = useState(new Date().getHours());
   const [loading, setLoading] = useState(true);
-  
-  // 🔥 Real Data State
+
   const [stats, setStats] = useState({ visitors: 0, pageviews: 0, topReferrer: 'N/A', topPage: 'N/A' });
   const [auditMetrics, setAuditMetrics] = useState<any>(null);
   const [auditLoading, setAuditLoading] = useState(false);
@@ -36,49 +35,29 @@ export default function Overview() {
     loadData();
   }, []);
 
-  // 🔥 Fetch Real Analytics Data
+  // 🔥 REAL, SCOPED, DEDUPED STATS
   useEffect(() => {
     const fetchStats = async () => {
-      if (!session?.userId) return;
-      
-      // 1. Total Unique Visitors
-      const { count: visitors } = await supabase
-        .from('events')
-        .select('metadata->>visitor_id', { count: 'exact', head: true })
-        .eq('user_id', session.userId);
+      if (!session?.userId || !onboarding?.url) {
+        setStats({ visitors: 0, pageviews: 0, topReferrer: 'N/A', topPage: 'N/A' });
+        return;
+      }
+      let origin;
+      try { origin = new URL(onboarding.url).origin; } catch { return; }
 
-      // 2. Total Pageviews
-      const { count: pageviews } = await supabase
-        .from('events')
-        .select('*', { count: 'exact', head: true })
-        .eq('user_id', session.userId);
-
-      // 3. Top Referrer (Simplified)
-      const { data: refData } = await supabase
-        .from('events')
-        .select('referrer')
-        .eq('user_id', session.userId)
-        .neq('referrer', 'direct')
-        .limit(1);
-
-      // 4. Top Page (Simplified)
-      const { data: pageData } = await supabase
-        .from('events')
-        .select('url')
-        .eq('user_id', session.userId)
-        .limit(1);
-
-      setStats({
-        visitors: visitors || 0,
-        pageviews: pageviews || 0,
-        topReferrer: refData?.[0]?.referrer || 'Direct',
-        topPage: pageData?.[0]?.url ? new URL(pageData[0].url).pathname : 'N/A'
-      });
+      const { data: rpc } = await supabase.rpc('get_workspace_stats', { p_product_origin: origin });
+      if (rpc) {
+        setStats({
+          visitors: rpc.unique_visitors ?? 0,
+          pageviews: rpc.pageviews ?? 0,
+          topReferrer: rpc.top_referrer || 'Direct',
+          topPage: rpc.top_page ? new URL(rpc.top_page).pathname : 'N/A'
+        });
+      }
     };
     fetchStats();
-  }, [session?.userId]);
+  }, [session?.userId, onboarding?.url]);
 
-  // 🔥 Visual Audit (Existing logic)
   useEffect(() => {
     if (onboarding?.url) {
       setAuditLoading(true);
@@ -89,10 +68,7 @@ export default function Overview() {
         body: JSON.stringify({ url: onboarding.url })
       })
       .then(res => res.json())
-      .then(data => {
-        if (data.metrics) setAuditMetrics(data.metrics);
-        setAuditLoading(false);
-      })
+      .then(data => { if (data.metrics) setAuditMetrics(data.metrics); setAuditLoading(false); })
       .catch(() => setAuditLoading(false));
     }
   }, [onboarding?.url]);
@@ -110,7 +86,6 @@ export default function Overview() {
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
-      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-8 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{greeting}, {session?.name}.</h1>
@@ -123,23 +98,21 @@ export default function Overview() {
         )}
       </div>
 
-      {/* 🔥 INSTALL TRACKING CARD */}
       {onboarding?.url && session?.userId && (
         <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-xl p-6 mb-8 text-white shadow-lg">
           <div className="flex items-start justify-between">
-            <div>
+            <div className="w-full">
               <h3 className="text-lg font-bold mb-2">Install Tracking Script</h3>
               <p className="text-indigo-100 text-sm mb-4 max-w-xl">Paste this code into the <code className="bg-white/20 px-1 rounded">&lt;head&gt;</code> of your website to start collecting real-time data.</p>
-              <div className="bg-black/30 rounded-lg p-3 font-mono text-xs text-indigo-100 border border-white/10 select-all">
+              <div className="bg-black/30 rounded-lg p-3 font-mono text-xs text-indigo-100 border border-white/10 select-all break-all">
                 {`<script src="https://productintel-lake.vercel.app/tracking.js" data-site-id="${session.userId}"></script>`}
               </div>
             </div>
-            <div className="hidden md:block text-4xl opacity-20">📡</div>
+            <div className="hidden md:block text-4xl opacity-20 ml-4">📡</div>
           </div>
         </div>
       )}
 
-      {/* 🔥 REAL KPI GRID */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500 mb-2">Total Unique Visitors</div>
@@ -159,7 +132,6 @@ export default function Overview() {
         </div>
       </div>
 
-      {/* 🔥 VISUAL INSPECTION BLOCK */}
       {onboarding?.url ? (
         auditLoading ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 mb-8 text-center">
@@ -233,7 +205,6 @@ export default function Overview() {
         ) : null
       ) : null}
 
-      {/* Action Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
           <h3 className="font-semibold text-slate-900 text-lg">Deep Dive AI Analysis</h3>
