@@ -152,6 +152,39 @@ function analyzePage(html: string, baseUrl: string): PageMetrics {
   };
 }
 
+// 🔥 Comprehensive screenshot extractor that checks all known locations
+function extractScreenshot(lighthouseResult: any): string | null {
+  if (!lighthouseResult) return null;
+
+  // Method 1: Check audits['final-screenshot'].details.data
+  const finalScreenshot = lighthouseResult.audits?.['final-screenshot'];
+  if (finalScreenshot?.details?.data) {
+    return finalScreenshot.details.data;
+  }
+
+  // Method 2: Check audits['screenshot'].details.data
+  const screenshot = lighthouseResult.audits?.['screenshot'];
+  if (screenshot?.details?.data) {
+    return screenshot.details.data;
+  }
+
+  // Method 3: Check top-level screenshots array
+  if (lighthouseResult.screenshots?.[0]?.data) {
+    return lighthouseResult.screenshots[0].data;
+  }
+
+  // Method 4: Check audits['final-screenshot'].dataUrl (older format)
+  if (finalScreenshot?.dataUrl) {
+    return finalScreenshot.dataUrl;
+  }
+
+  // Method 5: Log the structure for debugging
+  console.log('📸 Screenshot not found. Available audit keys:', Object.keys(lighthouseResult.audits || {}).filter(k => k.includes('screenshot')));
+  console.log('📸 Top-level keys:', Object.keys(lighthouseResult));
+
+  return null;
+}
+
 export async function POST(request: NextRequest) {
   try {
     const { url } = await request.json();
@@ -237,15 +270,15 @@ export async function POST(request: NextRequest) {
           inp: m['interaction-to-next-paint']?.numericValue || 0
         };
         
-        // 🔥 FIXED: Google hides the image inside details.data
-        const getScreenshot = (audit: any) => audit?.details?.data || audit?.dataUrl || null;
-        mainMetrics.pageScreenshotMobile = getScreenshot(m['final-screenshot']) || getScreenshot(m['screenshot']);
+        // 🔥 Use comprehensive extractor
+        mainMetrics.pageScreenshotMobile = extractScreenshot(mobileLH);
+        console.log('📱 Mobile screenshot extracted:', mainMetrics.pageScreenshotMobile ? 'YES' : 'NO');
       }
 
       if (desktopLH) {
-        // 🔥 FIXED: Google hides the image inside details.data
-        const getScreenshot = (audit: any) => audit?.details?.data || audit?.dataUrl || null;
-        mainMetrics.pageScreenshotDesktop = getScreenshot(desktopLH.audits['final-screenshot']) || getScreenshot(desktopLH.audits['screenshot']);
+        // 🔥 Use comprehensive extractor
+        mainMetrics.pageScreenshotDesktop = extractScreenshot(desktopLH);
+        console.log('🖥️ Desktop screenshot extracted:', mainMetrics.pageScreenshotDesktop ? 'YES' : 'NO');
       }
     } catch (e: any) {
       console.error('PageSpeed API failed, continuing with static checks:', e.message);
