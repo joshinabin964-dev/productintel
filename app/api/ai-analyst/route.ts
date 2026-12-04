@@ -9,7 +9,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'URL is required' }, { status: 400 });
     }
 
-    // 1. Check Cache First (Save money and time)
+    // 1. Check Cache First
     const { data: cachedData } = await supabaseAdmin
       .from('ai_audit_cache')
       .select('*')
@@ -18,39 +18,58 @@ export async function POST(request: NextRequest) {
 
     if (cachedData) {
       return NextResponse.json({ 
+        report: cachedData.report || null, // New structure
         analysis: cachedData.analysis, 
         findings: cachedData.findings || [],
-        metrics: cachedData.metrics || metrics, // Use cached metrics if available
+        metrics: cachedData.metrics || metrics, 
         cached: true 
       });
     }
 
-    // 2. Prepare the Prompt for the AI
+    // 2. THE ADVANCED MEGA-PROMPT
     const prompt = `
-      You are an expert web performance and UX auditor. 
-      Analyze the following website URL and its technical metrics.
-      
-      URL: ${url}
-      Metrics: ${JSON.stringify(metrics)}
-      
-      Provide a comprehensive executive summary (2-3 paragraphs) analyzing the site's performance, accessibility, and SEO based on the metrics.
-      
-      Then, provide a JSON array of exactly 3 to 5 specific, actionable findings. Each finding must have:
-      - "severity": "Critical", "Major", or "Minor"
-      - "title": A short, punchy title
-      - "description": What the issue is
-      - "fix": How to fix it
-      
-      Format your response EXACTLY like this:
-      **EXECUTIVE SUMMARY**
-      [Your summary here]
+You are the world's leading Senior Product Auditor AI, combining the expertise of a VP of Engineering, a Growth Hacker, and a UX Researcher. 
 
-      **FINDINGS**
-      \`\`\`json
-      [
+Analyze the following website URL and its technical metrics.
+
+URL: ${url}
+Technical Metrics: ${JSON.stringify(metrics)}
+
+You must perform a deep, multi-dimensional analysis across 5 pillars:
+1. PERFORMANCE & CORE WEB VITALS
+2. UX & CONVERSION RATE OPTIMIZATION (CRO)
+3. SEARCH ENGINE OPTIMIZATION (SEO)
+4. ACCESSIBILITY & INCLUSIVITY
+5. SECURITY & TRUST
+
+For each pillar, provide a score (0-100), a brief analysis, and 1-2 specific, high-impact findings.
+
+Finally, provide a "Strategic Roadmap" with a 30-60-90 day plan for the founder.
+
+Output your response EXACTLY as a valid JSON object with this structure. Do not include markdown formatting like \`\`\`json, just the raw JSON:
+{
+  "overall_score": 85,
+  "pillars": [
+    {
+      "name": "Performance",
+      "score": 70,
+      "analysis": "The site loads reasonably well but...",
+      "findings": [
         { "severity": "Major", "title": "...", "description": "...", "fix": "..." }
       ]
-      \`\`\`
+    },
+    { "name": "UX & CRO", "score": 90, "analysis": "...", "findings": [] },
+    { "name": "SEO", "score": 60, "analysis": "...", "findings": [] },
+    { "name": "Accessibility", "score": 80, "analysis": "...", "findings": [] },
+    { "name": "Security", "score": 95, "analysis": "...", "findings": [] }
+  ],
+  "roadmap": {
+    "30_days": "Focus on fixing the Critical LCP issue by...",
+    "60_days": "Implement the new CTA strategy identified in the UX pillar...",
+    "90_days": "Roll out the full accessibility compliance suite..."
+  },
+  "executive_summary": "A 2-sentence high-level verdict for the CEO."
+}
     `;
 
     // 3. Call Groq API
@@ -62,8 +81,11 @@ export async function POST(request: NextRequest) {
       },
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.7,
+        messages: [
+          { role: 'system', content: 'You are an expert web auditor. You only output valid JSON. No markdown, no conversational text.' },
+          { role: 'user', content: prompt }
+        ],
+        temperature: 0.3, // Lower temperature for more precise, analytical output
       }),
     });
 
@@ -71,45 +93,47 @@ export async function POST(request: NextRequest) {
     const groqData = await groqRes.json();
     const aiText = groqData.choices[0]?.message?.content || '';
 
-    // 4. Parse the AI Response
-    let analysisText = aiText;
+    // 4. Parse the Advanced JSON
+    let advancedReport: any = null;
     let findingsArray: any[] = [];
+    let summaryText = '';
 
-    // Extract Executive Summary
-    const summaryMatch = aiText.match(/\*\*EXECUTIVE SUMMARY\*\*([\s\S]*?)\*\*FINDINGS\*\*/i);
-    if (summaryMatch) {
-      analysisText = summaryMatch[1].trim();
+    try {
+      // Clean up any accidental markdown from the LLM
+      const cleanJson = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
+      advancedReport = JSON.parse(cleanJson);
+      
+      summaryText = advancedReport.executive_summary || '';
+      
+      // Flatten all findings from all pillars into one array for the database
+      advancedReport.pillars.forEach((pillar: any) => {
+        if (pillar.findings) {
+          findingsArray = [...findingsArray, ...pillar.findings];
+        }
+      });
+    } catch (e) {
+      console.error('Failed to parse advanced JSON:', e);
+      summaryText = aiText; // Fallback to raw text if JSON fails
     }
 
-    // Extract JSON Findings
-    const jsonMatch = aiText.match(/```json\s*([\s\S]*?)\s*```/i);
-    if (jsonMatch) {
-      try {
-        findingsArray = JSON.parse(jsonMatch[1]);
-      } catch (e) {
-        console.error('Failed to parse findings JSON:', e);
-      }
-    }
-
-    // 5. 🔥 SAVE TO DATABASE (The crucial step for Reports)
+    // 5. SAVE TO DATABASE
     const { error: dbError } = await supabaseAdmin
       .from('ai_audit_cache')
       .upsert({
         url: url,
-        analysis: analysisText,
-        findings: findingsArray, // Saves the array of issues
-        metrics: metrics,        // Saves screenshots and CWV data
-        model: 'llama-3.3-70b-versatile',
+        analysis: summaryText,
+        findings: findingsArray,
+        report: advancedReport, // 🔥 Store the full advanced JSON here
+        metrics: metrics,
+        model: 'llama-3.3-70b-versatile (Advanced Agent)',
         created_at: new Date().toISOString()
       }, { onConflict: 'url' });
 
-    if (dbError) {
-      console.error('Database upsert error:', dbError);
-      // Don't fail the request if DB fails, just return the AI text
-    }
+    if (dbError) console.error('Database upsert error:', dbError);
 
     return NextResponse.json({ 
-      analysis: analysisText, 
+      report: advancedReport,
+      analysis: summaryText, 
       findings: findingsArray,
       metrics: metrics,
       cached: false 
