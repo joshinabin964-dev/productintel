@@ -8,7 +8,7 @@ export default function AIAnalyst() {
   const [loadingText, setLoadingText] = useState('');
   const [aiAnalysis, setAiAnalysis] = useState<string | null>(null);
   const [findings, setFindings] = useState<any[]>([]);
-  const [metrics, setMetrics] = useState<any>(null); // 🔥 NEW: Store raw metrics for UI
+  const [metrics, setMetrics] = useState<any>(null); 
   const [aiCached, setAiCached] = useState(false);
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
@@ -27,7 +27,6 @@ export default function AIAnalyst() {
       const crawlData = await crawlRes.json();
       if (!crawlRes.ok) throw new Error(crawlData.error || 'Crawl failed');
 
-      // 🔥 Save metrics so we can show screenshots and CWV
       setMetrics(crawlData.metrics);
 
       setLoadingText('AI is analyzing raw metrics...');
@@ -52,7 +51,6 @@ export default function AIAnalyst() {
     }
   };
 
-  // Helper to color-code Core Web Vitals
   const getCWVColor = (value: number, type: 'lcp' | 'cls' | 'inp') => {
     if (type === 'lcp') return value <= 2500 ? 'text-emerald-600' : value <= 4000 ? 'text-amber-600' : 'text-red-600';
     if (type === 'cls') return value <= 0.1 ? 'text-emerald-600' : value <= 0.25 ? 'text-amber-600' : 'text-red-600';
@@ -98,7 +96,7 @@ export default function AIAnalyst() {
         </div>
       )}
 
-      {/* 🔥 VISUAL & PERFORMANCE INSPECTION (NEW) */}
+      {/* 🔥 VISUAL & PERFORMANCE INSPECTION */}
       {metrics && (
         <div className="space-y-6 mb-8">
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -109,12 +107,11 @@ export default function AIAnalyst() {
                 <span className="text-[10px] uppercase font-bold text-slate-500">1024px</span>
               </div>
               <div className="aspect-video bg-slate-100 flex items-center justify-center">
-                <img 
-                  src={`https://image.thum.io/get/width/1024/crop/768/noanimate/${encodeURIComponent(url)}`} 
-                  alt="Desktop Screenshot" 
-                  className="w-full h-full object-cover"
-                  loading="lazy"
-                />
+                {metrics.pageScreenshotDesktop ? (
+                  <img src={metrics.pageScreenshotDesktop} alt="Desktop" className="w-full h-full object-cover" loading="lazy" />
+                ) : (
+                  <div className="text-slate-400 text-sm text-center p-4">Screenshot unavailable for this URL.</div>
+                )}
               </div>
             </div>
 
@@ -125,12 +122,11 @@ export default function AIAnalyst() {
                 <span className="text-[10px] uppercase font-bold text-slate-500">375px</span>
               </div>
               <div className="aspect-[9/16] max-h-[400px] bg-slate-100 flex items-center justify-center mx-auto w-full max-w-[250px] rounded-b-xl border-x border-b border-slate-200">
-                <img 
-                  src={`https://image.thum.io/get/width/375/crop/812/noanimate/${encodeURIComponent(url)}`} 
-                  alt="Mobile Screenshot" 
-                  className="w-full h-full object-cover"
-                  loading="lazy"
-                />
+                {metrics.pageScreenshotMobile ? (
+                  <img src={metrics.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" loading="lazy" />
+                ) : (
+                  <div className="text-slate-400 text-sm text-center p-4">Screenshot unavailable for this URL.</div>
+                )}
               </div>
             </div>
           </div>
