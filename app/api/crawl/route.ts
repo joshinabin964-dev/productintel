@@ -194,7 +194,7 @@ export async function POST(request: NextRequest) {
     }));
     mainMetrics.brokenLinks = linkResults.filter((l): l is string => l !== null);
 
-    // 🔥 PageSpeed now uses an OPTIONAL free API key, and the CORRECT audit name.
+    // 🔥 PageSpeed with API key
     const psKey = process.env.PAGESPEED_API_KEY;
     const fetchPageSpeed = async (strategy: 'mobile' | 'desktop') => {
       let pageSpeedUrl = `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=${strategy}&category=performance&category=accessibility`;
@@ -236,13 +236,16 @@ export async function POST(request: NextRequest) {
           cls: m['cumulative-layout-shift']?.numericValue || 0,
           inp: m['interaction-to-next-paint']?.numericValue || 0
         };
-        // 🔥 FIXED: correct audit name is 'final-screenshot'
-        mainMetrics.pageScreenshotMobile = m['final-screenshot']?.dataUrl || null;
+        
+        // 🔥 FIXED: Google hides the image inside details.data
+        const getScreenshot = (audit: any) => audit?.details?.data || audit?.dataUrl || null;
+        mainMetrics.pageScreenshotMobile = getScreenshot(m['final-screenshot']) || getScreenshot(m['screenshot']);
       }
 
       if (desktopLH) {
-        // 🔥 FIXED: correct audit name is 'final-screenshot'
-        mainMetrics.pageScreenshotDesktop = desktopLH.audits['final-screenshot']?.dataUrl || null;
+        // 🔥 FIXED: Google hides the image inside details.data
+        const getScreenshot = (audit: any) => audit?.details?.data || audit?.dataUrl || null;
+        mainMetrics.pageScreenshotDesktop = getScreenshot(desktopLH.audits['final-screenshot']) || getScreenshot(desktopLH.audits['screenshot']);
       }
     } catch (e: any) {
       console.error('PageSpeed API failed, continuing with static checks:', e.message);
