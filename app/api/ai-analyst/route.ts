@@ -1,115 +1,122 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { createHash } from 'crypto';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-
-const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const MODEL = 'openai/gpt-oss-120b';
 
 export async function POST(request: NextRequest) {
   try {
-    const body = await request.json();
-    const { url, metrics } = body;
+    const { url, metrics } = await request.json();
 
-    if (!url || !metrics) {
-      return NextResponse.json({ error: 'Missing URL or metrics' }, { status: 400 });
+    if (!url) {
+      return NextResponse.json({ error: 'URL is required' }, { status: 400 });
     }
 
-    const cacheKey = createHash('sha256')
-      .update(`${url}::${JSON.stringify(metrics)}`)
-      .digest('hex');
-
-    const { data: cachedRow } = await supabaseAdmin
+    // 1. Check Cache First (Save money and time)
+    const { data: cachedData } = await supabaseAdmin
       .from('ai_audit_cache')
-      .select('analysis, created_at')
-      .eq('cache_key', cacheKey)
+      .select('*')
+      .eq('url', url)
       .single();
 
-    if (cachedRow) {
-      const age = Date.now() - new Date(cachedRow.created_at).getTime();
-      if (age < CACHE_TTL_MS) {
-        return NextResponse.json({ analysis: cachedRow.analysis, cached: true });
+    if (cachedData) {
+      return NextResponse.json({ 
+        analysis: cachedData.analysis, 
+        findings: cachedData.findings || [],
+        metrics: cachedData.metrics || metrics, // Use cached metrics if available
+        cached: true 
+      });
+    }
+
+    // 2. Prepare the Prompt for the AI
+    const prompt = `
+      You are an expert web performance and UX auditor. 
+      Analyze the following website URL and its technical metrics.
+      
+      URL: ${url}
+      Metrics: ${JSON.stringify(metrics)}
+      
+      Provide a comprehensive executive summary (2-3 paragraphs) analyzing the site's performance, accessibility, and SEO based on the metrics.
+      
+      Then, provide a JSON array of exactly 3 to 5 specific, actionable findings. Each finding must have:
+      - "severity": "Critical", "Major", or "Minor"
+      - "title": A short, punchy title
+      - "description": What the issue is
+      - "fix": How to fix it
+      
+      Format your response EXACTLY like this:
+      **EXECUTIVE SUMMARY**
+      [Your summary here]
+
+      **FINDINGS**
+      \`\`\`json
+      [
+        { "severity": "Major", "title": "...", "description": "...", "fix": "..." }
+      ]
+      \`\`\`
+    `;
+
+    // 3. Call Groq API
+    const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.7,
+      }),
+    });
+
+    if (!groqRes.ok) throw new Error('Groq API failed');
+    const groqData = await groqRes.json();
+    const aiText = groqData.choices[0]?.message?.content || '';
+
+    // 4. Parse the AI Response
+    let analysisText = aiText;
+    let findingsArray: any[] = [];
+
+    // Extract Executive Summary
+    const summaryMatch = aiText.match(/\*\*EXECUTIVE SUMMARY\*\*([\s\S]*?)\*\*FINDINGS\*\*/i);
+    if (summaryMatch) {
+      analysisText = summaryMatch[1].trim();
+    }
+
+    // Extract JSON Findings
+    const jsonMatch = aiText.match(/```json\s*([\s\S]*?)\s*```/i);
+    if (jsonMatch) {
+      try {
+        findingsArray = JSON.parse(jsonMatch[1]);
+      } catch (e) {
+        console.error('Failed to parse findings JSON:', e);
       }
     }
 
-    const apiKey = process.env.GROQ_API_KEY;
-    if (!apiKey) {
-      return NextResponse.json({ analysis: '⚠️ Groq API key missing.', cached: false });
+    // 5. 🔥 SAVE TO DATABASE (The crucial step for Reports)
+    const { error: dbError } = await supabaseAdmin
+      .from('ai_audit_cache')
+      .upsert({
+        url: url,
+        analysis: analysisText,
+        findings: findingsArray, // Saves the array of issues
+        metrics: metrics,        // Saves screenshots and CWV data
+        model: 'llama-3.3-70b-versatile',
+        created_at: new Date().toISOString()
+      }, { onConflict: 'url' });
+
+    if (dbError) {
+      console.error('Database upsert error:', dbError);
+      // Don't fail the request if DB fails, just return the AI text
     }
 
-    // 🔥 TIGHTENED PROMPT (Option A)
-    const prompt = `You are a senior product analyst analyzing raw server-rendered HTML metrics. You are a structural scanner, not a visual browser. 
+    return NextResponse.json({ 
+      analysis: analysisText, 
+      findings: findingsArray,
+      metrics: metrics,
+      cached: false 
+    });
 
-URL: ${url}
-
-RAW METRICS:
-- Title Length: ${metrics.titleLength}
-- Has Meta Description: ${metrics.hasMetaDescription}
-- H1 Count: ${metrics.h1Count}
-- Heading Hierarchy Errors: ${metrics.headingHierarchyErrors}
-- Images Without Alt: ${metrics.imagesWithoutAlt}
-- Buttons Without Text: ${metrics.buttonsWithoutText}
-- Inputs Without Labels: ${metrics.inputsWithoutLabels}
-- Total DOM Nodes: ${metrics.totalDomNodes}
-- Form Fields: ${metrics.formFieldCount}
-- Interactive Elements: ${metrics.interactiveElementCount}
-- Script Tags: ${metrics.scriptTagCount}
-- Inline Styles: ${metrics.inlineStyleCount}
-- HTML Size (KB): ${metrics.totalHtmlSizeKB}
-
-OUTPUT FORMAT (JSON):
-{
-  "summary": "2-3 sentence executive summary of the site's structural health.",
-  "findings": [
-    {
-      "severity": "Critical" | "Major" | "Minor" | "Informational",
-      "title": "Short title of the issue",
-      "description": "1-2 sentence description",
-      "fix": "Specific action to fix it"
-    }
-  ]
-}
-
-RULES (STRICT):
-- If a metric is 0 or good, DO NOT list it as a finding.
-- Only list actual problems based on the metrics above.
-- NEVER say "no errors exist". Instead, say "no structural errors detected in the raw HTML".
-- If there are no problems, return an empty findings array.`;
-
-    const callGroq = async () => {
-      return fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model: MODEL, messages: [{ role: 'user', content: prompt }], temperature: 0, max_tokens: 1000 }),
-      });
-    };
-
-    let response = await callGroq();
-    if (response.status === 429) {
-      await new Promise(r => setTimeout(r, 1500));
-      response = await callGroq();
-    }
-
-    if (!response.ok) {
-      return NextResponse.json({ analysis: '⚠️ AI unavailable.', cached: false });
-    }
-
-    const data = await response.json();
-    const content = data.choices?.[0]?.message?.content || '{}';
-    
-    let aiResult;
-    try {
-      const jsonStr = content.replace(/```json\n?/g, '').replace(/```/g, '').trim();
-      aiResult = JSON.parse(jsonStr);
-    } catch {
-      aiResult = { summary: content, findings: [] };
-    }
-
-    const finalOutput = `**EXECUTIVE SUMMARY**\n\n${aiResult.summary}\n\n**FINDINGS**\n\n${aiResult.findings.map((f: any, i: number) => `${i+1}. [${f.severity}] ${f.title}\n${f.description}\nFix: ${f.fix}`).join('\n\n')}`;
-
-    await supabaseAdmin.from('ai_audit_cache').upsert({ cache_key: cacheKey, url, analysis: finalOutput, model: MODEL, created_at: new Date().toISOString() });
-
-    return NextResponse.json({ analysis: finalOutput, findings: aiResult.findings, cached: false });
-  } catch (e: any) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+  } catch (error: any) {
+    console.error('AI Analyst Error:', error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
   }
 }
