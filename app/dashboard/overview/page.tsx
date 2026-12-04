@@ -86,6 +86,7 @@ export default function Overview() {
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
+      {/* Header */}
       <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-8 gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">{greeting}, {session?.name}.</h1>
@@ -98,21 +99,27 @@ export default function Overview() {
         )}
       </div>
 
-      {onboarding?.url && session?.userId && (
-        <div className="bg-gradient-to-r from-indigo-600 to-purple-600 rounded-xl p-6 mb-8 text-white shadow-lg">
+      {/* 🔥 NEW: GOOGLE ANALYTICS CONNECTION CARD */}
+      {session?.userId && (
+        <div className="bg-gradient-to-r from-blue-600 to-cyan-600 rounded-xl p-6 mb-8 text-white shadow-lg">
           <div className="flex items-start justify-between">
             <div className="w-full">
-              <h3 className="text-lg font-bold mb-2">Install Tracking Script</h3>
-              <p className="text-indigo-100 text-sm mb-4 max-w-xl">Paste this code into the <code className="bg-white/20 px-1 rounded">&lt;head&gt;</code> of your website to start collecting real-time data.</p>
-              <div className="bg-black/30 rounded-lg p-3 font-mono text-xs text-indigo-100 border border-white/10 select-all break-all">
-                {`<script src="https://productintel-lake.vercel.app/tracking.js" data-site-id="${session.userId}"></script>`}
-              </div>
+              <h3 className="text-lg font-bold mb-2">Connect Google Analytics</h3>
+              <p className="text-blue-100 text-sm mb-4 max-w-xl">Securely link your Google Analytics 4 account to pull real-time data, demographics, and traffic sources. No code installation required.</p>
+              <a
+                href="/api/google-connect"
+                className="inline-flex items-center gap-2 bg-white text-blue-600 font-semibold px-5 py-2.5 rounded-lg hover:bg-blue-50 transition shadow-sm"
+              >
+                <svg className="w-5 h-5" viewBox="0 0 24 24" fill="currentColor"><path d="M12.545,10.239v3.821h5.445c-0.712,2.315-2.647,3.972-5.445,3.972c-3.332,0-6.033-2.701-6.033-6.032s2.701-6.032,6.033-6.032c1.498,0,2.866,0.549,3.921,1.453l2.814-2.814C17.503,2.988,15.139,2,12.545,2C7.021,2,2.543,6.477,2.543,12s4.478,10,10.002,10c8.396,0,10.249-7.85,9.426-11.748L12.545,10.239z"/></svg>
+                Connect Google Analytics
+              </a>
             </div>
-            <div className="hidden md:block text-4xl opacity-20 ml-4">📡</div>
+            <div className="hidden md:block text-4xl opacity-20 ml-4">📊</div>
           </div>
         </div>
       )}
 
+      {/* 🔥 REAL KPI GRID */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
         <div className="bg-white border border-slate-200 rounded-xl p-5">
           <div className="text-xs text-slate-500 mb-2">Total Unique Visitors</div>
@@ -132,6 +139,7 @@ export default function Overview() {
         </div>
       </div>
 
+      {/* 🔥 VISUAL INSPECTION BLOCK */}
       {onboarding?.url ? (
         auditLoading ? (
           <div className="bg-white border border-slate-200 rounded-xl p-8 mb-8 text-center">
@@ -205,6 +213,7 @@ export default function Overview() {
         ) : null
       ) : null}
 
+      {/* Action Card */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
           <h3 className="font-semibold text-slate-900 text-lg">Deep Dive AI Analysis</h3>
