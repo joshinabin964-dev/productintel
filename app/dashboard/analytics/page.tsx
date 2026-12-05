@@ -18,12 +18,12 @@ export default function Analytics() {
   const [audit, setAudit] = useState<any>(null);
   const [synth, setSynth] = useState<any>(null);
   const [aiBriefing, setAiBriefing] = useState<string>('');
+  const [briefingError, setBriefingError] = useState<string>('');
 
   useEffect(() => {
     const fetchData = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
-
       try {
         const res = await fetch('/api/analytics/briefing', { headers: { 'x-user-id': user.id } });
         const data = await res.json();
@@ -31,6 +31,7 @@ export default function Analytics() {
           setAudit(data.audit);
           setSynth(data.synth);
           setAiBriefing(data.aiBriefing || '');
+          setBriefingError(data.briefingError || '');
         }
       } catch (err) {
         console.error('Failed to fetch briefing', err);
@@ -66,21 +67,20 @@ export default function Analytics() {
     );
   }
 
-  // Parse AI Briefing into sections
   const parseBriefing = (text: string) => {
     const verdictMatch = text.match(/\*\*Launch Readiness Verdict\*\*[:\s]*([\s\S]*?)(?=\*\*Top 3 Action Items\*\*|$)/i);
     const actionsMatch = text.match(/\*\*Top 3 Action Items\*\*[:\s]*([\s\S]*)/i);
-    
     const verdict = verdictMatch?.[1]?.trim() || '';
     const actions = actionsMatch?.[1]?.trim() || '';
-    
-    // Parse individual actions
-    const actionBlocks = actions.split(/(?=\d\.\s|\*\*\s*Problem:)/i).filter(a => a.trim());
-    
-    return { verdict, actions, actionBlocks };
+    const actionBlocks = actions
+      .split(/(?=\d\.\s*Problem:)/i)
+      .map(b => b.trim())
+      .filter(b => b.length > 0);
+    return { verdict, actionBlocks };
   };
 
   const { verdict, actionBlocks } = parseBriefing(aiBriefing);
+  const parseFailed = aiBriefing.length > 0 && !verdict && actionBlocks.length === 0;
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
@@ -89,83 +89,95 @@ export default function Analytics() {
         <p className="text-slate-600 mt-1">Your personalized product readiness report with actionable solutions.</p>
       </div>
 
+      {/* 🔥 GROQ ERROR — never silent */}
+      {briefingError && (
+        <div className="mb-6 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-medium">
+          ⚠️ AI briefing unavailable: {briefingError}
+        </div>
+      )}
+
       {/* 🔥 AI EXECUTIVE VERDICT */}
       {aiBriefing && (
         <div className="bg-gradient-to-br from-indigo-600 to-purple-700 rounded-xl p-6 text-white shadow-lg mb-8">
           <h2 className="text-lg font-bold mb-3 flex items-center gap-2">
             <span className="text-2xl">🧠</span> AI Executive Verdict
           </h2>
-          {verdict && <p className="text-indigo-100 leading-relaxed mb-4">{verdict}</p>}
-          
-          {actionBlocks.length > 0 && (
-            <div className="space-y-4 mt-6">
-              <h3 className="text-sm font-bold uppercase tracking-wider text-indigo-200">Top Action Items</h3>
-              {actionBlocks.map((block, idx) => {
-                const problemMatch = block.match(/Problem:\s*(.+?)(?=Solution:|$)/is);
-                const solutionMatch = block.match(/Solution:\s*(.+?)(?=Impact:|$)/is);
-                const impactMatch = block.match(/Impact:\s*(.+)/is);
-                
-                return (
-                  <div key={idx} className="bg-white/10 backdrop-blur rounded-lg p-4 border border-white/20">
-                    <div className="flex items-start gap-3">
-                      <div className="flex-shrink-0 w-8 h-8 rounded-full bg-white/20 flex items-center justify-center font-bold text-sm">{idx + 1}</div>
-                      <div className="flex-1">
-                        {problemMatch && (
-                          <div className="mb-2">
-                            <div className="text-xs font-bold uppercase text-red-200 mb-1">Problem</div>
-                            <div className="text-sm text-white">{problemMatch[1].trim()}</div>
+          {parseFailed ? (
+            // honest raw fallback — show the AI's actual words if our parser missed the structure
+            <pre className="whitespace-pre-wrap text-sm text-indigo-100 font-sans leading-relaxed">{aiBriefing}</pre>
+          ) : (
+            <>
+              {verdict && <p className="text-indigo-100 leading-relaxed mb-4">{verdict}</p>}
+              {actionBlocks.length > 0 && (
+                <div className="space-y-4 mt-6">
+                  <h3 className="text-sm font-bold uppercase tracking-wider text-indigo-200">Top Action Items</h3>
+                  {actionBlocks.map((block, idx) => {
+                    const problemMatch = block.match(/Problem:\s*(.+?)(?=\s*Solution:|$)/is);
+                    const solutionMatch = block.match(/Solution:\s*(.+?)(?=\s*Impact:|$)/is);
+                    const impactMatch = block.match(/Impact:\s*(.+)/is);
+                    return (
+                      <div key={idx} className="bg-white/10 backdrop-blur rounded-lg p-4 border border-white/20">
+                        <div className="flex items-start gap-3">
+                          <div className="flex-shrink-0 w-8 h-8 rounded-full bg-white/20 flex items-center justify-center font-bold text-sm">{idx + 1}</div>
+                          <div className="flex-1 space-y-2">
+                            {problemMatch && (
+                              <div>
+                                <div className="text-xs font-bold uppercase text-red-200 mb-1">Problem</div>
+                                <div className="text-sm text-white">{problemMatch[1].trim()}</div>
+                              </div>
+                            )}
+                            {solutionMatch && (
+                              <div>
+                                <div className="text-xs font-bold uppercase text-emerald-200 mb-1">Solution</div>
+                                <div className="text-sm text-white">{solutionMatch[1].trim()}</div>
+                              </div>
+                            )}
+                            {impactMatch && (
+                              <div>
+                                <div className="text-xs font-bold uppercase text-blue-200 mb-1">Impact</div>
+                                <div className="text-sm text-indigo-100">{impactMatch[1].trim()}</div>
+                              </div>
+                            )}
                           </div>
-                        )}
-                        {solutionMatch && (
-                          <div className="mb-2">
-                            <div className="text-xs font-bold uppercase text-emerald-200 mb-1">Solution</div>
-                            <div className="text-sm text-white">{solutionMatch[1].trim()}</div>
-                          </div>
-                        )}
-                        {impactMatch && (
-                          <div>
-                            <div className="text-xs font-bold uppercase text-blue-200 mb-1">Impact</div>
-                            <div className="text-sm text-indigo-100">{impactMatch[1].trim()}</div>
-                          </div>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
 
-      {/* 🔥 REAL AUDIT DATA */}
+      {/* 🔥 REAL AUDIT DATA — HIDDEN if no audit (no fake 0/100 LIVE) */}
       {audit && (
         <div className="mb-8">
           <div className="flex items-center gap-2 mb-4">
             <h2 className="text-lg font-bold text-slate-900">Real Audit Data</h2>
             <span className="px-2 py-0.5 bg-emerald-100 text-emerald-700 text-xs font-bold rounded">LIVE</span>
           </div>
-          
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-6">
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs text-slate-500 uppercase font-bold mb-2">Overall Score</div>
-              <div className="text-4xl font-bold text-indigo-600">{audit.overallScore}<span className="text-lg text-slate-400">/100</span></div>
+              <div className="text-4xl font-bold text-indigo-600">{audit.overallScore ?? '—'}<span className="text-lg text-slate-400">/100</span></div>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs text-slate-500 uppercase font-bold mb-2">SEO Health</div>
-              <div className={`text-4xl font-bold ${audit.seoScore >= 80 ? 'text-emerald-600' : audit.seoScore >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
-                {audit.seoScore}<span className="text-lg text-slate-400">/100</span>
+              <div className={`text-4xl font-bold ${audit.seoScore == null ? 'text-slate-400' : audit.seoScore >= 80 ? 'text-emerald-600' : audit.seoScore >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
+                {audit.seoScore ?? '—'}<span className="text-lg text-slate-400">/100</span>
               </div>
             </div>
             <div className="bg-white border border-slate-200 rounded-xl p-5">
               <div className="text-xs text-slate-500 uppercase font-bold mb-2">Performance</div>
-              <div className={`text-4xl font-bold ${audit.perfScore >= 80 ? 'text-emerald-600' : audit.perfScore >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
-                {audit.perfScore}<span className="text-lg text-slate-400">/100</span>
+              <div className={`text-4xl font-bold ${audit.perfScore == null ? 'text-slate-400' : audit.perfScore >= 80 ? 'text-emerald-600' : audit.perfScore >= 60 ? 'text-amber-600' : 'text-red-600'}`}>
+                {audit.perfScore ?? '—'}<span className="text-lg text-slate-400">/100</span>
               </div>
             </div>
           </div>
 
-          {audit.criticalIssues.length > 0 && (
+          {audit.criticalIssues?.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-6">
               <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">Verified Issues & Fixes</h3>
               <div className="space-y-4">
@@ -193,41 +205,28 @@ export default function Analytics() {
         </div>
       )}
 
-      {/* 🔥 SYNTHETIC BEHAVIORAL TEST DATA */}
+      {/* 🔥 SYNTHETIC — labeled, honest */}
       {synth && (
         <div>
           <div className="flex items-center gap-2 mb-4">
             <h2 className="text-lg font-bold text-slate-900">Synth Panel Results</h2>
             <span className="px-2 py-0.5 bg-purple-100 text-purple-700 text-xs font-bold rounded">SIMULATED</span>
           </div>
-          
           <div className="bg-white border border-slate-200 rounded-xl p-6">
             <div className="text-sm text-slate-600 mb-4">
               {synth.totalEvents} simulated user interactions across {synth.personaBreakdown.length} persona types.
             </div>
-            
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {synth.personaBreakdown.map((p: any) => (
                 <div key={p.name} className="border border-slate-200 rounded-lg p-4">
                   <div className="flex items-center justify-between mb-3">
                     <h4 className="font-bold text-slate-900 capitalize">{p.name}</h4>
-                    <span className={`text-xs font-bold px-2 py-1 rounded border ${PERSONA_COLORS[p.name]}`}>
-                      Persona
-                    </span>
+                    <span className={`text-xs font-bold px-2 py-1 rounded border ${PERSONA_COLORS[p.name] || 'bg-slate-100 text-slate-700 border-slate-200'}`}>Persona</span>
                   </div>
                   <div className="space-y-2 text-sm">
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Pageviews</span>
-                      <span className="font-semibold">{p.pageviews}</span>
-                    </div>
-                    <div className="flex justify-between">
-                      <span className="text-slate-600">Conversions</span>
-                      <span className="font-semibold">{p.conversions}</span>
-                    </div>
-                    <div className="flex justify-between pt-2 border-t border-slate-100">
-                      <span className="text-slate-600">Conv. Rate</span>
-                      <span className="font-bold text-emerald-600">{p.conversionRate}</span>
-                    </div>
+                    <div className="flex justify-between"><span className="text-slate-600">Pageviews</span><span className="font-semibold">{p.pageviews}</span></div>
+                    <div className="flex justify-between"><span className="text-slate-600">Conversions</span><span className="font-semibold">{p.conversions}</span></div>
+                    <div className="flex justify-between pt-2 border-t border-slate-100"><span className="text-slate-600">Conv. Rate</span><span className="font-bold text-emerald-600">{p.conversionRate}</span></div>
                   </div>
                 </div>
               ))}
