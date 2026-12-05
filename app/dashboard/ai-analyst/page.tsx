@@ -1,5 +1,4 @@
 'use client';
-
 import { useState } from 'react';
 
 export default function AIAnalyst() {
@@ -7,14 +6,12 @@ export default function AIAnalyst() {
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('');
   const [report, setReport] = useState<any>(null); 
-  const [metrics, setMetrics] = useState<any>(null); 
   const [error, setError] = useState('');
-  const [rawResponse, setRawResponse] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const runAudit = async () => {
     if (!url || !agreedToTerms) return;
-    setLoading(true); setReport(null); setMetrics(null); setError(''); setRawResponse('');
+    setLoading(true); setReport(null); setError('');
 
     try {
       setLoadingText('Crawling target and fetching PageSpeed metrics...');
@@ -25,21 +22,24 @@ export default function AIAnalyst() {
       });
       const crawlData = await crawlRes.json();
       if (!crawlRes.ok) throw new Error(crawlData.error || 'Crawl failed');
-      setMetrics(crawlData.metrics);
 
-      setLoadingText('AI Agent is performing 5-Pillar Deep Analysis & 100-Persona Verification...');
+      setLoadingText('AI Agent is performing 5-Pillar Deep Analysis...');
       const aiRes = await fetch('/api/ai-analyst', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ url, metrics: crawlData.metrics }),
       });
+      
       const aiData = await aiRes.json();
       
-      if (aiRes.ok && aiData.report) {
+      if (!aiRes.ok) {
+        throw new Error(aiData.error || `Server error: ${aiRes.status}`);
+      }
+
+      if (aiData.report) {
         setReport(aiData.report);
       } else {
-        setError(aiData.error || 'AI analysis failed');
-        setRawResponse(aiData.rawResponse || '');
+        throw new Error('AI returned empty data.');
       }
     } catch (err: any) {
       setError(err.message);
@@ -61,7 +61,6 @@ export default function AIAnalyst() {
         <p className="text-slate-600 mt-1">Advanced 5-Pillar Deep Analysis powered by 1,000-Persona Swarm.</p>
       </div>
 
-      {/* Input Section */}
       <div className="bg-white border border-slate-200 rounded-xl p-6 mb-6">
         <label className="block text-sm font-medium text-slate-700 mb-2">Target URL</label>
         <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-website.com" className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 mb-4" />
@@ -76,19 +75,7 @@ export default function AIAnalyst() {
         <button onClick={runAudit} disabled={!url || loading || !agreedToTerms} className="w-full bg-slate-900 text-white font-medium py-3 rounded-lg disabled:opacity-50 hover:bg-slate-800 transition">
           {loading ? 'Processing...' : 'Run Advanced AI Audit'}
         </button>
-        {error && (
-          <div className="mt-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">
-            <div className="font-bold mb-2">{error}</div>
-            {rawResponse && (
-              <div className="mt-2">
-                <div className="text-xs font-bold mb-1">Raw AI Response:</div>
-                <pre className="text-xs bg-white p-2 rounded border border-red-200 overflow-x-auto max-h-40 overflow-y-auto">
-                  {rawResponse}
-                </pre>
-              </div>
-            )}
-          </div>
-        )}
+        {error && <div className="mt-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm font-bold">{error}</div>}
       </div>
 
       {loading && (
@@ -98,10 +85,8 @@ export default function AIAnalyst() {
         </div>
       )}
 
-      {/* 🔥 THE ADVANCED 5-PILLAR REPORT UI */}
       {report && (
         <div className="space-y-6">
-          {/* Overall Score Header */}
           <div className="bg-gradient-to-r from-slate-900 to-indigo-900 rounded-xl p-6 text-white flex items-center justify-between">
             <div>
               <h2 className="text-xl font-bold mb-1">Overall Health Score</h2>
@@ -113,26 +98,20 @@ export default function AIAnalyst() {
             </div>
           </div>
 
-          {/* 5 Pillars Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {report.pillars?.map((pillar: any, index: number) => (
               <div key={index} className="bg-white border border-slate-200 rounded-xl p-5 hover:shadow-md transition">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="font-bold text-slate-900">{pillar.name}</h3>
-                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${getScoreColor(pillar.score)}`}>
-                    {pillar.score}/100
-                  </span>
+                  <span className={`px-2.5 py-1 rounded-full text-xs font-bold border ${getScoreColor(pillar.score)}`}>{pillar.score}/100</span>
                 </div>
                 <p className="text-sm text-slate-600 mb-4 line-clamp-3">{pillar.analysis}</p>
-                
                 {pillar.findings && pillar.findings.length > 0 && (
                   <div className="space-y-2">
                     <div className="text-xs font-bold text-slate-400 uppercase">Top Issues</div>
                     {pillar.findings.slice(0, 2).map((f: any, i: number) => (
                       <div key={i} className="text-xs bg-slate-50 p-2 rounded border border-slate-100">
-                        <span className={`font-bold ${f.severity === 'Critical' ? 'text-red-600' : f.severity === 'Major' ? 'text-amber-600' : 'text-blue-600'}`}>
-                          [{f.severity}]
-                        </span> {f.title}
+                        <span className={`font-bold ${f.severity === 'Critical' ? 'text-red-600' : f.severity === 'Major' ? 'text-amber-600' : 'text-blue-600'}`}>[{f.severity}]</span> {f.title}
                       </div>
                     ))}
                   </div>
@@ -141,13 +120,9 @@ export default function AIAnalyst() {
             ))}
           </div>
 
-          {/* Strategic Roadmap */}
           {report.roadmap && (
             <div className="bg-white border border-slate-200 rounded-xl p-6">
-              <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-                <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                Strategic 30-60-90 Day Roadmap
-              </h3>
+              <h3 className="text-lg font-bold text-slate-900 mb-4">Strategic 30-60-90 Day Roadmap</h3>
               <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                 <div className="bg-indigo-50 border border-indigo-100 rounded-lg p-4">
                   <div className="text-xs font-bold text-indigo-700 uppercase mb-2">Next 30 Days</div>
@@ -165,7 +140,6 @@ export default function AIAnalyst() {
             </div>
           )}
 
-          {/* 🔥 VERIFIER DEPARTMENT SECTION */}
           {report.verified_findings && report.verified_findings.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 mt-6">
               <div className="flex items-center gap-3 mb-6">
@@ -177,7 +151,6 @@ export default function AIAnalyst() {
                   <p className="text-sm text-slate-500">Findings validated by the 100-persona QA swarm.</p>
                 </div>
               </div>
-
               <div className="space-y-4">
                 {report.verified_findings.map((finding: any, index: number) => {
                   const getStatusColor = (status: string) => {
@@ -186,20 +159,13 @@ export default function AIAnalyst() {
                     if (status === 'DUPLICATE') return 'bg-slate-100 text-slate-800 border-slate-200';
                     return 'bg-amber-100 text-amber-800 border-amber-200';
                   };
-
-                  const getScoreColor = (score: number) => {
-                    if (score >= 80) return 'text-emerald-600';
-                    if (score >= 60) return 'text-amber-600';
-                    return 'text-red-600';
-                  };
+                  const getScoreColor = (score: number) => score >= 80 ? 'text-emerald-600' : score >= 60 ? 'text-amber-600' : 'text-red-600';
 
                   return (
                     <div key={index} className="border border-slate-200 rounded-lg p-4 hover:shadow-sm transition">
                       <div className="flex items-start justify-between mb-2">
                         <div className="flex items-center gap-2">
-                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusColor(finding.status)}`}>
-                            {finding.status.replace('_', ' ')}
-                          </span>
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusColor(finding.status)}`}>{finding.status.replace('_', ' ')}</span>
                           <span className="text-xs text-slate-500">Dept: {finding.department}</span>
                         </div>
                         <div className="text-right">
@@ -207,28 +173,19 @@ export default function AIAnalyst() {
                           <div className="text-[10px] text-slate-400 uppercase">V-Score</div>
                         </div>
                       </div>
-                      
                       <h4 className="font-semibold text-slate-900 mb-1">{finding.title}</h4>
                       <p className="text-sm text-slate-600 mb-3">{finding.decision_explanation}</p>
-                      
                       {finding.evidence && (
-                        <div className="bg-slate-50 p-2 rounded text-xs font-mono text-slate-700 border-l-2 border-indigo-500 mb-3">
-                          Evidence: {finding.evidence}
-                        </div>
+                        <div className="bg-slate-50 p-2 rounded text-xs font-mono text-slate-700 border-l-2 border-indigo-500 mb-3">Evidence: {finding.evidence}</div>
                       )}
-
                       <div className="flex items-center justify-between text-xs">
                         <div className="flex gap-1 flex-wrap">
                           {finding.verifier_personas?.slice(0, 3).map((p: string, i: number) => (
                             <span key={i} className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded border border-indigo-100">{p}</span>
                           ))}
-                          {finding.verifier_personas?.length > 3 && (
-                            <span className="text-slate-400 px-1">+{finding.verifier_personas.length - 3} more</span>
-                          )}
+                          {finding.verifier_personas?.length > 3 && <span className="text-slate-400 px-1">+{finding.verifier_personas.length - 3} more</span>}
                         </div>
-                        <div className="text-slate-500">
-                          Severity: <span className="font-bold text-slate-900">{finding.validated_severity || finding.original_severity}</span>
-                        </div>
+                        <div className="text-slate-500">Severity: <span className="font-bold text-slate-900">{finding.validated_severity || finding.original_severity}</span></div>
                       </div>
                     </div>
                   );
