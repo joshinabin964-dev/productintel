@@ -13,6 +13,9 @@ const PERSONA_COLORS: Record<string, string> = {
   beginner: 'bg-yellow-100 text-yellow-800 border-yellow-200',
 };
 
+// 🔥 Strip markdown bold markers and clean whitespace
+const clean = (s: string) => s.replace(/\*\*/g, '').replace(/\s+/g, ' ').trim();
+
 export default function Analytics() {
   const [loading, setLoading] = useState(true);
   const [audit, setAudit] = useState<any>(null);
@@ -67,20 +70,35 @@ export default function Analytics() {
     );
   }
 
+  // 🔥 ROBUST PARSER — handles **bold** markers and inline numbered items
   const parseBriefing = (text: string) => {
-    const verdictMatch = text.match(/\*\*Launch Readiness Verdict\*\*[:\s]*([\s\S]*?)(?=\*\*Top 3 Action Items\*\*|$)/i);
-    const actionsMatch = text.match(/\*\*Top 3 Action Items\*\*[:\s]*([\s\S]*)/i);
+    const cleanText = text.replace(/\*\*/g, ''); // strip bold markers
+    
+    const verdictMatch = cleanText.match(/Launch Readiness Verdict[:\s]*([\s\S]*?)(?=Top\s+3\s+Action\s+Items|Top\s+Action\s+Items|$)/i);
     const verdict = verdictMatch?.[1]?.trim() || '';
-    const actions = actionsMatch?.[1]?.trim() || '';
-    const actionBlocks = actions
-      .split(/(?=\d\.\s*Problem:)/i)
+    
+    const actionsMatch = cleanText.match(/Top\s+(?:3\s+)?Action\s+Items[:\s]*([\s\S]*)/i);
+    const actionsText = actionsMatch?.[1]?.trim() || '';
+    
+    // Split on numbered items (handles "1.", "2.", etc. even inline)
+    const actionBlocks = actionsText
+      .split(/(?=\d+\.\s+(?:Problem|PROBLEM))/)
       .map(b => b.trim())
-      .filter(b => b.length > 0);
+      .filter(b => b.length > 10);
+    
     return { verdict, actionBlocks };
   };
 
   const { verdict, actionBlocks } = parseBriefing(aiBriefing);
   const parseFailed = aiBriefing.length > 0 && !verdict && actionBlocks.length === 0;
+
+  // 🔥 Only show audit block if we have at least one real score
+  const hasAuditData = audit && (
+    audit.overallScore != null || 
+    audit.seoScore != null || 
+    audit.perfScore != null || 
+    audit.criticalIssues?.length > 0
+  );
 
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
@@ -89,7 +107,6 @@ export default function Analytics() {
         <p className="text-slate-600 mt-1">Your personalized product readiness report with actionable solutions.</p>
       </div>
 
-      {/* 🔥 GROQ ERROR — never silent */}
       {briefingError && (
         <div className="mb-6 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-medium">
           ⚠️ AI briefing unavailable: {briefingError}
@@ -103,7 +120,6 @@ export default function Analytics() {
             <span className="text-2xl">🧠</span> AI Executive Verdict
           </h2>
           {parseFailed ? (
-            // honest raw fallback — show the AI's actual words if our parser missed the structure
             <pre className="whitespace-pre-wrap text-sm text-indigo-100 font-sans leading-relaxed">{aiBriefing}</pre>
           ) : (
             <>
@@ -123,19 +139,19 @@ export default function Analytics() {
                             {problemMatch && (
                               <div>
                                 <div className="text-xs font-bold uppercase text-red-200 mb-1">Problem</div>
-                                <div className="text-sm text-white">{problemMatch[1].trim()}</div>
+                                <div className="text-sm text-white">{clean(problemMatch[1])}</div>
                               </div>
                             )}
                             {solutionMatch && (
                               <div>
                                 <div className="text-xs font-bold uppercase text-emerald-200 mb-1">Solution</div>
-                                <div className="text-sm text-white">{solutionMatch[1].trim()}</div>
+                                <div className="text-sm text-white">{clean(solutionMatch[1])}</div>
                               </div>
                             )}
                             {impactMatch && (
                               <div>
                                 <div className="text-xs font-bold uppercase text-blue-200 mb-1">Impact</div>
-                                <div className="text-sm text-indigo-100">{impactMatch[1].trim()}</div>
+                                <div className="text-sm text-indigo-100">{clean(impactMatch[1])}</div>
                               </div>
                             )}
                           </div>
@@ -150,8 +166,8 @@ export default function Analytics() {
         </div>
       )}
 
-      {/* 🔥 REAL AUDIT DATA — HIDDEN if no audit (no fake 0/100 LIVE) */}
-      {audit && (
+      {/* 🔥 REAL AUDIT DATA — only if we have real scores */}
+      {hasAuditData && (
         <div className="mb-8">
           <div className="flex items-center gap-2 mb-4">
             <h2 className="text-lg font-bold text-slate-900">Real Audit Data</h2>
