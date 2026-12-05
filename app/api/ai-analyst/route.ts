@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ report: cachedData.report, cached: true });
     }
 
-    // 2. TRIM METRICS (Crucial: prevents payload timeout)
+    // 2. TRIM METRICS (Prevents payload timeout)
     const summaryMetrics = {
       lcp: metrics?.coreWebVitals?.lcp || 0,
       cls: metrics?.coreWebVitals?.cls || 0,
@@ -45,7 +45,7 @@ JSON Structure:
   "roadmap": {"30_days": "...", "60_days": "...", "90_days": "..."}
 }`;
 
-    // 4. CALL GROQ (Using the guaranteed working model)
+    // 4. CALL GROQ (Using the exact model from your dashboard)
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -53,7 +53,7 @@ JSON Structure:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile', // This is the correct, active model ID
+        model: 'openai/gpt-oss-120b', // EXACT MODEL FROM YOUR SCREENSHOT
         messages: [
           { role: 'system', content: 'You are an expert web auditor. You output ONLY raw JSON. No markdown formatting.' },
           { role: 'user', content: prompt }
@@ -108,7 +108,7 @@ JSON Structure:
       findings: findingsArray,
       report: advancedReport, 
       metrics: metrics,
-      model: 'llama-3.3-70b-versatile',
+      model: 'openai/gpt-oss-120b',
       created_at: new Date().toISOString()
     }, { onConflict: 'url' });
 
