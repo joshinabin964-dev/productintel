@@ -6,6 +6,7 @@ export async function GET(request: NextRequest) {
     const userId = request.headers.get('x-user-id');
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+    // 1. Get product URL
     const { data: onboarding } = await supabaseAdmin
       .from('onboarding')
       .select('product_url')
@@ -16,8 +17,10 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ error: 'No product connected' }, { status: 404 });
     }
 
-    // 🔥 ROBUST AUDIT MATCH: try exact, then hostname-contains (catches http/https + trailing slash)
+    // 2. Fetch latest AI Audit (REAL DATA) with robust matching
     let audit = null;
+    
+    // Try exact match first
     const exact = await supabaseAdmin
       .from('ai_audit_cache')
       .select('*')
@@ -27,6 +30,7 @@ export async function GET(request: NextRequest) {
       .maybeSingle();
     audit = exact.data;
 
+    // Fallback to hostname match (catches http/https/trailing slash differences)
     if (!audit) {
       let host = onboarding.product_url;
       try { host = new URL(onboarding.product_url).host; } catch {}
@@ -40,18 +44,19 @@ export async function GET(request: NextRequest) {
       audit = like.data;
     }
 
-    // 🔥 If STILL no audit, return null (UI will HIDE the section — no fake 0/100 LIVE)
     let auditData = null;
     if (audit) {
       const report = audit.report || {};
       const metrics = audit.metrics || {};
       const seoPillar = report.pillars?.find((p: any) => p.name === 'SEO');
       const perfPillar = report.pillars?.find((p: any) => p.name === 'Performance');
+      
       const allFindings = [
         ...(report.verified_findings || []),
         ...(seoPillar?.findings || []),
         ...(perfPillar?.findings || [])
       ];
+      
       const criticalIssues = allFindings
         .filter((f: any) => f.severity === 'Critical' || f.severity === 'Major')
         .slice(0, 5)
@@ -61,6 +66,7 @@ export async function GET(request: NextRequest) {
           fix: f.fix || f.decision_explanation,
           evidence: f.evidence
         }));
+
       auditData = {
         overallScore: report.overall_score ?? metrics.lighthouseScore ?? null,
         seoScore: seoPillar?.score ?? null,
@@ -71,7 +77,7 @@ export async function GET(request: NextRequest) {
       };
     }
 
-    // 🔥 SYNTHETIC (labeled, honest)
+    // 3. Fetch synthetic events (LABELED SYNTHETIC DATA)
     let synthData = null;
     const { data: events } = await supabaseAdmin
       .from('events')
@@ -89,16 +95,19 @@ export async function GET(request: NextRequest) {
         if (e.event_type === 'pageview') personaStats[persona].pageviews++;
         if (e.event_type === 'conversion') personaStats[persona].conversions++;
       });
+      
       const personaBreakdown = Object.entries(personaStats).map(([name, stats]: [string, any]) => {
         const convRate = stats.pageviews > 0 ? ((stats.conversions / stats.pageviews) * 100).toFixed(1) : '0.0';
         return { name, pageviews: stats.pageviews, conversions: stats.conversions, conversionRate: `${convRate}%` };
       });
+      
       synthData = { totalEvents: events.length, personaBreakdown };
     }
 
-    // 🔥 GROQ BRIEFING — with error surfacing + raw fallback
+    // 4. Call Groq for AI Executive Briefing with Solutions
     let aiBriefing = '';
     let briefingError = '';
+    
     if (auditData || synthData) {
       const prompt = `You are an AI Product Manager analyzing a beta product.
 
@@ -127,13 +136,15 @@ Be direct and honest. If no audit data, base it on the synthetic test only and s
             'Content-Type': 'application/json'
           },
           body: JSON.stringify({
-            model: 'llama-3.3-70b-versatile',
+            model: 'openai/gpt-oss-120b', // <-- FIXED MODEL NAME
             messages: [{ role: 'user', content: prompt }],
             temperature: 0.5,
             max_tokens: 900
           })
         });
+        
         const groqData = await groqRes.json();
+        
         if (!groqRes.ok) {
           briefingError = `Groq ${groqRes.status}: ${groqData?.error?.message || 'request failed'}`;
         } else if (groqData.choices?.[0]?.message?.content) {
@@ -146,7 +157,12 @@ Be direct and honest. If no audit data, base it on the synthetic test only and s
       }
     }
 
-    return NextResponse.json({ audit: auditData, synth: synthData, aiBriefing, briefingError });
+    return NextResponse.json({ 
+      audit: auditData, 
+      synth: synthData, 
+      aiBriefing, 
+      briefingError 
+    });
 
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
