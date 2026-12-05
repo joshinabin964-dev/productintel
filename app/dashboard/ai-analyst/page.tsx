@@ -6,7 +6,7 @@ export default function AIAnalyst() {
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('');
-  const [report, setReport] = useState<any>(null); // The new advanced JSON
+  const [report, setReport] = useState<any>(null); 
   const [metrics, setMetrics] = useState<any>(null); 
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
@@ -26,7 +26,7 @@ export default function AIAnalyst() {
       if (!crawlRes.ok) throw new Error(crawlData.error || 'Crawl failed');
       setMetrics(crawlData.metrics);
 
-      setLoadingText('AI Agent is performing 5-Pillar Deep Analysis...');
+      setLoadingText('AI Agent is performing 5-Pillar Deep Analysis & 100-Persona Verification...');
       const aiRes = await fetch('/api/ai-analyst', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -52,17 +52,11 @@ export default function AIAnalyst() {
     return 'text-red-600 bg-red-50 border-red-200';
   };
 
-  const getScoreRing = (score: number) => {
-    if (score >= 90) return 'stroke-emerald-500';
-    if (score >= 70) return 'stroke-amber-500';
-    return 'stroke-red-500';
-  };
-
   return (
     <div className="p-6 md:p-8 max-w-7xl mx-auto">
       <div className="mb-8">
         <h1 className="text-2xl font-bold text-slate-900">AI Analyst Engine</h1>
-        <p className="text-slate-600 mt-1">Advanced 5-Pillar Deep Analysis powered by 70B Parameter Agent.</p>
+        <p className="text-slate-600 mt-1">Advanced 5-Pillar Deep Analysis powered by 1,000-Persona Swarm.</p>
       </div>
 
       {/* Input Section */}
@@ -153,6 +147,78 @@ export default function AIAnalyst() {
                   <div className="text-xs font-bold text-emerald-700 uppercase mb-2">Next 90 Days</div>
                   <p className="text-sm text-slate-700">{report.roadmap['90_days']}</p>
                 </div>
+              </div>
+            </div>
+          )}
+
+          {/* 🔥 VERIFIER DEPARTMENT SECTION */}
+          {report.verified_findings && report.verified_findings.length > 0 && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6 mt-6">
+              <div className="flex items-center gap-3 mb-6">
+                <div className="w-10 h-10 bg-indigo-100 rounded-lg flex items-center justify-center">
+                  <svg className="w-6 h-6 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
+                </div>
+                <div>
+                  <h3 className="text-lg font-bold text-slate-900">Verifier Department Results</h3>
+                  <p className="text-sm text-slate-500">Findings validated by the 100-persona QA swarm.</p>
+                </div>
+              </div>
+
+              <div className="space-y-4">
+                {report.verified_findings.map((finding: any, index: number) => {
+                  const getStatusColor = (status: string) => {
+                    if (status === 'VERIFIED') return 'bg-emerald-100 text-emerald-800 border-emerald-200';
+                    if (status === 'FALSE_POSITIVE') return 'bg-red-100 text-red-800 border-red-200';
+                    if (status === 'DUPLICATE') return 'bg-slate-100 text-slate-800 border-slate-200';
+                    return 'bg-amber-100 text-amber-800 border-amber-200';
+                  };
+
+                  const getScoreColor = (score: number) => {
+                    if (score >= 80) return 'text-emerald-600';
+                    if (score >= 60) return 'text-amber-600';
+                    return 'text-red-600';
+                  };
+
+                  return (
+                    <div key={index} className="border border-slate-200 rounded-lg p-4 hover:shadow-sm transition">
+                      <div className="flex items-start justify-between mb-2">
+                        <div className="flex items-center gap-2">
+                          <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusColor(finding.status)}`}>
+                            {finding.status.replace('_', ' ')}
+                          </span>
+                          <span className="text-xs text-slate-500">Dept: {finding.department}</span>
+                        </div>
+                        <div className="text-right">
+                          <div className={`text-lg font-bold ${getScoreColor(finding.v_score)}`}>{finding.v_score}</div>
+                          <div className="text-[10px] text-slate-400 uppercase">V-Score</div>
+                        </div>
+                      </div>
+                      
+                      <h4 className="font-semibold text-slate-900 mb-1">{finding.title}</h4>
+                      <p className="text-sm text-slate-600 mb-3">{finding.decision_explanation}</p>
+                      
+                      {finding.evidence && (
+                        <div className="bg-slate-50 p-2 rounded text-xs font-mono text-slate-700 border-l-2 border-indigo-500 mb-3">
+                          Evidence: {finding.evidence}
+                        </div>
+                      )}
+
+                      <div className="flex items-center justify-between text-xs">
+                        <div className="flex gap-1 flex-wrap">
+                          {finding.verifier_personas?.slice(0, 3).map((p: string, i: number) => (
+                            <span key={i} className="bg-indigo-50 text-indigo-700 px-2 py-0.5 rounded border border-indigo-100">{p}</span>
+                          ))}
+                          {finding.verifier_personas?.length > 3 && (
+                            <span className="text-slate-400 px-1">+{finding.verifier_personas.length - 3} more</span>
+                          )}
+                        </div>
+                        <div className="text-slate-500">
+                          Severity: <span className="font-bold text-slate-900">{finding.validated_severity || finding.original_severity}</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
           )}

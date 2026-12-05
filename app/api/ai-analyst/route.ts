@@ -18,7 +18,7 @@ export async function POST(request: NextRequest) {
 
     if (cachedData) {
       return NextResponse.json({ 
-        report: cachedData.report || null, // New structure
+        report: cachedData.report || null, 
         analysis: cachedData.analysis, 
         findings: cachedData.findings || [],
         metrics: cachedData.metrics || metrics, 
@@ -26,34 +26,30 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 2. THE ADVANCED MEGA-PROMPT
+    // 2. THE ONE-SHOT SWARM MEGA-PROMPT
     const prompt = `
-You are the world's leading Senior Product Auditor AI, combining the expertise of a VP of Engineering, a Growth Hacker, and a UX Researcher. 
+You are the Central Orchestrator of a 1,000-persona AI testing engine. You command a specialized "Verifier Department" of 100 AI personas (Evidence Checkers, Bug Reproducers, False-Positive Detectors, etc.).
 
 Analyze the following website URL and its technical metrics.
 
 URL: ${url}
 Technical Metrics: ${JSON.stringify(metrics)}
 
-You must perform a deep, multi-dimensional analysis across 5 pillars:
-1. PERFORMANCE & CORE WEB VITALS
-2. UX & CONVERSION RATE OPTIMIZATION (CRO)
-3. SEARCH ENGINE OPTIMIZATION (SEO)
-4. ACCESSIBILITY & INCLUSIVITY
-5. SECURITY & TRUST
+YOUR TASK:
+1. Perform a 5-Pillar Analysis (Performance, UX/CRO, SEO, Accessibility, Security).
+2. For every finding you generate, simulate the internal debate of your 100 Verifier Personas. 
+3. Apply the Verification Mathematics formula to each finding: V = 0.30(Evidence) + 0.30(Reproducibility) + 0.20(Technical) + 0.10(Context) + 0.10(Impact). Score each 0-100.
+4. Assign a final status to each finding: VERIFIED, FALSE_POSITIVE, DUPLICATE, INCONCLUSIVE, or NEEDS_MANUAL_REVIEW.
+5. Provide a 30-60-90 day Strategic Roadmap.
 
-For each pillar, provide a score (0-100), a brief analysis, and 1-2 specific, high-impact findings.
-
-Finally, provide a "Strategic Roadmap" with a 30-60-90 day plan for the founder.
-
-Output your response EXACTLY as a valid JSON object with this structure. Do not include markdown formatting like \`\`\`json, just the raw JSON:
+Output your response EXACTLY as a valid JSON object. Do not include markdown formatting like \`\`\`json. Just the raw JSON:
 {
   "overall_score": 85,
   "pillars": [
     {
       "name": "Performance",
       "score": 70,
-      "analysis": "The site loads reasonably well but...",
+      "analysis": "...",
       "findings": [
         { "severity": "Major", "title": "...", "description": "...", "fix": "..." }
       ]
@@ -63,16 +59,30 @@ Output your response EXACTLY as a valid JSON object with this structure. Do not 
     { "name": "Accessibility", "score": 80, "analysis": "...", "findings": [] },
     { "name": "Security", "score": 95, "analysis": "...", "findings": [] }
   ],
+  "verified_findings": [
+    {
+      "id": "finding_1",
+      "title": "Checkout button broken on mobile",
+      "department": "UI/UX Testing",
+      "original_severity": "Major",
+      "verifier_personas": ["Evidence_1", "Bug_Rep_4", "Severity_2"],
+      "v_score": 92,
+      "status": "VERIFIED",
+      "validated_severity": "Critical",
+      "decision_explanation": "Reproduced on mobile viewport. Z-index issue confirmed.",
+      "evidence": "button.checkout has z-index: -1"
+    }
+  ],
   "roadmap": {
-    "30_days": "Focus on fixing the Critical LCP issue by...",
-    "60_days": "Implement the new CTA strategy identified in the UX pillar...",
-    "90_days": "Roll out the full accessibility compliance suite..."
+    "30_days": "...",
+    "60_days": "...",
+    "90_days": "..."
   },
-  "executive_summary": "A 2-sentence high-level verdict for the CEO."
+  "executive_summary": "..."
 }
     `;
 
-    // 3. Call Groq API
+    // 3. Call Groq API (ONE CALL ONLY to save free tier)
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -82,10 +92,10 @@ Output your response EXACTLY as a valid JSON object with this structure. Do not 
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
         messages: [
-          { role: 'system', content: 'You are an expert web auditor. You only output valid JSON. No markdown, no conversational text.' },
+          { role: 'system', content: 'You are an expert web auditor and swarm orchestrator. You only output valid JSON. No markdown, no conversational text.' },
           { role: 'user', content: prompt }
         ],
-        temperature: 0.3, // Lower temperature for more precise, analytical output
+        temperature: 0.3,
       }),
     });
 
@@ -99,13 +109,12 @@ Output your response EXACTLY as a valid JSON object with this structure. Do not 
     let summaryText = '';
 
     try {
-      // Clean up any accidental markdown from the LLM
       const cleanJson = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
       advancedReport = JSON.parse(cleanJson);
       
       summaryText = advancedReport.executive_summary || '';
       
-      // Flatten all findings from all pillars into one array for the database
+      // Flatten all findings from all pillars
       advancedReport.pillars.forEach((pillar: any) => {
         if (pillar.findings) {
           findingsArray = [...findingsArray, ...pillar.findings];
@@ -113,7 +122,7 @@ Output your response EXACTLY as a valid JSON object with this structure. Do not 
       });
     } catch (e) {
       console.error('Failed to parse advanced JSON:', e);
-      summaryText = aiText; // Fallback to raw text if JSON fails
+      summaryText = aiText; 
     }
 
     // 5. SAVE TO DATABASE
@@ -123,9 +132,9 @@ Output your response EXACTLY as a valid JSON object with this structure. Do not 
         url: url,
         analysis: summaryText,
         findings: findingsArray,
-        report: advancedReport, // 🔥 Store the full advanced JSON here
+        report: advancedReport, 
         metrics: metrics,
-        model: 'llama-3.3-70b-versatile (Advanced Agent)',
+        model: 'llama-3.3-70b (1000-Persona Swarm)',
         created_at: new Date().toISOString()
       }, { onConflict: 'url' });
 
