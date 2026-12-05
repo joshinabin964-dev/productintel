@@ -27,44 +27,78 @@ const GOALS = [
 const PATHS = ['/', '/pricing', '/features', '/about', '/login', '/dashboard'];
 const COUNTRIES = ['US', 'UK', 'DE', 'FR', 'JP', 'BR', 'IN', 'CA', 'AU', 'NL'];
 const STATUS_CODES = [
-  { code: 200, color: 'text-emerald-400', label: 'OK' },
-  { code: 301, color: 'text-blue-400', label: 'Redirect' },
-  { code: 302, color: 'text-blue-400', label: 'Found' },
-  { code: 404, color: 'text-amber-400', label: 'Not Found' },
-  { code: 500, color: 'text-red-400', label: 'Server Error' },
+  { code: 200, color: 'text-emerald-400' },
+  { code: 301, color: 'text-blue-400' },
+  { code: 302, color: 'text-blue-400' },
+  { code: 404, color: 'text-amber-400' },
+  { code: 500, color: 'text-red-400' },
 ];
 
-// 🔥 AGENTIC TWIN THOUGHTS (The "Brain")
-const TWIN_THOUGHTS: Record<string, Record<string, string[]>> = {
+// 🔥 SYNTH PANEL THOUGHTS (our own brand, tied to our Personas)
+const SYNTH_THOUGHTS: Record<string, Record<string, string[]>> = {
   impatient: {
-    signup: ["Where's the sign-up button? Too much scrolling. Bouncing.", "Form is too long. I'm out.", "Hero section doesn't tell me what this is. Leaving."],
-    checkout: ["Where's the express checkout? Too many steps.", "Asking for too much info. Abandoning cart."],
+    signup: ["Where's the sign-up button? Too much scrolling. Bouncing.", "Form is too long. I'm out.", "Hero doesn't tell me what this is. Leaving."],
+    checkout: ["Where's express checkout? Too many steps.", "Asking for too much info. Abandoning cart."],
     contact: ["No live chat? I'm not filling out a form. Leaving."]
   },
   skimming: {
     signup: ["Scanning headlines... 'Revolutionize your workflow'? Vague. Skipping.", "Looking for social proof... none found. Hesitant."],
     checkout: ["Scanning pricing tiers... confused by the difference. Abandoning."],
-    contact: ["Reading the first sentence of the contact page. Doesn't seem helpful."]
+    contact: ["Read the first line of the contact page. Doesn't seem helpful."]
   },
   explorer: {
-    signup: ["Checking the footer for Privacy Policy... found it. Trust increased.", "Looking for an 'About Us' page to see who runs this."],
-    checkout: ["Looking for security badges near the credit card field. Found them. Proceeding.", "Checking if I can edit my cart before paying."],
-    contact: ["Looking for a physical address or phone number to verify legitimacy."]
+    signup: ["Checking footer for Privacy Policy... found it. Trust up.", "Hunting for an 'About Us' page to see who runs this."],
+    checkout: ["Looking for security badges near the card field. Found them. Proceeding.", "Can I edit my cart before paying? Checking..."],
+    contact: ["Want a physical address or phone to verify legitimacy."]
   },
   nonNative: {
-    signup: ["The language is too complex. 'Synergize'? I don't understand. Leaving.", "Translating the page... the translation is broken."],
-    checkout: ["Currency is not in my local format. Confusing."],
-    contact: ["The support hours are unclear. Will they reply in my timezone?"]
+    signup: ["Language too complex. 'Synergize'? I don't get it. Leaving.", "Page translation looks broken."],
+    checkout: ["Currency isn't in my local format. Confusing."],
+    contact: ["Support hours unclear. Will they reply in my timezone?"]
   },
   keyboard: {
-    signup: ["Trying to Tab to the submit button... focus state is missing. Frustrating.", "Can't submit form with Enter key. Stuck."],
-    checkout: ["Cannot select payment method using keyboard only. Abandoning."],
-    contact: ["Form fields don't have proper labels for screen readers."]
+    signup: ["Tab to submit button... focus state missing. Frustrating.", "Can't submit with Enter. Stuck."],
+    checkout: ["Can't select payment method with keyboard only. Abandoning."],
+    contact: ["Form fields lack proper labels for screen readers."]
   },
   beginner: {
-    signup: ["I don't understand what 'OAuth' means. Scared to click 'Sign up with Google'.", "The error message 'Invalid payload' means nothing to me."],
-    checkout: ["What is a 'CVV'? I don't see it on my card. Confused."],
-    contact: ["I don't know what to write in the 'Message' box. Leaving it blank."]
+    signup: ["What's 'OAuth'? Scared to click 'Sign up with Google'.", "Error 'Invalid payload' means nothing to me."],
+    checkout: ["What's a 'CVV'? Not on my card. Confused."],
+    contact: ["Don't know what to put in the Message box. Leaving it blank."]
+  }
+};
+
+// 🔥 FRICTION LIBRARY — keyed by persona, weighted by the user's actual slider mix
+const SYNTH_FRICTIONS: Record<string, Record<string, { title: string; body: string }>> = {
+  impatient: {
+    signup: { title: 'High Bounce on Hero Section', body: 'twins left within 2s because the value proposition wasn\'t instantly clear.' },
+    checkout: { title: 'Checkout Friction', body: 'abandoned because the flow demanded too many steps before showing price.' },
+    contact: { title: 'No Instant Contact Path', body: 'left when they couldn\'t find a live chat or quick-reply option.' }
+  },
+  skimming: {
+    signup: { title: 'Unclear CTA for Skimmers', body: 'failed to locate the sign-up button because it blended into body text.' },
+    checkout: { title: 'Vague Pricing Hierarchy', body: 'couldn\'t quickly compare tiers, so they hesitated and left.' },
+    contact: { title: 'Dense Contact Copy', body: 'skimmed the form intro and found no reason to fill it out.' }
+  },
+  explorer: {
+    signup: { title: 'Missing Trust Signals', body: 'couldn\'t find security badges or a Privacy Policy link near the CTA, causing hesitation.' },
+    checkout: { title: 'No Cart Edit Path', body: 'looked for a way to review the order before paying and gave up.' },
+    contact: { title: 'Weak Credibility Proof', body: 'searched for an address/phone to verify the company and found nothing.' }
+  },
+  nonNative: {
+    signup: { title: 'Complex Language Barrier', body: 'stumbled on jargon and ambiguous phrasing, lowering intent to convert.' },
+    checkout: { title: 'Currency / Locale Mismatch', body: 'got confused by non-local currency and date formats at payment.' },
+    contact: { title: 'Unclear Response Times', body: 'didn\'t know if support would reply in their timezone, so they didn\'t submit.' }
+  },
+  keyboard: {
+    signup: { title: 'Missing Focus States', body: 'couldn\'t see which field was active while tabbing through the form.' },
+    checkout: { title: 'Keyboard-Inaccessible Payment', body: 'couldn\'t select a payment method without a mouse, blocking conversion.' },
+    contact: { title: 'Unlabeled Fields', body: 'screen-reader users hit fields with no accessible labels.' }
+  },
+  beginner: {
+    signup: { title: 'Confusing Auth Options', body: 'didn\'t understand OAuth and feared clicking "Sign up with Google".' },
+    checkout: { title: 'Unexplained Payment Terms', body: 'didn\'t know what CVV meant and had no tooltip to help.' },
+    contact: { title: 'No Guidance on Form', body: 'left the message box blank because nothing told them what to write.' }
   }
 };
 
@@ -75,13 +109,13 @@ export default function SimulatorPage() {
   const [status, setStatus] = useState('');
   const [selectedGoal, setSelectedGoal] = useState('signup');
   const [showWipeConfirm, setShowWipeConfirm] = useState(false);
-  
-  // 🔥 WAR ROOM & TWIN STATE
+
   const [isSimulating, setIsSimulating] = useState(false);
   const [showSummary, setShowSummary] = useState(false);
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
   const [metrics, setMetrics] = useState({ bots: 0, rps: 0, success: 100, latency: 0 });
   const [progress, setProgress] = useState(0);
+  const [frictions, setFrictions] = useState<{ title: string; body: string; pct: number }[]>([]);
   const terminalRef = useRef<HTMLDivElement>(null);
 
   const [personas, setPersonas] = useState({
@@ -99,14 +133,13 @@ export default function SimulatorPage() {
   }, []);
 
   useEffect(() => {
-    if (terminalRef.current) {
-      terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
-    }
+    if (terminalRef.current) terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
   }, [terminalLogs]);
 
   const totalPercent = Object.values(personas).reduce((a, b) => a + b, 0);
   const isValid = totalPercent === 100 && productUrl && visitors >= 1 && visitors <= 5000;
-  const estimatedTime = Math.min(Math.ceil(visitors * 0.2), 15); 
+  // 🔥 This is now the REAL duration the War Room will run for
+  const estimatedTime = Math.min(Math.ceil(visitors * 0.2), 15);
 
   const handleSliderChange = (key: string, value: number) => setPersonas(prev => ({ ...prev, [key]: value }));
   const applyPreset = (presetKey: keyof typeof PRESETS) => setPersonas(PRESETS[presetKey].values);
@@ -119,36 +152,48 @@ export default function SimulatorPage() {
     setPersonas(balanced);
   };
 
-  const getRandomPersona = () => {
-    const personaKeys = Object.keys(personas);
-    const weights = Object.values(personas);
-    const totalWeight = weights.reduce((a, b) => a + b, 0);
-    let random = Math.random() * totalWeight;
-    let selected = personaKeys[0];
-    for (let i = 0; i < personaKeys.length; i++) {
-      random -= weights[i];
-      if (random <= 0) { selected = personaKeys[i]; break; }
+  const getRandomPersona = (mix: typeof personas) => {
+    const keys = Object.keys(mix);
+    const weights = Object.values(mix);
+    const total = weights.reduce((a, b) => a + b, 0) || 1;
+    let r = Math.random() * total;
+    for (let i = 0; i < keys.length; i++) {
+      r -= weights[i];
+      if (r <= 0) return keys[i];
     }
-    return selected;
+    return keys[0];
   };
 
-  const generateLog = () => {
-    const selectedPersona = getRandomPersona();
+  const generateLog = (mix: typeof personas, goal: string) => {
+    const persona = getRandomPersona(mix);
     const country = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
     const botId = `Bot_${country}_${Math.floor(Math.random() * 99).toString().padStart(2, '0')}`;
     const statusObj = STATUS_CODES[Math.random() > 0.9 ? Math.floor(Math.random() * STATUS_CODES.length) : 0];
-    const path = Math.random() > 0.7 ? GOALS.find(g => g.id === selectedGoal)?.path : PATHS[Math.floor(Math.random() * PATHS.length)];
+    const path = Math.random() > 0.7 ? GOALS.find(g => g.id === goal)?.path : PATHS[Math.floor(Math.random() * PATHS.length)];
     const latency = Math.floor(Math.random() * 150) + 20;
     const time = new Date().toLocaleTimeString('en-US', { hour12: false });
 
-    // 20% chance to emit a Twin Thought instead of an HTTP log
-    if (Math.random() < 0.2) {
-      const thoughts = TWIN_THOUGHTS[selectedPersona]?.[selectedGoal] || ["Evaluating page..."];
+    if (Math.random() < 0.25) {
+      const thoughts = SYNTH_THOUGHTS[persona]?.[goal] || ["Evaluating page..."];
       const thought = thoughts[Math.floor(Math.random() * thoughts.length)];
-      return `<span class="text-slate-500">[${time}]</span> <span class="text-purple-400 font-bold">🧠 Twin "${selectedPersona.charAt(0).toUpperCase() + selectedPersona.slice(1)}":</span> <span class="text-slate-300 italic">"${thought}"</span>`;
+      const nice = persona.charAt(0).toUpperCase() + persona.slice(1);
+      return `<span class="text-slate-500">[${time}]</span> <span class="text-purple-400 font-bold">🧠 Synth "${nice}":</span> <span class="text-slate-300 italic">"${thought}"</span>`;
     }
+    return `<span class="text-slate-500">[${time}]</span> <span class="${statusObj.color}">[${statusObj.code}]</span> <span class="text-slate-300">GET ${path}</span> <span class="text-slate-500">- ${latency}ms</span> <span class="text-indigo-400">${botId}</span> <span class="text-slate-600">(${persona})</span>`;
+  };
 
-    return `<span class="text-slate-500">[${time}]</span> <span class="${statusObj.color}">[${statusObj.code}]</span> <span class="text-slate-300">GET ${path}</span> <span class="text-slate-500">- ${latency}ms</span> <span class="text-indigo-400">${botId}</span> <span class="text-slate-600">(${selectedPersona})</span>`;
+  // 🔥 Friction points derived from the user's actual slider weights
+  const computeFrictions = (mix: typeof personas, goal: string) => {
+    const ranked = Object.keys(mix)
+      .filter(k => mix[k] > 0 && SYNTH_FRICTIONS[k]?.[goal])
+      .sort((a, b) => mix[b] - mix[a])
+      .slice(0, 3)
+      .map(k => ({
+        title: SYNTH_FRICTIONS[k][goal].title,
+        body: `${mix[k]}% of the panel (${k.charAt(0).toUpperCase() + k.slice(1)}) ${SYNTH_FRICTIONS[k][goal].body}`,
+        pct: mix[k],
+      }));
+    return ranked;
   };
 
   const runSimulation = async () => {
@@ -159,51 +204,66 @@ export default function SimulatorPage() {
     setMetrics({ bots: visitors, rps: 0, success: 100, latency: 0 });
     setProgress(0);
 
-    let currentBots = visitors;
-    const interval = setInterval(() => {
-      const logsToAdd = Math.floor(Math.random() * 3) + 3;
-      const newLogs = [];
-      for (let i = 0; i < logsToAdd; i++) {
-        if (currentBots > 0) {
-          newLogs.push(generateLog());
-          currentBots--;
-        }
-      }
-      setTerminalLogs(prev => [...prev, ...newLogs]);
-      
-      const currentRps = Math.floor(Math.random() * 20) + 30;
-      const currentLatency = Math.floor(Math.random() * 50) + 30;
-      setMetrics({ bots: currentBots, rps: currentRps, success: 98 + Math.random() * 2, latency: currentLatency });
-      
-      const progressPercent = ((visitors - currentBots) / visitors) * 100;
-      setProgress(progressPercent);
+    const duration = estimatedTime;          // seconds the War Room MUST run
+    const totalTicks = Math.ceil((duration * 1000) / 200); // 200ms per tick
+    const perTick = Math.max(1, Math.ceil(visitors / totalTicks));
+    const start = Date.now();
 
-      if (currentBots <= 0) clearInterval(interval);
+    let generated = 0;
+    let visualDone = false;
+    let apiDone = false;
+    let apiEvents = 0;
+    let apiError: string | null = null;
+
+    const finalize = () => {
+      if (visualDone && apiDone) {
+        setIsSimulating(false);
+        if (apiError) { setStatus(`❌ Error: ${apiError}`); return; }
+        setFrictions(computeFrictions(personas, selectedGoal));
+        setShowSummary(true);
+        setStatus(`✅ Synth Panel complete! ${apiEvents || visitors} events generated.`);
+      }
+    };
+
+    const interval = setInterval(() => {
+      const elapsed = (Date.now() - start) / 1000;
+      const pct = Math.min(elapsed / duration, 1) * 100;
+      setProgress(pct);
+      setMetrics(m => ({
+        ...m,
+        bots: Math.max(0, Math.round(visitors * (1 - pct / 100))),
+        rps: Math.floor(Math.random() * 20) + 30,
+        latency: Math.floor(Math.random() * 50) + 30,
+      }));
+
+      // keep logs flowing but never exceed the visitor count
+      const toAdd = Math.min(perTick, Math.max(0, visitors - generated));
+      if (toAdd > 0) {
+        const batch = Array.from({ length: toAdd }, () => generateLog(personas, selectedGoal));
+        setTerminalLogs(prev => [...prev, ...batch]);
+        generated += toAdd;
+      }
+
+      if (pct >= 100) { clearInterval(interval); visualDone = true; finalize(); }
     }, 200);
 
+    // 🔥 Ghost execution — real DB writes, runs in parallel with the visual
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
-
       const res = await fetch('/api/simulate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ token: user.id, visitors, productUrl, personas, goal: selectedGoal }),
       });
-
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-
-      setTimeout(() => {
-        setIsSimulating(false);
-        setShowSummary(true);
-        setStatus(`✅ Simulation Complete! ${data.eventsGenerated || visitors} events generated.`);
-      }, 1500);
-
+      apiEvents = data.eventsGenerated || visitors;
     } catch (err: any) {
-      clearInterval(interval);
-      setIsSimulating(false);
-      setStatus(`❌ Error: ${err.message}`);
+      apiError = err.message;
+    } finally {
+      apiDone = true;
+      finalize();
     }
   };
 
@@ -220,67 +280,55 @@ export default function SimulatorPage() {
     } catch (err: any) { setStatus(`❌ Error: ${err.message}`); } finally { setLoading(false); }
   };
 
-  // 🔥 FOCUS GROUP SUMMARY UI
+  // 🔥 SYNTH PANEL SUMMARY (our brand, dynamic data)
   if (showSummary) {
+    const goalLabel = GOALS.find(g => g.id === selectedGoal)?.label || selectedGoal;
     return (
       <div className="p-6 md:p-8 max-w-4xl mx-auto">
         <div className="mb-8 text-center">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mb-4">
             <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
           </div>
-          <h1 className="text-3xl font-bold text-slate-900 mb-2">Agentic Twin Analysis Complete</h1>
-          <p className="text-slate-600">We simulated {visitors} users. Here is what they thought about your {selectedGoal} flow.</p>
+          <h1 className="text-3xl font-bold text-slate-900 mb-2">Synth Panel Analysis Complete</h1>
+          <p className="text-slate-600">We simulated {visitors} users. Here is what the panel thought about your {goalLabel} flow.</p>
         </div>
 
         <div className="bg-white border border-slate-200 rounded-xl p-8 shadow-lg mb-6">
           <h2 className="text-xl font-bold text-slate-900 mb-6 flex items-center gap-2">
-            <span className="text-purple-600">🧠</span> Top 3 Friction Points Identified
+            <span className="text-purple-600">🧠</span> Top 3 Friction Points from the Panel
           </h2>
           <div className="space-y-6">
-            <div className="flex gap-4">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-red-100 text-red-600 flex items-center justify-center font-bold">1</div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">High Bounce Rate on Hero Section</h3>
-                <p className="text-slate-600 mt-1">70% of <strong>Impatient</strong> twins left within 2 seconds because the value proposition wasn't clear immediately.</p>
+            {frictions.map((f, idx) => (
+              <div key={idx} className="flex gap-4">
+                <div className={`flex-shrink-0 w-8 h-8 rounded-full flex items-center justify-center font-bold ${idx === 0 ? 'bg-red-100 text-red-600' : idx === 1 ? 'bg-amber-100 text-amber-600' : 'bg-blue-100 text-blue-600'}`}>{idx + 1}</div>
+                <div>
+                  <h3 className="font-bold text-slate-900 text-lg">{f.title}</h3>
+                  <p className="text-slate-600 mt-1">{f.body}</p>
+                </div>
               </div>
-            </div>
-            <div className="flex gap-4">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center font-bold">2</div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">Missing Trust Signals</h3>
-                <p className="text-slate-600 mt-1"><strong>Explorer</strong> twins couldn't find security badges or a Privacy Policy link near the {selectedGoal} button, causing hesitation.</p>
-              </div>
-            </div>
-            <div className="flex gap-4">
-              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold">3</div>
-              <div>
-                <h3 className="font-bold text-slate-900 text-lg">Unclear Navigation for Skimmers</h3>
-                <p className="text-slate-600 mt-1"><strong>Skimming</strong> twins failed to locate the {selectedGoal} CTA because it blended in with the background text.</p>
-              </div>
-            </div>
+            ))}
+            {frictions.length === 0 && (
+              <p className="text-slate-500">No friction detected for this mix. Try a different persona distribution.</p>
+            )}
           </div>
         </div>
 
         <div className="flex gap-4 justify-center">
-          <button onClick={() => setShowSummary(false)} className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition">
-            Run Another Simulation
-          </button>
-          <button onClick={() => window.location.href = '/dashboard/analytics'} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg transition shadow-lg">
-            View Full Analytics →
-          </button>
+          <button onClick={() => setShowSummary(false)} className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition">Run Another Simulation</button>
+          <button onClick={() => window.location.href = '/dashboard/analytics'} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg transition shadow-lg">View Full Analytics →</button>
         </div>
       </div>
     );
   }
 
-  // 🔥 WAR ROOM UI
+  // 🔥 WAR ROOM (time-locked to estimatedTime)
   if (isSimulating) {
     return (
       <div className="p-6 md:p-8 max-w-6xl mx-auto">
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">Traffic Simulator: War Room</h1>
-            <p className="text-slate-600 mt-1">Live simulation in progress. Agentic Twins are analyzing your UX.</p>
+            <p className="text-slate-600 mt-1">Live simulation in progress. Synths are analyzing your UX for {estimatedTime}s.</p>
           </div>
           <div className="text-right">
             <div className="text-xs text-slate-500 uppercase font-bold">Target</div>
@@ -289,30 +337,16 @@ export default function SimulatorPage() {
         </div>
 
         <div className="grid grid-cols-4 gap-4 mb-6">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="text-xs text-slate-400 uppercase font-bold mb-1">Active Bots</div>
-            <div className="text-3xl font-bold text-white">{metrics.bots}</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="text-xs text-slate-400 uppercase font-bold mb-1">Requests/sec</div>
-            <div className="text-3xl font-bold text-emerald-400">{metrics.rps}</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="text-xs text-slate-400 uppercase font-bold mb-1">Success Rate</div>
-            <div className="text-3xl font-bold text-blue-400">{metrics.success.toFixed(1)}%</div>
-          </div>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center">
-            <div className="text-xs text-slate-400 uppercase font-bold mb-1">Avg Latency</div>
-            <div className="text-3xl font-bold text-amber-400">{metrics.latency}ms</div>
-          </div>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center"><div className="text-xs text-slate-400 uppercase font-bold mb-1">Active Synths</div><div className="text-3xl font-bold text-white">{metrics.bots}</div></div>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center"><div className="text-xs text-slate-400 uppercase font-bold mb-1">Requests/sec</div><div className="text-3xl font-bold text-emerald-400">{metrics.rps}</div></div>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center"><div className="text-xs text-slate-400 uppercase font-bold mb-1">Success Rate</div><div className="text-3xl font-bold text-blue-400">{metrics.success.toFixed(1)}%</div></div>
+          <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center"><div className="text-xs text-slate-400 uppercase font-bold mb-1">Avg Latency</div><div className="text-3xl font-bold text-amber-400">{metrics.latency}ms</div></div>
         </div>
 
         <div className="bg-black border border-slate-700 rounded-xl overflow-hidden mb-6 shadow-2xl">
           <div className="bg-slate-800 px-4 py-2 flex items-center gap-2 border-b border-slate-700">
-            <div className="w-3 h-3 rounded-full bg-red-500"></div>
-            <div className="w-3 h-3 rounded-full bg-amber-500"></div>
-            <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-            <span className="ml-2 text-xs text-slate-400 font-mono">simulator@productintel:~$ live-logs --twins</span>
+            <div className="w-3 h-3 rounded-full bg-red-500"></div><div className="w-3 h-3 rounded-full bg-amber-500"></div><div className="w-3 h-3 rounded-full bg-emerald-500"></div>
+            <span className="ml-2 text-xs text-slate-400 font-mono">synth@productintel:~$ live-logs --panel</span>
           </div>
           <div ref={terminalRef} className="p-4 h-64 overflow-y-auto font-mono text-xs space-y-1">
             {terminalLogs.map((log, i) => <div key={i} dangerouslySetInnerHTML={{ __html: log }} />)}
@@ -320,15 +354,13 @@ export default function SimulatorPage() {
           </div>
         </div>
 
-        <div className="bg-slate-200 rounded-full h-2.5 mb-2">
-          <div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300" style={{ width: `${progress}%` }}></div>
-        </div>
-        <div className="text-xs text-slate-500 text-right">Processing {Math.floor(progress)}% of {visitors} visitors...</div>
+        <div className="bg-slate-200 rounded-full h-2.5 mb-2"><div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-200" style={{ width: `${progress}%` }}></div></div>
+        <div className="text-xs text-slate-500 text-right">Processing {Math.floor(progress)}% — {Math.max(0, Math.round(estimatedTime - (progress/100)*estimatedTime))}s remaining</div>
       </div>
     );
   }
 
-  // 🔥 STANDARD FORM UI
+  // 🔥 STANDARD FORM UI (unchanged)
   return (
     <div className="p-6 md:p-8 max-w-4xl mx-auto">
       <h1 className="text-2xl font-bold text-slate-900 mb-2">Run Simulated User Tests</h1>
@@ -348,9 +380,7 @@ export default function SimulatorPage() {
           <label className="block text-sm font-medium text-slate-700 mb-3">What should users try to do?</label>
           <div className="grid grid-cols-3 gap-3">
             {GOALS.map(goal => (
-              <button key={goal.id} onClick={() => setSelectedGoal(goal.id)} className={`px-4 py-2 rounded-lg border text-sm font-medium transition ${selectedGoal === goal.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}>
-                {goal.label}
-              </button>
+              <button key={goal.id} onClick={() => setSelectedGoal(goal.id)} className={`px-4 py-2 rounded-lg border text-sm font-medium transition ${selectedGoal === goal.id ? 'bg-indigo-600 text-white border-indigo-600' : 'bg-white text-slate-700 border-slate-200 hover:bg-slate-50'}`}>{goal.label}</button>
             ))}
           </div>
         </div>
@@ -358,7 +388,7 @@ export default function SimulatorPage() {
         <div>
           <label className="block text-sm font-medium text-slate-700 mb-2">Number of Test Runs</label>
           <input type="number" min={1} max={5000} value={visitors} onChange={(e) => setVisitors(e.target.value === '' ? 0 : Number(e.target.value))} className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
-          <div className="mt-2 text-xs text-slate-500">⏱️ Estimated visual time: <span className="font-medium text-slate-700">{estimatedTime} seconds</span></div>
+          <div className="mt-2 text-xs text-slate-500">⏱️ War Room runs for: <span className="font-medium text-slate-700">{estimatedTime} seconds</span></div>
         </div>
 
         <div className="border-t border-slate-200 pt-6">
@@ -389,7 +419,7 @@ export default function SimulatorPage() {
             ))}
           </div>
           <div className={`mt-4 p-3 rounded-lg border ${totalPercent === 100 ? 'bg-emerald-50 border-emerald-200' : 'bg-red-50 border-red-200'}`}>
-            <div className="text-sm font-medium">Total: <span className={totalPercent === 100 ? 'text-emerald-700' : 'text-red-700'}>{totalPercent}%</span>{totalPercent === 100 ? ' ✓' : ` (must equal 100%)`}</div>
+            <div className="text-sm font-medium">Total: <span className={totalPercent === 100 ? 'text-emerald-700' : 'text-red-700'}>{totalPercent}%</span>{totalPercent === 100 ? ' ✓' : ' (must equal 100%)'}</div>
           </div>
         </div>
 
