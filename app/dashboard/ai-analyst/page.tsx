@@ -9,11 +9,12 @@ export default function AIAnalyst() {
   const [report, setReport] = useState<any>(null); 
   const [metrics, setMetrics] = useState<any>(null); 
   const [error, setError] = useState('');
+  const [rawResponse, setRawResponse] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const runAudit = async () => {
     if (!url || !agreedToTerms) return;
-    setLoading(true); setReport(null); setMetrics(null); setError('');
+    setLoading(true); setReport(null); setMetrics(null); setError(''); setRawResponse('');
 
     try {
       setLoadingText('Crawling target and fetching PageSpeed metrics...');
@@ -37,7 +38,8 @@ export default function AIAnalyst() {
       if (aiRes.ok && aiData.report) {
         setReport(aiData.report);
       } else {
-        setError(aiData.error || 'AI analysis failed to return results. Please try again.');
+        setError(aiData.error || 'AI analysis failed');
+        setRawResponse(aiData.rawResponse || '');
       }
     } catch (err: any) {
       setError(err.message);
@@ -74,7 +76,19 @@ export default function AIAnalyst() {
         <button onClick={runAudit} disabled={!url || loading || !agreedToTerms} className="w-full bg-slate-900 text-white font-medium py-3 rounded-lg disabled:opacity-50 hover:bg-slate-800 transition">
           {loading ? 'Processing...' : 'Run Advanced AI Audit'}
         </button>
-        {error && <div className="mt-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">{error}</div>}
+        {error && (
+          <div className="mt-4 p-3 bg-red-50 text-red-700 rounded-lg text-sm">
+            <div className="font-bold mb-2">{error}</div>
+            {rawResponse && (
+              <div className="mt-2">
+                <div className="text-xs font-bold mb-1">Raw AI Response:</div>
+                <pre className="text-xs bg-white p-2 rounded border border-red-200 overflow-x-auto max-h-40 overflow-y-auto">
+                  {rawResponse}
+                </pre>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {loading && (

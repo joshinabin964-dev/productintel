@@ -26,30 +26,27 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 2. THE ONE-SHOT SWARM MEGA-PROMPT (Slightly optimized for better JSON output)
-    const prompt = `You are the Central Orchestrator of a 1,000-persona AI testing engine with a Verifier Department of 100 specialized AI personas.
+    // 2. THE ONE-SHOT SWARM MEGA-PROMPT
+    const prompt = `You are an expert web auditor AI. Analyze this website and return ONLY valid JSON.
 
-Analyze this website:
 URL: ${url}
 Metrics: ${JSON.stringify(metrics)}
 
-Perform a 5-Pillar Analysis (Performance, UX/CRO, SEO, Accessibility, Security). For each finding, simulate your 100 Verifier Personas applying the formula: V = 0.30(Evidence) + 0.30(Reproducibility) + 0.20(Technical) + 0.10(Context) + 0.10(Impact).
-
-Return ONLY valid JSON with this exact structure. No markdown, no explanation outside the JSON:
+Return this exact JSON structure. No markdown, no explanation, just JSON:
 {
   "overall_score": 75,
   "pillars": [
-    {"name": "Performance", "score": 70, "analysis": "Brief analysis", "findings": [{"severity": "Major", "title": "Issue title", "description": "Description", "fix": "How to fix"}]},
+    {"name": "Performance", "score": 70, "analysis": "Brief analysis", "findings": [{"severity": "Major", "title": "Issue", "description": "Desc", "fix": "Fix"}]},
     {"name": "UX & CRO", "score": 80, "analysis": "...", "findings": []},
     {"name": "SEO", "score": 65, "analysis": "...", "findings": []},
     {"name": "Accessibility", "score": 85, "analysis": "...", "findings": []},
     {"name": "Security", "score": 90, "analysis": "...", "findings": []}
   ],
   "verified_findings": [
-    {"id": "f1", "title": "Finding title", "department": "UI/UX Testing", "original_severity": "Major", "verifier_personas": ["Evidence_1", "Bug_Rep_4"], "v_score": 85, "status": "VERIFIED", "validated_severity": "Critical", "decision_explanation": "Why verified", "evidence": "Specific evidence"}
+    {"id": "f1", "title": "Finding", "department": "UI/UX Testing", "original_severity": "Major", "verifier_personas": ["Evidence_1"], "v_score": 85, "status": "VERIFIED", "validated_severity": "Critical", "decision_explanation": "Why", "evidence": "Evidence"}
   ],
   "roadmap": {"30_days": "...", "60_days": "...", "90_days": "..."},
-  "executive_summary": "Two sentence summary"
+  "executive_summary": "Summary"
 }`;
 
     // 3. Call Groq API
@@ -62,7 +59,7 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
         messages: [
-          { role: 'system', content: 'You are an expert web auditor. Output ONLY valid JSON. No markdown code blocks, no explanation.' },
+          { role: 'system', content: 'You are an expert web auditor. Output ONLY valid JSON. No markdown, no explanation.' },
           { role: 'user', content: prompt }
         ],
         temperature: 0.2,
@@ -73,17 +70,19 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
     if (!groqRes.ok) {
       const errText = await groqRes.text();
       console.error('Groq API Error:', groqRes.status, errText);
-      throw new Error(`Groq API failed: ${groqRes.status}`);
+      return NextResponse.json({ error: `Groq API failed: ${groqRes.status}` }, { status: 500 });
     }
     
     const groqData = await groqRes.json();
     const aiText = groqData.choices[0]?.message?.content || '';
-    console.log('Raw AI Response (first 500 chars):', aiText.substring(0, 500));
+    
+    console.log('=== RAW AI RESPONSE (first 1000 chars) ===');
+    console.log(aiText.substring(0, 1000));
+    console.log('=== END RAW AI RESPONSE ===');
 
-    // 4. ROBUST JSON PARSING (Multiple strategies)
+    // 4. ROBUST JSON PARSING
     let advancedReport: any = null;
-    let findingsArray: any[] = [];
-    let summaryText = '';
+    let rawResponse = aiText;
 
     // Strategy 1: Try direct parse
     try {
@@ -97,7 +96,7 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
         try {
           advancedReport = JSON.parse(jsonMatch[1]);
         } catch (e2) {
-          console.log('Markdown extraction failed, trying brace matching...');
+          console.log('Markdown extraction failed');
         }
       }
       
@@ -115,17 +114,18 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
       }
     }
 
+    // 5. If parsing failed, return the raw response so we can debug
     if (!advancedReport) {
-      console.error('Failed to parse AI response. Raw text:', aiText.substring(0, 1000));
+      console.error('Failed to parse AI response');
       return NextResponse.json({ 
-        error: 'AI analysis completed but could not parse results. Please try again.',
-        rawResponse: aiText.substring(0, 500)
-      }, { status: 500 });
+        error: 'AI returned data but could not parse it as JSON',
+        rawResponse: aiText.substring(0, 2000),
+        report: null
+      }, { status: 200 });
     }
 
-    summaryText = advancedReport.executive_summary || '';
-    
-    // Flatten all findings from all pillars
+    // 6. Extract findings
+    let findingsArray: any[] = [];
     if (advancedReport.pillars) {
       advancedReport.pillars.forEach((pillar: any) => {
         if (pillar.findings) {
@@ -134,12 +134,12 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
       });
     }
 
-    // 5. SAVE TO DATABASE
+    // 7. SAVE TO DATABASE
     const { error: dbError } = await supabaseAdmin
       .from('ai_audit_cache')
       .upsert({
         url: url,
-        analysis: summaryText,
+        analysis: advancedReport.executive_summary || '',
         findings: findingsArray,
         report: advancedReport, 
         metrics: metrics,
@@ -151,7 +151,7 @@ Return ONLY valid JSON with this exact structure. No markdown, no explanation ou
 
     return NextResponse.json({ 
       report: advancedReport,
-      analysis: summaryText, 
+      analysis: advancedReport.executive_summary || '',
       findings: findingsArray,
       metrics: metrics,
       cached: false 
