@@ -50,20 +50,24 @@ export default function AIAnalyst() {
     }
   };
 
-  // 🔥 DOWNLOAD PDF FUNCTION (Includes Visuals, Pillars, Verifier)
+  // 🔥 PROFESSIONAL DOCUMENT PDF ENGINE
   const handlePrint = () => {
+    const r = report || {};
     const m = metrics || {};
     const cwv = m.coreWebVitals || {};
-    const lcp = cwv.lcp ? (cwv.lcp / 1000).toFixed(1) + 's' : 'N/A';
-    const cls = cwv.cls ? cwv.cls.toFixed(2) : 'N/A';
-    const inp = cwv.inp ? cwv.inp + 'ms' : 'N/A';
-
-    const getCWVColor = (val: number, type: string) => {
+    
+    // Helper for metric colors (Gray for N/A)
+    const getMetricColor = (val: number | undefined, type: string) => {
+      if (!val || val === 0) return '#64748b'; // Slate gray for N/A
       if (type === 'lcp') return val <= 2500 ? '#10b981' : val <= 4000 ? '#f59e0b' : '#ef4444';
       if (type === 'cls') return val <= 0.1 ? '#10b981' : val <= 0.25 ? '#f59e0b' : '#ef4444';
       if (type === 'inp') return val <= 200 ? '#10b981' : val <= 500 ? '#f59e0b' : '#ef4444';
       return '#0f172a';
     };
+
+    const lcp = cwv.lcp ? (cwv.lcp / 1000).toFixed(1) + 's' : 'N/A';
+    const cls = cwv.cls ? cwv.cls.toFixed(2) : 'N/A';
+    const inp = cwv.inp ? cwv.inp + 'ms' : 'N/A';
 
     const printContent = `
       <!DOCTYPE html>
@@ -71,46 +75,72 @@ export default function AIAnalyst() {
       <head>
         <title>AI Audit Report - ${url}</title>
         <style>
-          body { font-family: -apple-system, sans-serif; color: #0f172a; padding: 40px; line-height: 1.6; margin: 0; }
-          .header { border-bottom: 3px solid #4f46e5; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: flex-end; }
-          .header h1 { margin: 0; font-size: 32px; }
-          .header .url { margin: 8px 0 0; color: #4f46e5; font-family: monospace; }
+          @page { margin: 1.5cm; size: A4; }
+          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #0f172a; padding: 0; line-height: 1.6; margin: 0; font-size: 14px; }
+          
+          /* Header */
+          .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #e2e8f0; padding-bottom: 20px; margin-bottom: 30px; }
+          .header h1 { margin: 0; font-size: 28px; color: #0f172a; letter-spacing: -0.5px; }
+          .header .url { margin-top: 5px; color: #4f46e5; font-family: monospace; font-size: 13px; }
           .meta { text-align: right; }
-          .meta .brand { font-size: 22px; font-weight: bold; color: #4f46e5; }
-          .meta .date { font-size: 12px; color: #64748b; margin-top: 5px; }
-          .score-box { background: #0f172a; color: white; padding: 20px; border-radius: 12px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: center; }
-          .score-box h2 { margin: 0; font-size: 20px; }
-          .score-box .score { font-size: 48px; font-weight: bold; }
-          h3 { font-size: 20px; margin-top: 30px; margin-bottom: 15px; border-left: 4px solid #4f46e5; padding-left: 12px; }
-          
-          .screenshots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
-          .shot-card { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
-          .shot-header { background: #f1f5f9; padding: 10px; font-size: 12px; font-weight: bold; display: flex; justify-content: space-between; }
-          .shot-img { width: 100%; height: auto; display: block; }
-          
-          .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 30px; }
-          .metric-card { background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
-          .metric-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 5px; }
-          .metric-value { font-size: 24px; font-weight: bold; }
-          
-          .pillars-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
-          .pillar-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; }
-          .pillar-header { display: flex; justify-content: space-between; margin-bottom: 10px; font-weight: bold; }
-          .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; }
+          .meta .brand { font-size: 20px; font-weight: 800; color: #4f46e5; letter-spacing: -0.5px; }
+          .meta .date { font-size: 12px; color: #64748b; margin-top: 4px; }
+
+          /* Executive Summary Box */
+          .exec-box { background: #0f172a; color: white; padding: 30px; border-radius: 12px; margin-bottom: 40px; display: flex; justify-content: space-between; align-items: center; }
+          .exec-box h2 { margin: 0 0 10px 0; font-size: 18px; font-weight: 600; color: #94a3b8; text-transform: uppercase; letter-spacing: 1px; }
+          .exec-box p { margin: 0; font-size: 15px; line-height: 1.7; color: #e2e8f0; max-width: 85%; }
+          .exec-box .score-wrap { text-align: right; }
+          .exec-box .score { font-size: 56px; font-weight: 800; line-height: 1; color: white; }
+          .exec-box .score span { font-size: 16px; color: #64748b; font-weight: 500; margin-left: 4px; }
+
+          /* Section Titles */
+          h3 { font-size: 20px; margin-top: 40px; margin-bottom: 20px; color: #0f172a; border-left: 4px solid #4f46e5; padding-left: 15px; font-weight: 700; letter-spacing: -0.3px; }
+
+          /* Visual Audit */
+          .screenshots { display: grid; grid-template-columns: 1.5fr 1fr; gap: 20px; margin-bottom: 30px; }
+          .shot-card { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; background: #f8fafc; }
+          .shot-header { background: #f1f5f9; padding: 10px 15px; font-size: 12px; font-weight: 700; color: #475569; border-bottom: 1px solid #e2e8f0; text-transform: uppercase; letter-spacing: 0.5px; }
+          .shot-img { width: 100%; height: 280px; object-fit: cover; object-position: top; display: block; background: white; }
+
+          /* Metrics Grid */
+          .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 40px; }
+          .metric-card { background: #f8fafc; padding: 20px 15px; border-radius: 8px; border: 1px solid #e2e8f0; text-align: center; }
+          .metric-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: 700; letter-spacing: 1px; margin-bottom: 8px; }
+          .metric-value { font-size: 28px; font-weight: 800; line-height: 1; }
+          .metric-target { font-size: 10px; color: #94a3b8; margin-top: 8px; }
+
+          /* Pillars (2 columns for better readability) */
+          .pillars-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 20px; margin-bottom: 40px; }
+          .pillar-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; background: white; }
+          .pillar-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; padding-bottom: 12px; border-bottom: 1px solid #f1f5f9; }
+          .pillar-header span:first-child { font-weight: 700; font-size: 15px; color: #0f172a; }
+          .badge { padding: 4px 10px; border-radius: 20px; font-size: 12px; font-weight: 700; }
           .bg-green { background: #dcfce7; color: #166534; }
           .bg-amber { background: #fef3c7; color: #92400e; }
           .bg-red { background: #fee2e2; color: #991b1b; }
-          
-          .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
-          .roadmap-card { padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
-          .roadmap-title { font-size: 12px; font-weight: bold; text-transform: uppercase; margin-bottom: 8px; }
-          
-          .finding { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; margin-bottom: 12px; page-break-inside: avoid; }
-          .finding-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
-          .evidence { background: #f1f5f9; padding: 8px; border-radius: 4px; font-size: 12px; font-family: monospace; margin-top: 8px; border-left: 3px solid #4f46e5; }
-          
-          .footer { margin-top: 50px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 20px; }
-          @media print { @page { margin: 1.5cm; size: A4; } }
+          .pillar-text { font-size: 13px; color: #475569; line-height: 1.6; margin: 0; }
+
+          /* Roadmap */
+          .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 40px; }
+          .roadmap-card { padding: 20px; border-radius: 8px; border: 1px solid #e2e8f0; }
+          .roadmap-title { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 1px; margin-bottom: 12px; }
+          .roadmap-text { font-size: 13px; line-height: 1.6; color: #334155; margin: 0; }
+
+          /* Verifier Findings */
+          .finding { border: 1px solid #e2e8f0; border-radius: 8px; padding: 20px; margin-bottom: 15px; background: white; }
+          .finding-header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 10px; }
+          .finding-title { font-weight: 700; font-size: 15px; color: #0f172a; margin: 0; }
+          .finding-desc { font-size: 13px; color: #475569; margin: 8px 0 12px 0; line-height: 1.6; }
+          .evidence { background: #f8fafc; padding: 10px 12px; border-radius: 6px; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; color: #334155; border-left: 3px solid #4f46e5; margin-bottom: 12px; }
+          .finding-meta { display: flex; justify-content: space-between; font-size: 11px; color: #64748b; font-weight: 600; text-transform: uppercase; letter-spacing: 0.5px; }
+          .finding-meta strong { color: #0f172a; font-size: 12px; }
+
+          .footer { margin-top: 60px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 20px; letter-spacing: 0.5px; }
+
+          /* Print Rules */
+          .no-break { page-break-inside: avoid; break-inside: avoid; }
+          .page-break { page-break-before: always; break-before: page; }
         </style>
       </head>
       <body>
@@ -125,65 +155,98 @@ export default function AIAnalyst() {
           </div>
         </div>
 
-        <div class="score-box">
+        <div class="exec-box no-break">
           <div>
             <h2>Overall Health Score</h2>
-            <p style="margin: 5px 0 0; opacity: 0.8; font-size: 14px;">${report.executive_summary}</p>
+            <p>${r.executive_summary || 'Analysis pending.'}</p>
           </div>
-          <div class="score">${report.overall_score}<span style="font-size: 16px; opacity: 0.6; margin-left: 5px;">/100</span></div>
+          <div class="score-wrap">
+            <div class="score">${r.overall_score || 'N/A'}<span>/100</span></div>
+          </div>
         </div>
 
         <h3>Visual Audit & Performance Evidence</h3>
-        <div class="screenshots">
-          ${m.pageScreenshotDesktop ? `<div class="shot-card"><div class="shot-header">Desktop (1024px)</div><img class="shot-img" src="${m.pageScreenshotDesktop}" /></div>` : ''}
-          ${m.pageScreenshotMobile ? `<div class="shot-card"><div class="shot-header">Mobile (375px)</div><img class="shot-img" src="${m.pageScreenshotMobile}" /></div>` : ''}
+        <div class="screenshots no-break">
+          ${m.pageScreenshotDesktop ? `<div class="shot-card"><div class="shot-header">Desktop Viewport (1024px)</div><img class="shot-img" src="${m.pageScreenshotDesktop}" /></div>` : '<div class="shot-card"><div class="shot-header">Desktop Viewport</div><div style="padding:40px; text-align:center; color:#94a3b8;">Screenshot unavailable</div></div>'}
+          ${m.pageScreenshotMobile ? `<div class="shot-card"><div class="shot-header">Mobile Viewport (375px)</div><img class="shot-img" src="${m.pageScreenshotMobile}" /></div>` : '<div class="shot-card"><div class="shot-header">Mobile Viewport</div><div style="padding:40px; text-align:center; color:#94a3b8;">Screenshot unavailable</div></div>'}
         </div>
 
-        <div class="metrics-grid">
-          <div class="metric-card"><div class="metric-label">LCP (Loading)</div><div class="metric-value" style="color: ${getCWVColor(cwv.lcp||0, 'lcp')}">${lcp}</div></div>
-          <div class="metric-card"><div class="metric-label">CLS (Stability)</div><div class="metric-value" style="color: ${getCWVColor(cwv.cls||0, 'cls')}">${cls}</div></div>
-          <div class="metric-card"><div class="metric-label">INP (Responsiveness)</div><div class="metric-value" style="color: ${getCWVColor(cwv.inp||0, 'inp')}">${inp}</div></div>
-          <div class="metric-card"><div class="metric-label">Accessibility</div><div class="metric-value">${m.lighthouseScore || 'N/A'}</div></div>
+        <div class="metrics-grid no-break">
+          <div class="metric-card">
+            <div class="metric-label">LCP (Loading)</div>
+            <div class="metric-value" style="color: ${getMetricColor(cwv.lcp, 'lcp')}">${lcp}</div>
+            <div class="metric-target">Target: &lt; 2.5s</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">CLS (Stability)</div>
+            <div class="metric-value" style="color: ${getMetricColor(cwv.cls, 'cls')}">${cls}</div>
+            <div class="metric-target">Target: &lt; 0.1</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">INP (Responsiveness)</div>
+            <div class="metric-value" style="color: ${getMetricColor(cwv.inp, 'inp')}">${inp}</div>
+            <div class="metric-target">Target: &lt; 200ms</div>
+          </div>
+          <div class="metric-card">
+            <div class="metric-label">Accessibility</div>
+            <div class="metric-value" style="color: ${m.lighthouseScore >= 90 ? '#10b981' : m.lighthouseScore >= 50 ? '#f59e0b' : '#ef4444'}">${m.lighthouseScore || 'N/A'}</div>
+            <div class="metric-target">Target: &gt; 90</div>
+          </div>
         </div>
 
-        <h3>5-Pillar Deep Analysis</h3>
-        <div class="pillars-grid">
-          ${report.pillars?.map((p: any) => `
-            <div class="pillar-card">
-              <div class="pillar-header">
-                <span>${p.name}</span>
-                <span class="badge ${p.score >= 90 ? 'bg-green' : p.score >= 70 ? 'bg-amber' : 'bg-red'}">${p.score}/100</span>
+        ${r.pillars ? `
+          <h3>5-Pillar Deep Analysis</h3>
+          <div class="pillars-grid">
+            ${r.pillars.map((p: any) => `
+              <div class="pillar-card no-break">
+                <div class="pillar-header">
+                  <span>${p.name}</span>
+                  <span class="badge ${p.score >= 90 ? 'bg-green' : p.score >= 70 ? 'bg-amber' : 'bg-red'}">${p.score}/100</span>
+                </div>
+                <p class="pillar-text">${p.analysis}</p>
               </div>
-              <p style="font-size: 13px; color: #475569; margin: 0;">${p.analysis}</p>
-            </div>
-          `).join('')}
-        </div>
+            `).join('')}
+          </div>
+        ` : ''}
 
-        <h3>Strategic 30-60-90 Day Roadmap</h3>
-        <div class="roadmap">
-          <div class="roadmap-card" style="background: #eef2ff;"><div class="roadmap-title" style="color: #4338ca;">Next 30 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['30_days']}</p></div>
-          <div class="roadmap-card" style="background: #faf5ff;"><div class="roadmap-title" style="color: #7e22ce;">Next 60 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['60_days']}</p></div>
-          <div class="roadmap-card" style="background: #ecfdf5;"><div class="roadmap-title" style="color: #047857;">Next 90 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['90_days']}</p></div>
-        </div>
-
-        <h3>Verifier Department Results</h3>
-        ${report.verified_findings?.map((f: any) => `
-          <div class="finding">
-            <div class="finding-header">
-              <strong>${f.title}</strong>
-              <span class="badge ${f.status === 'VERIFIED' ? 'bg-green' : f.status === 'FALSE_POSITIVE' ? 'bg-red' : 'bg-amber'}">${f.status}</span>
+        ${r.roadmap ? `
+          <h3>Strategic 30-60-90 Day Roadmap</h3>
+          <div class="roadmap">
+            <div class="roadmap-card no-break" style="background: #eef2ff; border-color: #c7d2fe;">
+              <div class="roadmap-title" style="color: #4338ca;">Next 30 Days</div>
+              <p class="roadmap-text">${r.roadmap['30_days']}</p>
             </div>
-            <p style="font-size: 13px; margin: 5px 0;">${f.decision_explanation}</p>
-            ${f.evidence ? `<div class="evidence">Evidence: ${f.evidence}</div>` : ''}
-            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 8px; color: #64748b;">
-              <span>V-Score: <strong style="color: #0f172a;">${f.v_score}</strong></span>
-              <span>Severity: <strong style="color: #0f172a;">${f.validated_severity || f.original_severity}</strong></span>
+            <div class="roadmap-card no-break" style="background: #faf5ff; border-color: #e9d5ff;">
+              <div class="roadmap-title" style="color: #7e22ce;">Next 60 Days</div>
+              <p class="roadmap-text">${r.roadmap['60_days']}</p>
+            </div>
+            <div class="roadmap-card no-break" style="background: #ecfdf5; border-color: #a7f3d0;">
+              <div class="roadmap-title" style="color: #047857;">Next 90 Days</div>
+              <p class="roadmap-text">${r.roadmap['90_days']}</p>
             </div>
           </div>
-        `).join('')}
+        ` : ''}
 
-        <div class="footer">Confidential report generated by ProductIntel AI Analyst Engine.</div>
-        <script>window.onload = function() { setTimeout(function() { window.print(); }, 500); }</script>
+        ${r.verified_findings && r.verified_findings.length > 0 ? `
+          <h3>Verifier Department Results</h3>
+          ${r.verified_findings.map((f: any) => `
+            <div class="finding no-break">
+              <div class="finding-header">
+                <h4 class="finding-title">${f.title}</h4>
+                <span class="badge ${f.status === 'VERIFIED' ? 'bg-green' : f.status === 'FALSE_POSITIVE' ? 'bg-red' : 'bg-amber'}">${f.status}</span>
+              </div>
+              <p class="finding-desc">${f.decision_explanation}</p>
+              ${f.evidence ? `<div class="evidence">Evidence: ${f.evidence}</div>` : ''}
+              <div class="finding-meta">
+                <span>V-Score: <strong>${f.v_score}</strong></span>
+                <span>Severity: <strong>${f.validated_severity || f.original_severity}</strong></span>
+              </div>
+            </div>
+          `).join('')}
+        ` : ''}
+
+        <div class="footer">Confidential report generated by ProductIntel AI Analyst Engine • ${new Date().getFullYear()}</div>
+        <script>window.onload = function() { setTimeout(function() { window.print(); }, 300); }</script>
       </body>
       </html>
     `;
@@ -279,11 +342,11 @@ export default function AIAnalyst() {
                         </div>
                         <span className="text-xs font-bold text-slate-600 ml-2">Desktop (1024px)</span>
                       </div>
-                      <img src={metrics.pageScreenshotDesktop} alt="Desktop" className="w-full h-auto" />
+                      <img src={metrics.pageScreenshotDesktop} alt="Desktop" className="w-full h-auto max-h-[350px] object-cover" />
                     </div>
                   )}
                   {metrics.pageScreenshotMobile && (
-                    <div className="border border-slate-200 rounded-lg overflow-hidden max-w-[280px] mx-auto">
+                    <div className="border border-slate-200 rounded-lg overflow-hidden max-w-[280px] mx-auto lg:mx-0">
                       <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 flex items-center gap-2">
                         <div className="flex gap-1.5">
                           <div className="w-3 h-3 rounded-full bg-red-400"></div>
@@ -292,7 +355,7 @@ export default function AIAnalyst() {
                         </div>
                         <span className="text-xs font-bold text-slate-600 ml-2">Mobile (375px)</span>
                       </div>
-                      <img src={metrics.pageScreenshotMobile} alt="Mobile" className="w-full h-auto" />
+                      <img src={metrics.pageScreenshotMobile} alt="Mobile" className="w-full h-auto max-h-[350px] object-cover" />
                     </div>
                   )}
                 </div>
@@ -302,19 +365,19 @@ export default function AIAnalyst() {
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">LCP (Loading)</div>
-                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.lcp || 0, 'lcp')}`}>
+                    <div className={`text-2xl font-bold ${metrics.coreWebVitals.lcp ? getCWVColor(metrics.coreWebVitals.lcp, 'lcp') : 'text-slate-400'}`}>
                       {metrics.coreWebVitals.lcp ? `${(metrics.coreWebVitals.lcp / 1000).toFixed(1)}s` : 'N/A'}
                     </div>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">CLS (Stability)</div>
-                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.cls || 0, 'cls')}`}>
+                    <div className={`text-2xl font-bold ${metrics.coreWebVitals.cls ? getCWVColor(metrics.coreWebVitals.cls, 'cls') : 'text-slate-400'}`}>
                       {metrics.coreWebVitals.cls ? metrics.coreWebVitals.cls.toFixed(2) : 'N/A'}
                     </div>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">INP (Responsiveness)</div>
-                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.inp || 0, 'inp')}`}>
+                    <div className={`text-2xl font-bold ${metrics.coreWebVitals.inp ? getCWVColor(metrics.coreWebVitals.inp, 'inp') : 'text-slate-400'}`}>
                       {metrics.coreWebVitals.inp ? `${metrics.coreWebVitals.inp}ms` : 'N/A'}
                     </div>
                   </div>
