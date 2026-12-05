@@ -13,7 +13,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ report: cachedData.report, cached: true });
     }
 
-    // 2. TRIM METRICS (Only send what the AI actually needs to prevent timeout)
+    // 2. TRIM METRICS (Crucial: prevents payload timeout)
     const summaryMetrics = {
       lcp: metrics?.coreWebVitals?.lcp || 0,
       cls: metrics?.coreWebVitals?.cls || 0,
@@ -22,9 +22,9 @@ export async function POST(request: NextRequest) {
       has_screenshot: !!metrics?.pageScreenshotDesktop
     };
 
-    // 3. THE OPTIMIZED PROMPT
-    const prompt = `Analyze this website URL and its metrics. Return ONLY valid JSON matching this exact structure. Do not include markdown or text outside the JSON.
-    
+    // 3. THE PROMPT
+    const prompt = `Analyze this website URL and its metrics. Return ONLY valid JSON matching this exact structure. Do not include markdown, no \`\`\`json tags, no text outside the JSON.
+
 URL: ${url}
 Metrics: ${JSON.stringify(summaryMetrics)}
 
@@ -45,7 +45,7 @@ JSON Structure:
   "roadmap": {"30_days": "...", "60_days": "...", "90_days": "..."}
 }`;
 
-    // 4. CALL GROQ WITH JSON MODE (The magic fix)
+    // 4. CALL GROQ (Using the guaranteed working model)
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -53,23 +53,47 @@ JSON Structure:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
-        messages: [{ role: 'user', content: prompt }],
+        model: 'llama-3.3-70b-versatile', // This is the correct, active model ID
+        messages: [
+          { role: 'system', content: 'You are an expert web auditor. You output ONLY raw JSON. No markdown formatting.' },
+          { role: 'user', content: prompt }
+        ],
         temperature: 0.2,
-        response_format: { type: "json_object" } // FORCES VALID JSON
       }),
     });
 
     if (!groqRes.ok) {
-      const err = await groqRes.text();
-      console.error('Groq Error:', err);
+      const errText = await groqRes.text();
+      console.error('Groq API Error:', groqRes.status, errText);
       return NextResponse.json({ error: `Groq API failed: ${groqRes.status}` }, { status: 500 });
     }
     
     const groqData = await groqRes.json();
-    let advancedReport = JSON.parse(groqData.choices[0]?.message?.content || '{}');
+    const aiText = groqData.choices[0]?.message?.content || '';
 
-    // 5. Flatten findings for database
+    // 5. ROBUST JSON PARSING (Strips markdown if AI adds it anyway)
+    let advancedReport: any = null;
+    
+    try {
+      advancedReport = JSON.parse(aiText);
+    } catch (e) {
+      const cleanText = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
+      const startIdx = cleanText.indexOf('{');
+      const endIdx = cleanText.lastIndexOf('}');
+      if (startIdx !== -1 && endIdx !== -1) {
+        try {
+          advancedReport = JSON.parse(cleanText.substring(startIdx, endIdx + 1));
+        } catch (e2) {
+          console.error('JSON parse failed completely:', e2);
+        }
+      }
+    }
+
+    if (!advancedReport) {
+      return NextResponse.json({ error: 'AI returned invalid data structure.' }, { status: 500 });
+    }
+
+    // 6. Flatten findings
     let findingsArray: any[] = [];
     if (advancedReport.pillars) {
       advancedReport.pillars.forEach((pillar: any) => {
@@ -77,14 +101,14 @@ JSON Structure:
       });
     }
 
-    // 6. Save to DB
+    // 7. Save to DB
     await supabaseAdmin.from('ai_audit_cache').upsert({
       url: url,
       analysis: advancedReport.executive_summary || '',
       findings: findingsArray,
       report: advancedReport, 
       metrics: metrics,
-      model: 'llama-3.3-70b (Swarm)',
+      model: 'llama-3.3-70b-versatile',
       created_at: new Date().toISOString()
     }, { onConflict: 'url' });
 
