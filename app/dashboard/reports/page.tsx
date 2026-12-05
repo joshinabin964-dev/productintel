@@ -35,8 +35,9 @@ export default function ReportsPage() {
     return '#ef4444';
   };
 
-  // 🔥 BULLETPROOF PRINT WITH IMAGES
+  // 🔥 REBUILT PRINT TEMPLATE (Mirrors AI Analyst)
   const handlePrint = () => {
+    const r = selectedReport.report || {};
     const m = selectedReport.metrics || {};
     const cwv = m.coreWebVitals || {};
     const lcp = cwv.lcp ? (cwv.lcp / 1000).toFixed(1) + 's' : 'N/A';
@@ -49,133 +50,127 @@ export default function ReportsPage() {
       <head>
         <title>Report - ${selectedReport.url}</title>
         <style>
-          body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; color: #0f172a; padding: 40px; line-height: 1.6; margin: 0; }
+          body { font-family: -apple-system, sans-serif; color: #0f172a; padding: 40px; line-height: 1.6; margin: 0; }
           .header { border-bottom: 3px solid #4f46e5; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: flex-end; }
-          .header h1 { margin: 0; font-size: 32px; color: #0f172a; }
-          .header .url { margin: 8px 0 0; color: #4f46e5; font-size: 14px; font-family: monospace; }
+          .header h1 { margin: 0; font-size: 32px; }
+          .header .url { margin: 8px 0 0; color: #4f46e5; font-family: monospace; }
           .meta { text-align: right; }
-          .meta .label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; letter-spacing: 1px; }
-          .meta .brand { font-size: 22px; font-weight: bold; color: #4f46e5; margin-top: 4px; }
+          .meta .brand { font-size: 22px; font-weight: bold; color: #4f46e5; }
           .meta .date { font-size: 12px; color: #64748b; margin-top: 5px; }
-          h2 { font-size: 22px; margin-top: 35px; margin-bottom: 15px; color: #0f172a; border-left: 4px solid #4f46e5; padding-left: 12px; }
-          .summary-box { background: #f8fafc; padding: 24px; border-radius: 8px; border: 1px solid #e2e8f0; white-space: pre-wrap; font-size: 14px; color: #334155; line-height: 1.7; }
           
-          .screenshots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-top: 20px; }
+          .score-box { background: #0f172a; color: white; padding: 20px; border-radius: 12px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: center; }
+          .score-box h2 { margin: 0; font-size: 20px; }
+          .score-box .score { font-size: 48px; font-weight: bold; }
+          
+          h3 { font-size: 20px; margin-top: 30px; margin-bottom: 15px; border-left: 4px solid #4f46e5; padding-left: 12px; }
+          
+          .screenshots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
           .shot-card { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
-          .shot-header { background: #f1f5f9; padding: 10px 14px; font-size: 12px; font-weight: bold; color: #0f172a; display: flex; justify-content: space-between; }
-          .shot-header span { color: #64748b; font-size: 10px; text-transform: uppercase; }
-          .shot-img { width: 100%; height: auto; display: block; background: #f8fafc; }
-          .shot-empty { padding: 40px 20px; text-align: center; color: #94a3b8; font-size: 12px; background: #f8fafc; }
+          .shot-header { background: #f1f5f9; padding: 10px; font-size: 12px; font-weight: bold; }
+          .shot-img { width: 100%; height: auto; display: block; }
           
-          .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-top: 20px; }
-          .metric-card { background: #f8fafc; padding: 18px; border-radius: 8px; border: 1px solid #e2e8f0; }
-          .metric-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; letter-spacing: 0.5px; margin-bottom: 8px; }
-          .metric-value { font-size: 28px; font-weight: bold; }
-          .metric-target { font-size: 10px; color: #94a3b8; margin-top: 4px; }
+          .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 30px; }
+          .metric-card { background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
+          .metric-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 5px; }
+          .metric-value { font-size: 24px; font-weight: bold; }
           
-          .score-badge { display: inline-block; padding: 6px 14px; border-radius: 20px; font-size: 12px; font-weight: bold; color: white; margin-top: 10px; }
+          .pillars-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
+          .pillar-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; }
+          .pillar-header { display: flex; justify-content: space-between; margin-bottom: 10px; font-weight: bold; }
+          .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; }
+          .bg-green { background: #dcfce7; color: #166534; }
+          .bg-amber { background: #fef3c7; color: #92400e; }
+          .bg-red { background: #fee2e2; color: #991b1b; }
           
-          .findings { margin-top: 20px; }
-          .finding { border: 1px solid #e2e8f0; border-radius: 8px; padding: 16px; margin-bottom: 12px; }
-          .finding-header { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
-          .severity { padding: 3px 10px; border-radius: 4px; font-size: 10px; font-weight: bold; color: white; text-transform: uppercase; }
-          .sev-critical { background: #ef4444; }
-          .sev-major { background: #f97316; }
-          .sev-minor { background: #3b82f6; }
-          .finding-title { font-weight: bold; font-size: 14px; }
-          .finding-desc { font-size: 13px; color: #475569; margin-bottom: 8px; }
-          .finding-fix { font-size: 12px; color: #0f172a; background: #f1f5f9; padding: 8px 12px; border-radius: 6px; border-left: 3px solid #4f46e5; }
-          .finding-fix strong { color: #4f46e5; }
+          .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
+          .roadmap-card { padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
+          .roadmap-title { font-size: 12px; font-weight: bold; text-transform: uppercase; margin-bottom: 8px; }
           
-          .footer { margin-top: 50px; padding-top: 20px; border-top: 1px solid #e2e8f0; text-align: center; font-size: 10px; color: #94a3b8; }
+          .finding { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; margin-bottom: 12px; page-break-inside: avoid; }
+          .finding-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+          .evidence { background: #f1f5f9; padding: 8px; border-radius: 4px; font-size: 12px; font-family: monospace; margin-top: 8px; border-left: 3px solid #4f46e5; }
           
-          @media print {
-            body { padding: 0; }
-            @page { margin: 2cm; size: A4; }
-            .screenshots { page-break-inside: avoid; }
-            .finding { page-break-inside: avoid; }
-          }
+          .footer { margin-top: 50px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 20px; }
+          @media print { @page { margin: 1.5cm; size: A4; } }
         </style>
       </head>
       <body>
         <div class="header">
           <div>
-            <h1>Website Audit Report</h1>
+            <h1>AI Audit Report</h1>
             <div class="url">${selectedReport.url}</div>
           </div>
           <div class="meta">
-            <div class="label">Generated by</div>
             <div class="brand">ProductIntel</div>
             <div class="date">${new Date(selectedReport.created_at).toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
           </div>
         </div>
 
-        ${m.lighthouseScore > 0 ? `<div style="text-align: right; margin-bottom: 20px;"><span class="score-badge" style="background: ${getScoreColor(m.lighthouseScore)};">Accessibility Score: ${m.lighthouseScore}/100</span></div>` : ''}
+        <div class="score-box">
+          <div>
+            <h2>Overall Health Score</h2>
+            <p style="margin: 5px 0 0; opacity: 0.8; font-size: 14px;">${r.executive_summary || selectedReport.analysis}</p>
+          </div>
+          <div class="score">${r.overall_score || 'N/A'}<span style="font-size: 16px; opacity: 0.6; margin-left: 5px;">/100</span></div>
+        </div>
 
-        <h2>Visual Inspection</h2>
+        <h3>Visual Audit & Performance Evidence</h3>
         <div class="screenshots">
-          <div class="shot-card">
-            <div class="shot-header">Desktop Inspection <span>1024px</span></div>
-            ${m.pageScreenshotDesktop ? `<img class="shot-img" src="${m.pageScreenshotDesktop}" />` : '<div class="shot-empty">Screenshot unavailable</div>'}
-          </div>
-          <div class="shot-card">
-            <div class="shot-header">Mobile Inspection <span>375px</span></div>
-            ${m.pageScreenshotMobile ? `<img class="shot-img" src="${m.pageScreenshotMobile}" />` : '<div class="shot-empty">Screenshot unavailable</div>'}
-          </div>
+          ${m.pageScreenshotDesktop ? `<div class="shot-card"><div class="shot-header">Desktop (1024px)</div><img class="shot-img" src="${m.pageScreenshotDesktop}" /></div>` : ''}
+          ${m.pageScreenshotMobile ? `<div class="shot-card"><div class="shot-header">Mobile (375px)</div><img class="shot-img" src="${m.pageScreenshotMobile}" /></div>` : ''}
         </div>
 
-        <h2>Performance Metrics (Google PageSpeed)</h2>
         <div class="metrics-grid">
-          <div class="metric-card">
-            <div class="metric-label">LCP (Loading)</div>
-            <div class="metric-value" style="color: ${getCWVColor(cwv.lcp || 0, 'lcp')}">${lcp}</div>
-            <div class="metric-target">Target: &lt; 2.5s</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">CLS (Stability)</div>
-            <div class="metric-value" style="color: ${getCWVColor(cwv.cls || 0, 'cls')}">${cls}</div>
-            <div class="metric-target">Target: &lt; 0.1</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">INP (Responsiveness)</div>
-            <div class="metric-value" style="color: ${getCWVColor(cwv.inp || 0, 'inp')}">${inp}</div>
-            <div class="metric-target">Target: &lt; 200ms</div>
-          </div>
-          <div class="metric-card">
-            <div class="metric-label">Accessibility</div>
-            <div class="metric-value" style="color: ${getScoreColor(m.lighthouseScore || 0)}">${m.lighthouseScore || 'N/A'}</div>
-            <div class="metric-target">Target: &gt; 90</div>
-          </div>
+          <div class="metric-card"><div class="metric-label">LCP (Loading)</div><div class="metric-value" style="color: ${getCWVColor(cwv.lcp||0, 'lcp')}">${lcp}</div></div>
+          <div class="metric-card"><div class="metric-label">CLS (Stability)</div><div class="metric-value" style="color: ${getCWVColor(cwv.cls||0, 'cls')}">${cls}</div></div>
+          <div class="metric-card"><div class="metric-label">INP (Responsiveness)</div><div class="metric-value" style="color: ${getCWVColor(cwv.inp||0, 'inp')}">${inp}</div></div>
+          <div class="metric-card"><div class="metric-label">Accessibility</div><div class="metric-value">${m.lighthouseScore || 'N/A'}</div></div>
         </div>
 
-        <h2>Executive Summary</h2>
-        <div class="summary-box">${selectedReport.analysis}</div>
-
-        ${selectedReport.findings && selectedReport.findings.length > 0 ? `
-          <h2>Detailed Findings (${selectedReport.findings.length})</h2>
-          <div class="findings">
-            ${selectedReport.findings.map((f: any, i: number) => `
-              <div class="finding">
-                <div class="finding-header">
-                  <span class="severity sev-${f.severity?.toLowerCase()}">${f.severity}</span>
-                  <span class="finding-title">${f.title}</span>
+        ${r.pillars ? `
+          <h3>5-Pillar Deep Analysis</h3>
+          <div class="pillars-grid">
+            ${r.pillars.map((p: any) => `
+              <div class="pillar-card">
+                <div class="pillar-header">
+                  <span>${p.name}</span>
+                  <span class="badge ${p.score >= 90 ? 'bg-green' : p.score >= 70 ? 'bg-amber' : 'bg-red'}">${p.score}/100</span>
                 </div>
-                <div class="finding-desc">${f.description}</div>
-                <div class="finding-fix"><strong>Fix:</strong> ${f.fix}</div>
+                <p style="font-size: 13px; color: #475569; margin: 0;">${p.analysis}</p>
               </div>
             `).join('')}
           </div>
         ` : ''}
 
-        <div class="footer">
-          Confidential report generated by ProductIntel • ${new Date().getFullYear()} • Do not distribute without permission.
-        </div>
+        ${r.roadmap ? `
+          <h3>Strategic 30-60-90 Day Roadmap</h3>
+          <div class="roadmap">
+            <div class="roadmap-card" style="background: #eef2ff;"><div class="roadmap-title" style="color: #4338ca;">Next 30 Days</div><p style="font-size: 13px; margin: 0;">${r.roadmap['30_days']}</p></div>
+            <div class="roadmap-card" style="background: #faf5ff;"><div class="roadmap-title" style="color: #7e22ce;">Next 60 Days</div><p style="font-size: 13px; margin: 0;">${r.roadmap['60_days']}</p></div>
+            <div class="roadmap-card" style="background: #ecfdf5;"><div class="roadmap-title" style="color: #047857;">Next 90 Days</div><p style="font-size: 13px; margin: 0;">${r.roadmap['90_days']}</p></div>
+          </div>
+        ` : ''}
 
-        <script>
-          window.onload = function() { 
-            setTimeout(function() { window.print(); }, 500); 
-          }
-        </script>
+        ${r.verified_findings && r.verified_findings.length > 0 ? `
+          <h3>Verifier Department Results</h3>
+          ${r.verified_findings.map((f: any) => `
+            <div class="finding">
+              <div class="finding-header">
+                <strong>${f.title}</strong>
+                <span class="badge ${f.status === 'VERIFIED' ? 'bg-green' : f.status === 'FALSE_POSITIVE' ? 'bg-red' : 'bg-amber'}">${f.status}</span>
+              </div>
+              <p style="font-size: 13px; margin: 5px 0;">${f.decision_explanation}</p>
+              ${f.evidence ? `<div class="evidence">Evidence: ${f.evidence}</div>` : ''}
+              <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 8px; color: #64748b;">
+                <span>V-Score: <strong style="color: #0f172a;">${f.v_score}</strong></span>
+                <span>Severity: <strong style="color: #0f172a;">${f.validated_severity || f.original_severity}</strong></span>
+              </div>
+            </div>
+          `).join('')}
+        ` : ''}
+
+        <div class="footer">Confidential report generated by ProductIntel AI Analyst Engine.</div>
+        <script>window.onload = function() { setTimeout(function() { window.print(); }, 500); }</script>
       </body>
       </html>
     `;
@@ -194,7 +189,7 @@ export default function ReportsPage() {
       <div className="flex justify-between items-center mb-8">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Reports</h1>
-          <p className="text-slate-600 mt-1">Generate and share professional audit reports with screenshots and metrics.</p>
+          <p className="text-slate-600 mt-1">All AI Audits with Visuals, Pillars, and Verifier Data.</p>
         </div>
       </div>
 
@@ -213,14 +208,14 @@ export default function ReportsPage() {
                 <span className="text-xs text-slate-400">{new Date(report.created_at).toLocaleDateString()}</span>
               </div>
               <h3 className="font-semibold text-slate-900 truncate mb-2">{report.url}</h3>
-              <p className="text-sm text-slate-500 line-clamp-3">{report.analysis?.substring(0, 100)}...</p>
+              <p className="text-sm text-slate-500 line-clamp-3">{report.report?.executive_summary || report.analysis?.substring(0, 100)}...</p>
               <button className="mt-4 text-sm font-medium text-indigo-600 hover:text-indigo-800">View & Download →</button>
             </div>
           ))}
         </div>
       )}
 
-      {/* 🔥 PREVIEW MODAL */}
+      {/* 🔥 REBUILT PREVIEW MODAL */}
       {selectedReport && (
         <div className="fixed inset-0 bg-slate-900/50 z-50 flex items-center justify-center p-4 overflow-y-auto">
           <div className="bg-white rounded-xl shadow-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto relative">
@@ -235,10 +230,11 @@ export default function ReportsPage() {
               </div>
             </div>
             
-            <div className="p-8 md:p-12">
-              <div className="border-b-2 border-slate-900 pb-6 mb-8 flex justify-between items-end">
+            <div className="p-8 md:p-12 space-y-8">
+              {/* Header */}
+              <div className="border-b-2 border-slate-900 pb-6 flex justify-between items-end">
                 <div>
-                  <h1 className="text-3xl font-bold text-slate-900">Website Audit Report</h1>
+                  <h1 className="text-3xl font-bold text-slate-900">AI Audit Report</h1>
                   <p className="text-slate-600 mt-2 text-lg font-mono">{selectedReport.url}</p>
                 </div>
                 <div className="text-right">
@@ -248,14 +244,84 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <h2 className="text-xl font-bold text-slate-900 mb-4">Executive Summary</h2>
-              <div className="whitespace-pre-wrap text-slate-700 leading-relaxed mb-8 bg-slate-50 p-6 rounded-lg border border-slate-100">
-                {selectedReport.analysis}
+              {/* Score */}
+              <div className="bg-slate-900 text-white p-6 rounded-xl flex justify-between items-center">
+                <div>
+                  <h2 className="text-xl font-bold mb-1">Overall Health Score</h2>
+                  <p className="text-indigo-200 text-sm">{selectedReport.report?.executive_summary || selectedReport.analysis}</p>
+                </div>
+                <div className="text-5xl font-bold">{selectedReport.report?.overall_score || 'N/A'}</div>
               </div>
 
-              <div className="mt-12 pt-6 border-t border-slate-200 text-center text-xs text-slate-400">
-                Confidential report generated by ProductIntel. Do not distribute without permission.
-              </div>
+              {/* Visuals */}
+              {(selectedReport.metrics?.pageScreenshotDesktop || selectedReport.metrics?.pageScreenshotMobile) && (
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-4 border-l-4 border-indigo-600 pl-3">Visual Audit</h3>
+                  <div className="grid grid-cols-2 gap-4">
+                    {selectedReport.metrics?.pageScreenshotDesktop && (
+                      <div className="border rounded-lg overflow-hidden">
+                        <div className="bg-slate-100 px-3 py-1 text-xs font-bold">Desktop</div>
+                        <img src={selectedReport.metrics.pageScreenshotDesktop} className="w-full" />
+                      </div>
+                    )}
+                    {selectedReport.metrics?.pageScreenshotMobile && (
+                      <div className="border rounded-lg overflow-hidden">
+                        <div className="bg-slate-100 px-3 py-1 text-xs font-bold">Mobile</div>
+                        <img src={selectedReport.metrics.pageScreenshotMobile} className="w-full" />
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* Pillars */}
+              {selectedReport.report?.pillars && (
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-4 border-l-4 border-indigo-600 pl-3">5-Pillar Analysis</h3>
+                  <div className="grid grid-cols-3 gap-4">
+                    {selectedReport.report.pillars.map((p: any, i: number) => (
+                      <div key={i} className="border rounded-lg p-4">
+                        <div className="flex justify-between font-bold mb-2">
+                          <span>{p.name}</span>
+                          <span className={`px-2 py-0.5 rounded text-xs ${p.score >= 90 ? 'bg-green-100 text-green-800' : p.score >= 70 ? 'bg-amber-100 text-amber-800' : 'bg-red-100 text-red-800'}`}>{p.score}/100</span>
+                        </div>
+                        <p className="text-xs text-slate-600">{p.analysis}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Roadmap */}
+              {selectedReport.report?.roadmap && (
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-4 border-l-4 border-indigo-600 pl-3">30-60-90 Day Roadmap</h3>
+                  <div className="grid grid-cols-3 gap-4">
+                    <div className="bg-indigo-50 p-4 rounded-lg"><div className="font-bold text-xs text-indigo-700 mb-2">30 DAYS</div><p className="text-xs">{selectedReport.report.roadmap['30_days']}</p></div>
+                    <div className="bg-purple-50 p-4 rounded-lg"><div className="font-bold text-xs text-purple-700 mb-2">60 DAYS</div><p className="text-xs">{selectedReport.report.roadmap['60_days']}</p></div>
+                    <div className="bg-emerald-50 p-4 rounded-lg"><div className="font-bold text-xs text-emerald-700 mb-2">90 DAYS</div><p className="text-xs">{selectedReport.report.roadmap['90_days']}</p></div>
+                  </div>
+                </div>
+              )}
+
+              {/* Verifier */}
+              {selectedReport.report?.verified_findings && selectedReport.report.verified_findings.length > 0 && (
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900 mb-4 border-l-4 border-indigo-600 pl-3">Verifier Department</h3>
+                  <div className="space-y-3">
+                    {selectedReport.report.verified_findings.map((f: any, i: number) => (
+                      <div key={i} className="border rounded-lg p-4">
+                        <div className="flex justify-between mb-2">
+                          <strong className="text-sm">{f.title}</strong>
+                          <span className={`px-2 py-0.5 rounded text-xs ${f.status === 'VERIFIED' ? 'bg-green-100 text-green-800' : 'bg-amber-100 text-amber-800'}`}>{f.status}</span>
+                        </div>
+                        <p className="text-xs text-slate-600 mb-2">{f.decision_explanation}</p>
+                        {f.evidence && <div className="bg-slate-50 p-2 rounded text-xs font-mono border-l-2 border-indigo-500">Evidence: {f.evidence}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         </div>

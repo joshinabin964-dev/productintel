@@ -6,7 +6,7 @@ export default function AIAnalyst() {
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('');
   const [report, setReport] = useState<any>(null); 
-  const [metrics, setMetrics] = useState<any>(null); // Store metrics for Visual Audit
+  const [metrics, setMetrics] = useState<any>(null); 
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
@@ -39,7 +39,7 @@ export default function AIAnalyst() {
 
       if (aiData.report) {
         setReport(aiData.report);
-        setMetrics(aiData.metrics); // Store metrics for Visual Audit
+        setMetrics(aiData.metrics); 
       } else {
         throw new Error('AI returned empty data.');
       }
@@ -47,6 +47,151 @@ export default function AIAnalyst() {
       setError(err.message);
     } finally {
       setLoading(false);
+    }
+  };
+
+  // 🔥 DOWNLOAD PDF FUNCTION (Includes Visuals, Pillars, Verifier)
+  const handlePrint = () => {
+    const m = metrics || {};
+    const cwv = m.coreWebVitals || {};
+    const lcp = cwv.lcp ? (cwv.lcp / 1000).toFixed(1) + 's' : 'N/A';
+    const cls = cwv.cls ? cwv.cls.toFixed(2) : 'N/A';
+    const inp = cwv.inp ? cwv.inp + 'ms' : 'N/A';
+
+    const getCWVColor = (val: number, type: string) => {
+      if (type === 'lcp') return val <= 2500 ? '#10b981' : val <= 4000 ? '#f59e0b' : '#ef4444';
+      if (type === 'cls') return val <= 0.1 ? '#10b981' : val <= 0.25 ? '#f59e0b' : '#ef4444';
+      if (type === 'inp') return val <= 200 ? '#10b981' : val <= 500 ? '#f59e0b' : '#ef4444';
+      return '#0f172a';
+    };
+
+    const printContent = `
+      <!DOCTYPE html>
+      <html>
+      <head>
+        <title>AI Audit Report - ${url}</title>
+        <style>
+          body { font-family: -apple-system, sans-serif; color: #0f172a; padding: 40px; line-height: 1.6; margin: 0; }
+          .header { border-bottom: 3px solid #4f46e5; padding-bottom: 20px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: flex-end; }
+          .header h1 { margin: 0; font-size: 32px; }
+          .header .url { margin: 8px 0 0; color: #4f46e5; font-family: monospace; }
+          .meta { text-align: right; }
+          .meta .brand { font-size: 22px; font-weight: bold; color: #4f46e5; }
+          .meta .date { font-size: 12px; color: #64748b; margin-top: 5px; }
+          .score-box { background: #0f172a; color: white; padding: 20px; border-radius: 12px; margin-bottom: 30px; display: flex; justify-content: space-between; align-items: center; }
+          .score-box h2 { margin: 0; font-size: 20px; }
+          .score-box .score { font-size: 48px; font-weight: bold; }
+          h3 { font-size: 20px; margin-top: 30px; margin-bottom: 15px; border-left: 4px solid #4f46e5; padding-left: 12px; }
+          
+          .screenshots { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 20px; }
+          .shot-card { border: 1px solid #e2e8f0; border-radius: 8px; overflow: hidden; }
+          .shot-header { background: #f1f5f9; padding: 10px; font-size: 12px; font-weight: bold; display: flex; justify-content: space-between; }
+          .shot-img { width: 100%; height: auto; display: block; }
+          
+          .metrics-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 15px; margin-bottom: 30px; }
+          .metric-card { background: #f8fafc; padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
+          .metric-label { font-size: 10px; text-transform: uppercase; color: #64748b; font-weight: bold; margin-bottom: 5px; }
+          .metric-value { font-size: 24px; font-weight: bold; }
+          
+          .pillars-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
+          .pillar-card { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; }
+          .pillar-header { display: flex; justify-content: space-between; margin-bottom: 10px; font-weight: bold; }
+          .badge { padding: 2px 8px; border-radius: 12px; font-size: 11px; font-weight: bold; }
+          .bg-green { background: #dcfce7; color: #166534; }
+          .bg-amber { background: #fef3c7; color: #92400e; }
+          .bg-red { background: #fee2e2; color: #991b1b; }
+          
+          .roadmap { display: grid; grid-template-columns: repeat(3, 1fr); gap: 15px; margin-bottom: 30px; }
+          .roadmap-card { padding: 15px; border-radius: 8px; border: 1px solid #e2e8f0; }
+          .roadmap-title { font-size: 12px; font-weight: bold; text-transform: uppercase; margin-bottom: 8px; }
+          
+          .finding { border: 1px solid #e2e8f0; border-radius: 8px; padding: 15px; margin-bottom: 12px; page-break-inside: avoid; }
+          .finding-header { display: flex; justify-content: space-between; margin-bottom: 8px; }
+          .evidence { background: #f1f5f9; padding: 8px; border-radius: 4px; font-size: 12px; font-family: monospace; margin-top: 8px; border-left: 3px solid #4f46e5; }
+          
+          .footer { margin-top: 50px; text-align: center; font-size: 10px; color: #94a3b8; border-top: 1px solid #e2e8f0; padding-top: 20px; }
+          @media print { @page { margin: 1.5cm; size: A4; } }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <div>
+            <h1>AI Audit Report</h1>
+            <div class="url">${url}</div>
+          </div>
+          <div class="meta">
+            <div class="brand">ProductIntel</div>
+            <div class="date">${new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
+          </div>
+        </div>
+
+        <div class="score-box">
+          <div>
+            <h2>Overall Health Score</h2>
+            <p style="margin: 5px 0 0; opacity: 0.8; font-size: 14px;">${report.executive_summary}</p>
+          </div>
+          <div class="score">${report.overall_score}<span style="font-size: 16px; opacity: 0.6; margin-left: 5px;">/100</span></div>
+        </div>
+
+        <h3>Visual Audit & Performance Evidence</h3>
+        <div class="screenshots">
+          ${m.pageScreenshotDesktop ? `<div class="shot-card"><div class="shot-header">Desktop (1024px)</div><img class="shot-img" src="${m.pageScreenshotDesktop}" /></div>` : ''}
+          ${m.pageScreenshotMobile ? `<div class="shot-card"><div class="shot-header">Mobile (375px)</div><img class="shot-img" src="${m.pageScreenshotMobile}" /></div>` : ''}
+        </div>
+
+        <div class="metrics-grid">
+          <div class="metric-card"><div class="metric-label">LCP (Loading)</div><div class="metric-value" style="color: ${getCWVColor(cwv.lcp||0, 'lcp')}">${lcp}</div></div>
+          <div class="metric-card"><div class="metric-label">CLS (Stability)</div><div class="metric-value" style="color: ${getCWVColor(cwv.cls||0, 'cls')}">${cls}</div></div>
+          <div class="metric-card"><div class="metric-label">INP (Responsiveness)</div><div class="metric-value" style="color: ${getCWVColor(cwv.inp||0, 'inp')}">${inp}</div></div>
+          <div class="metric-card"><div class="metric-label">Accessibility</div><div class="metric-value">${m.lighthouseScore || 'N/A'}</div></div>
+        </div>
+
+        <h3>5-Pillar Deep Analysis</h3>
+        <div class="pillars-grid">
+          ${report.pillars?.map((p: any) => `
+            <div class="pillar-card">
+              <div class="pillar-header">
+                <span>${p.name}</span>
+                <span class="badge ${p.score >= 90 ? 'bg-green' : p.score >= 70 ? 'bg-amber' : 'bg-red'}">${p.score}/100</span>
+              </div>
+              <p style="font-size: 13px; color: #475569; margin: 0;">${p.analysis}</p>
+            </div>
+          `).join('')}
+        </div>
+
+        <h3>Strategic 30-60-90 Day Roadmap</h3>
+        <div class="roadmap">
+          <div class="roadmap-card" style="background: #eef2ff;"><div class="roadmap-title" style="color: #4338ca;">Next 30 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['30_days']}</p></div>
+          <div class="roadmap-card" style="background: #faf5ff;"><div class="roadmap-title" style="color: #7e22ce;">Next 60 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['60_days']}</p></div>
+          <div class="roadmap-card" style="background: #ecfdf5;"><div class="roadmap-title" style="color: #047857;">Next 90 Days</div><p style="font-size: 13px; margin: 0;">${report.roadmap?.['90_days']}</p></div>
+        </div>
+
+        <h3>Verifier Department Results</h3>
+        ${report.verified_findings?.map((f: any) => `
+          <div class="finding">
+            <div class="finding-header">
+              <strong>${f.title}</strong>
+              <span class="badge ${f.status === 'VERIFIED' ? 'bg-green' : f.status === 'FALSE_POSITIVE' ? 'bg-red' : 'bg-amber'}">${f.status}</span>
+            </div>
+            <p style="font-size: 13px; margin: 5px 0;">${f.decision_explanation}</p>
+            ${f.evidence ? `<div class="evidence">Evidence: ${f.evidence}</div>` : ''}
+            <div style="display: flex; justify-content: space-between; font-size: 11px; margin-top: 8px; color: #64748b;">
+              <span>V-Score: <strong style="color: #0f172a;">${f.v_score}</strong></span>
+              <span>Severity: <strong style="color: #0f172a;">${f.validated_severity || f.original_severity}</strong></span>
+            </div>
+          </div>
+        `).join('')}
+
+        <div class="footer">Confidential report generated by ProductIntel AI Analyst Engine.</div>
+        <script>window.onload = function() { setTimeout(function() { window.print(); }, 500); }</script>
+      </body>
+      </html>
+    `;
+
+    const printWindow = window.open('', '_blank');
+    if (printWindow) {
+      printWindow.document.write(printContent);
+      printWindow.document.close();
     }
   };
 
@@ -61,12 +206,6 @@ export default function AIAnalyst() {
     if (type === 'cls') return value <= 0.1 ? 'text-emerald-600' : value <= 0.25 ? 'text-amber-600' : 'text-red-600';
     if (type === 'inp') return value <= 200 ? 'text-emerald-600' : value <= 500 ? 'text-amber-600' : 'text-red-600';
     return 'text-slate-900';
-  };
-
-  const getScoreRing = (score: number) => {
-    if (score >= 90) return 'text-emerald-600';
-    if (score >= 70) return 'text-amber-600';
-    return 'text-red-600';
   };
 
   return (
@@ -102,6 +241,12 @@ export default function AIAnalyst() {
 
       {report && (
         <div className="space-y-6">
+          {/* 🔥 DOWNLOAD BUTTON */}
+          <button onClick={handlePrint} className="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 rounded-xl flex items-center justify-center gap-2 transition shadow-lg">
+            <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+            Download Full PDF Report (Visuals + Pillars + Verifier)
+          </button>
+
           {/* Executive Summary */}
           <div className="bg-gradient-to-r from-slate-900 to-indigo-900 rounded-xl p-6 text-white flex items-center justify-between">
             <div>
@@ -114,7 +259,7 @@ export default function AIAnalyst() {
             </div>
           </div>
 
-          {/* 🔥 VISUAL AUDIT SECTION (Screenshots + CWV) */}
+          {/* 🔥 VISUAL AUDIT SECTION */}
           {metrics && (metrics.pageScreenshotDesktop || metrics.pageScreenshotMobile || metrics.coreWebVitals) && (
             <div className="bg-white border border-slate-200 rounded-xl p-6">
               <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
@@ -122,7 +267,6 @@ export default function AIAnalyst() {
                 Visual Audit & Performance Evidence
               </h3>
 
-              {/* Screenshots */}
               {(metrics.pageScreenshotDesktop || metrics.pageScreenshotMobile) && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
                   {metrics.pageScreenshotDesktop && (
@@ -154,7 +298,6 @@ export default function AIAnalyst() {
                 </div>
               )}
 
-              {/* Core Web Vitals */}
               {metrics.coreWebVitals && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
@@ -162,28 +305,24 @@ export default function AIAnalyst() {
                     <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.lcp || 0, 'lcp')}`}>
                       {metrics.coreWebVitals.lcp ? `${(metrics.coreWebVitals.lcp / 1000).toFixed(1)}s` : 'N/A'}
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 2.5s</div>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">CLS (Stability)</div>
                     <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.cls || 0, 'cls')}`}>
                       {metrics.coreWebVitals.cls ? metrics.coreWebVitals.cls.toFixed(2) : 'N/A'}
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 0.1</div>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">INP (Responsiveness)</div>
                     <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.inp || 0, 'inp')}`}>
                       {metrics.coreWebVitals.inp ? `${metrics.coreWebVitals.inp}ms` : 'N/A'}
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 200ms</div>
                   </div>
                   <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
                     <div className="text-xs text-slate-500 uppercase font-bold mb-1">Accessibility</div>
-                    <div className={`text-2xl font-bold ${getScoreRing(metrics.lighthouseScore || 0)}`}>
+                    <div className="text-2xl font-bold text-indigo-600">
                       {metrics.lighthouseScore || 'N/A'}
                     </div>
-                    <div className="text-[10px] text-slate-400 mt-1">Target: &gt; 90</div>
                   </div>
                 </div>
               )}
