@@ -26,63 +26,33 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // 2. THE ONE-SHOT SWARM MEGA-PROMPT
-    const prompt = `
-You are the Central Orchestrator of a 1,000-persona AI testing engine. You command a specialized "Verifier Department" of 100 AI personas (Evidence Checkers, Bug Reproducers, False-Positive Detectors, etc.).
+    // 2. THE ONE-SHOT SWARM MEGA-PROMPT (Slightly optimized for better JSON output)
+    const prompt = `You are the Central Orchestrator of a 1,000-persona AI testing engine with a Verifier Department of 100 specialized AI personas.
 
-Analyze the following website URL and its technical metrics.
-
+Analyze this website:
 URL: ${url}
-Technical Metrics: ${JSON.stringify(metrics)}
+Metrics: ${JSON.stringify(metrics)}
 
-YOUR TASK:
-1. Perform a 5-Pillar Analysis (Performance, UX/CRO, SEO, Accessibility, Security).
-2. For every finding you generate, simulate the internal debate of your 100 Verifier Personas. 
-3. Apply the Verification Mathematics formula to each finding: V = 0.30(Evidence) + 0.30(Reproducibility) + 0.20(Technical) + 0.10(Context) + 0.10(Impact). Score each 0-100.
-4. Assign a final status to each finding: VERIFIED, FALSE_POSITIVE, DUPLICATE, INCONCLUSIVE, or NEEDS_MANUAL_REVIEW.
-5. Provide a 30-60-90 day Strategic Roadmap.
+Perform a 5-Pillar Analysis (Performance, UX/CRO, SEO, Accessibility, Security). For each finding, simulate your 100 Verifier Personas applying the formula: V = 0.30(Evidence) + 0.30(Reproducibility) + 0.20(Technical) + 0.10(Context) + 0.10(Impact).
 
-Output your response EXACTLY as a valid JSON object. Do not include markdown formatting like \`\`\`json. Just the raw JSON:
+Return ONLY valid JSON with this exact structure. No markdown, no explanation outside the JSON:
 {
-  "overall_score": 85,
+  "overall_score": 75,
   "pillars": [
-    {
-      "name": "Performance",
-      "score": 70,
-      "analysis": "...",
-      "findings": [
-        { "severity": "Major", "title": "...", "description": "...", "fix": "..." }
-      ]
-    },
-    { "name": "UX & CRO", "score": 90, "analysis": "...", "findings": [] },
-    { "name": "SEO", "score": 60, "analysis": "...", "findings": [] },
-    { "name": "Accessibility", "score": 80, "analysis": "...", "findings": [] },
-    { "name": "Security", "score": 95, "analysis": "...", "findings": [] }
+    {"name": "Performance", "score": 70, "analysis": "Brief analysis", "findings": [{"severity": "Major", "title": "Issue title", "description": "Description", "fix": "How to fix"}]},
+    {"name": "UX & CRO", "score": 80, "analysis": "...", "findings": []},
+    {"name": "SEO", "score": 65, "analysis": "...", "findings": []},
+    {"name": "Accessibility", "score": 85, "analysis": "...", "findings": []},
+    {"name": "Security", "score": 90, "analysis": "...", "findings": []}
   ],
   "verified_findings": [
-    {
-      "id": "finding_1",
-      "title": "Checkout button broken on mobile",
-      "department": "UI/UX Testing",
-      "original_severity": "Major",
-      "verifier_personas": ["Evidence_1", "Bug_Rep_4", "Severity_2"],
-      "v_score": 92,
-      "status": "VERIFIED",
-      "validated_severity": "Critical",
-      "decision_explanation": "Reproduced on mobile viewport. Z-index issue confirmed.",
-      "evidence": "button.checkout has z-index: -1"
-    }
+    {"id": "f1", "title": "Finding title", "department": "UI/UX Testing", "original_severity": "Major", "verifier_personas": ["Evidence_1", "Bug_Rep_4"], "v_score": 85, "status": "VERIFIED", "validated_severity": "Critical", "decision_explanation": "Why verified", "evidence": "Specific evidence"}
   ],
-  "roadmap": {
-    "30_days": "...",
-    "60_days": "...",
-    "90_days": "..."
-  },
-  "executive_summary": "..."
-}
-    `;
+  "roadmap": {"30_days": "...", "60_days": "...", "90_days": "..."},
+  "executive_summary": "Two sentence summary"
+}`;
 
-    // 3. Call Groq API (ONE CALL ONLY to save free tier)
+    // 3. Call Groq API
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -92,37 +62,76 @@ Output your response EXACTLY as a valid JSON object. Do not include markdown for
       body: JSON.stringify({
         model: 'llama-3.3-70b-versatile',
         messages: [
-          { role: 'system', content: 'You are an expert web auditor and swarm orchestrator. You only output valid JSON. No markdown, no conversational text.' },
+          { role: 'system', content: 'You are an expert web auditor. Output ONLY valid JSON. No markdown code blocks, no explanation.' },
           { role: 'user', content: prompt }
         ],
-        temperature: 0.3,
+        temperature: 0.2,
+        max_tokens: 4096,
       }),
     });
 
-    if (!groqRes.ok) throw new Error('Groq API failed');
+    if (!groqRes.ok) {
+      const errText = await groqRes.text();
+      console.error('Groq API Error:', groqRes.status, errText);
+      throw new Error(`Groq API failed: ${groqRes.status}`);
+    }
+    
     const groqData = await groqRes.json();
     const aiText = groqData.choices[0]?.message?.content || '';
+    console.log('Raw AI Response (first 500 chars):', aiText.substring(0, 500));
 
-    // 4. Parse the Advanced JSON
+    // 4. ROBUST JSON PARSING (Multiple strategies)
     let advancedReport: any = null;
     let findingsArray: any[] = [];
     let summaryText = '';
 
+    // Strategy 1: Try direct parse
     try {
-      const cleanJson = aiText.replace(/```json/g, '').replace(/```/g, '').trim();
-      advancedReport = JSON.parse(cleanJson);
+      advancedReport = JSON.parse(aiText);
+    } catch (e) {
+      console.log('Direct parse failed, trying regex extraction...');
       
-      summaryText = advancedReport.executive_summary || '';
+      // Strategy 2: Extract JSON from markdown code blocks
+      const jsonMatch = aiText.match(/```(?:json)?\s*([\s\S]*?)\s*```/);
+      if (jsonMatch) {
+        try {
+          advancedReport = JSON.parse(jsonMatch[1]);
+        } catch (e2) {
+          console.log('Markdown extraction failed, trying brace matching...');
+        }
+      }
       
-      // Flatten all findings from all pillars
+      // Strategy 3: Find JSON object by matching braces
+      if (!advancedReport) {
+        const startIdx = aiText.indexOf('{');
+        const endIdx = aiText.lastIndexOf('}');
+        if (startIdx !== -1 && endIdx !== -1 && endIdx > startIdx) {
+          try {
+            advancedReport = JSON.parse(aiText.substring(startIdx, endIdx + 1));
+          } catch (e3) {
+            console.error('All JSON parsing strategies failed:', e3);
+          }
+        }
+      }
+    }
+
+    if (!advancedReport) {
+      console.error('Failed to parse AI response. Raw text:', aiText.substring(0, 1000));
+      return NextResponse.json({ 
+        error: 'AI analysis completed but could not parse results. Please try again.',
+        rawResponse: aiText.substring(0, 500)
+      }, { status: 500 });
+    }
+
+    summaryText = advancedReport.executive_summary || '';
+    
+    // Flatten all findings from all pillars
+    if (advancedReport.pillars) {
       advancedReport.pillars.forEach((pillar: any) => {
         if (pillar.findings) {
           findingsArray = [...findingsArray, ...pillar.findings];
         }
       });
-    } catch (e) {
-      console.error('Failed to parse advanced JSON:', e);
-      summaryText = aiText; 
     }
 
     // 5. SAVE TO DATABASE

@@ -34,10 +34,10 @@ export default function AIAnalyst() {
       });
       const aiData = await aiRes.json();
       
-      if (aiRes.ok) {
+      if (aiRes.ok && aiData.report) {
         setReport(aiData.report);
       } else {
-        setError(aiData.error || 'AI analysis failed');
+        setError(aiData.error || 'AI analysis failed to return results. Please try again.');
       }
     } catch (err: any) {
       setError(err.message);
@@ -101,7 +101,7 @@ export default function AIAnalyst() {
 
           {/* 5 Pillars Grid */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {report.pillars.map((pillar: any, index: number) => (
+            {report.pillars?.map((pillar: any, index: number) => (
               <div key={index} className="bg-white border border-slate-200 rounded-xl p-5 hover:shadow-md transition">
                 <div className="flex items-center justify-between mb-3">
                   <h3 className="font-bold text-slate-900">{pillar.name}</h3>
