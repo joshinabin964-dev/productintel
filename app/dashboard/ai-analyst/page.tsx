@@ -6,12 +6,13 @@ export default function AIAnalyst() {
   const [loading, setLoading] = useState(false);
   const [loadingText, setLoadingText] = useState('');
   const [report, setReport] = useState<any>(null); 
+  const [metrics, setMetrics] = useState<any>(null); // Store metrics for Visual Audit
   const [error, setError] = useState('');
   const [agreedToTerms, setAgreedToTerms] = useState(false);
 
   const runAudit = async () => {
     if (!url || !agreedToTerms) return;
-    setLoading(true); setReport(null); setError('');
+    setLoading(true); setReport(null); setMetrics(null); setError('');
 
     try {
       setLoadingText('Crawling target and fetching PageSpeed metrics...');
@@ -38,6 +39,7 @@ export default function AIAnalyst() {
 
       if (aiData.report) {
         setReport(aiData.report);
+        setMetrics(aiData.metrics); // Store metrics for Visual Audit
       } else {
         throw new Error('AI returned empty data.');
       }
@@ -52,6 +54,19 @@ export default function AIAnalyst() {
     if (score >= 90) return 'text-emerald-600 bg-emerald-50 border-emerald-200';
     if (score >= 70) return 'text-amber-600 bg-amber-50 border-amber-200';
     return 'text-red-600 bg-red-50 border-red-200';
+  };
+
+  const getCWVColor = (value: number, type: 'lcp' | 'cls' | 'inp') => {
+    if (type === 'lcp') return value <= 2500 ? 'text-emerald-600' : value <= 4000 ? 'text-amber-600' : 'text-red-600';
+    if (type === 'cls') return value <= 0.1 ? 'text-emerald-600' : value <= 0.25 ? 'text-amber-600' : 'text-red-600';
+    if (type === 'inp') return value <= 200 ? 'text-emerald-600' : value <= 500 ? 'text-amber-600' : 'text-red-600';
+    return 'text-slate-900';
+  };
+
+  const getScoreRing = (score: number) => {
+    if (score >= 90) return 'text-emerald-600';
+    if (score >= 70) return 'text-amber-600';
+    return 'text-red-600';
   };
 
   return (
@@ -87,6 +102,7 @@ export default function AIAnalyst() {
 
       {report && (
         <div className="space-y-6">
+          {/* Executive Summary */}
           <div className="bg-gradient-to-r from-slate-900 to-indigo-900 rounded-xl p-6 text-white flex items-center justify-between">
             <div>
               <h2 className="text-xl font-bold mb-1">Overall Health Score</h2>
@@ -98,6 +114,83 @@ export default function AIAnalyst() {
             </div>
           </div>
 
+          {/* 🔥 VISUAL AUDIT SECTION (Screenshots + CWV) */}
+          {metrics && (metrics.pageScreenshotDesktop || metrics.pageScreenshotMobile || metrics.coreWebVitals) && (
+            <div className="bg-white border border-slate-200 rounded-xl p-6">
+              <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
+                <svg className="w-5 h-5 text-indigo-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                Visual Audit & Performance Evidence
+              </h3>
+
+              {/* Screenshots */}
+              {(metrics.pageScreenshotDesktop || metrics.pageScreenshotMobile) && (
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
+                  {metrics.pageScreenshotDesktop && (
+                    <div className="border border-slate-200 rounded-lg overflow-hidden">
+                      <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 flex items-center gap-2">
+                        <div className="flex gap-1.5">
+                          <div className="w-3 h-3 rounded-full bg-red-400"></div>
+                          <div className="w-3 h-3 rounded-full bg-amber-400"></div>
+                          <div className="w-3 h-3 rounded-full bg-emerald-400"></div>
+                        </div>
+                        <span className="text-xs font-bold text-slate-600 ml-2">Desktop (1024px)</span>
+                      </div>
+                      <img src={metrics.pageScreenshotDesktop} alt="Desktop" className="w-full h-auto" />
+                    </div>
+                  )}
+                  {metrics.pageScreenshotMobile && (
+                    <div className="border border-slate-200 rounded-lg overflow-hidden max-w-[280px] mx-auto">
+                      <div className="bg-slate-100 px-4 py-2 border-b border-slate-200 flex items-center gap-2">
+                        <div className="flex gap-1.5">
+                          <div className="w-3 h-3 rounded-full bg-red-400"></div>
+                          <div className="w-3 h-3 rounded-full bg-amber-400"></div>
+                          <div className="w-3 h-3 rounded-full bg-emerald-400"></div>
+                        </div>
+                        <span className="text-xs font-bold text-slate-600 ml-2">Mobile (375px)</span>
+                      </div>
+                      <img src={metrics.pageScreenshotMobile} alt="Mobile" className="w-full h-auto" />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Core Web Vitals */}
+              {metrics.coreWebVitals && (
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs text-slate-500 uppercase font-bold mb-1">LCP (Loading)</div>
+                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.lcp || 0, 'lcp')}`}>
+                      {metrics.coreWebVitals.lcp ? `${(metrics.coreWebVitals.lcp / 1000).toFixed(1)}s` : 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 2.5s</div>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs text-slate-500 uppercase font-bold mb-1">CLS (Stability)</div>
+                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.cls || 0, 'cls')}`}>
+                      {metrics.coreWebVitals.cls ? metrics.coreWebVitals.cls.toFixed(2) : 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 0.1</div>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs text-slate-500 uppercase font-bold mb-1">INP (Responsiveness)</div>
+                    <div className={`text-2xl font-bold ${getCWVColor(metrics.coreWebVitals.inp || 0, 'inp')}`}>
+                      {metrics.coreWebVitals.inp ? `${metrics.coreWebVitals.inp}ms` : 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1">Target: &lt; 200ms</div>
+                  </div>
+                  <div className="bg-slate-50 border border-slate-200 rounded-lg p-4">
+                    <div className="text-xs text-slate-500 uppercase font-bold mb-1">Accessibility</div>
+                    <div className={`text-2xl font-bold ${getScoreRing(metrics.lighthouseScore || 0)}`}>
+                      {metrics.lighthouseScore || 'N/A'}
+                    </div>
+                    <div className="text-[10px] text-slate-400 mt-1">Target: &gt; 90</div>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 5 Pillars */}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
             {report.pillars?.map((pillar: any, index: number) => (
               <div key={index} className="bg-white border border-slate-200 rounded-xl p-5 hover:shadow-md transition">
@@ -120,6 +213,7 @@ export default function AIAnalyst() {
             ))}
           </div>
 
+          {/* Roadmap */}
           {report.roadmap && (
             <div className="bg-white border border-slate-200 rounded-xl p-6">
               <h3 className="text-lg font-bold text-slate-900 mb-4">Strategic 30-60-90 Day Roadmap</h3>
@@ -140,6 +234,7 @@ export default function AIAnalyst() {
             </div>
           )}
 
+          {/* Verifier Department */}
           {report.verified_findings && report.verified_findings.length > 0 && (
             <div className="bg-white border border-slate-200 rounded-xl p-6 mt-6">
               <div className="flex items-center gap-3 mb-6">

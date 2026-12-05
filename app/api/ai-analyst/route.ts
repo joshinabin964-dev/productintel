@@ -10,7 +10,11 @@ export async function POST(request: NextRequest) {
     // 1. Check Cache
     const { data: cachedData } = await supabaseAdmin.from('ai_audit_cache').select('*').eq('url', url).single();
     if (cachedData && cachedData.report) {
-      return NextResponse.json({ report: cachedData.report, cached: true });
+      return NextResponse.json({ 
+        report: cachedData.report, 
+        metrics: cachedData.metrics || metrics, // Return metrics from cache
+        cached: true 
+      });
     }
 
     // 2. TRIM METRICS (Prevents payload timeout)
@@ -45,7 +49,7 @@ JSON Structure:
   "roadmap": {"30_days": "...", "60_days": "...", "90_days": "..."}
 }`;
 
-    // 4. CALL GROQ (Using the exact model from your dashboard)
+    // 4. CALL GROQ
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: {
@@ -53,7 +57,7 @@ JSON Structure:
         'Content-Type': 'application/json',
       },
       body: JSON.stringify({
-        model: 'openai/gpt-oss-120b', // EXACT MODEL FROM YOUR SCREENSHOT
+        model: 'openai/gpt-oss-120b',
         messages: [
           { role: 'system', content: 'You are an expert web auditor. You output ONLY raw JSON. No markdown formatting.' },
           { role: 'user', content: prompt }
@@ -71,7 +75,7 @@ JSON Structure:
     const groqData = await groqRes.json();
     const aiText = groqData.choices[0]?.message?.content || '';
 
-    // 5. ROBUST JSON PARSING (Strips markdown if AI adds it anyway)
+    // 5. ROBUST JSON PARSING
     let advancedReport: any = null;
     
     try {
@@ -112,7 +116,11 @@ JSON Structure:
       created_at: new Date().toISOString()
     }, { onConflict: 'url' });
 
-    return NextResponse.json({ report: advancedReport, cached: false });
+    return NextResponse.json({ 
+      report: advancedReport, 
+      metrics: metrics, // Return metrics to UI
+      cached: false 
+    });
 
   } catch (error: any) {
     console.error('AI Analyst Error:', error);
