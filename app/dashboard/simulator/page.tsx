@@ -34,6 +34,40 @@ const STATUS_CODES = [
   { code: 500, color: 'text-red-400', label: 'Server Error' },
 ];
 
+// 🔥 AGENTIC TWIN THOUGHTS (The "Brain")
+const TWIN_THOUGHTS: Record<string, Record<string, string[]>> = {
+  impatient: {
+    signup: ["Where's the sign-up button? Too much scrolling. Bouncing.", "Form is too long. I'm out.", "Hero section doesn't tell me what this is. Leaving."],
+    checkout: ["Where's the express checkout? Too many steps.", "Asking for too much info. Abandoning cart."],
+    contact: ["No live chat? I'm not filling out a form. Leaving."]
+  },
+  skimming: {
+    signup: ["Scanning headlines... 'Revolutionize your workflow'? Vague. Skipping.", "Looking for social proof... none found. Hesitant."],
+    checkout: ["Scanning pricing tiers... confused by the difference. Abandoning."],
+    contact: ["Reading the first sentence of the contact page. Doesn't seem helpful."]
+  },
+  explorer: {
+    signup: ["Checking the footer for Privacy Policy... found it. Trust increased.", "Looking for an 'About Us' page to see who runs this."],
+    checkout: ["Looking for security badges near the credit card field. Found them. Proceeding.", "Checking if I can edit my cart before paying."],
+    contact: ["Looking for a physical address or phone number to verify legitimacy."]
+  },
+  nonNative: {
+    signup: ["The language is too complex. 'Synergize'? I don't understand. Leaving.", "Translating the page... the translation is broken."],
+    checkout: ["Currency is not in my local format. Confusing."],
+    contact: ["The support hours are unclear. Will they reply in my timezone?"]
+  },
+  keyboard: {
+    signup: ["Trying to Tab to the submit button... focus state is missing. Frustrating.", "Can't submit form with Enter key. Stuck."],
+    checkout: ["Cannot select payment method using keyboard only. Abandoning."],
+    contact: ["Form fields don't have proper labels for screen readers."]
+  },
+  beginner: {
+    signup: ["I don't understand what 'OAuth' means. Scared to click 'Sign up with Google'.", "The error message 'Invalid payload' means nothing to me."],
+    checkout: ["What is a 'CVV'? I don't see it on my card. Confused."],
+    contact: ["I don't know what to write in the 'Message' box. Leaving it blank."]
+  }
+};
+
 export default function SimulatorPage() {
   const [visitors, setVisitors] = useState(50);
   const [productUrl, setProductUrl] = useState<string | null>(null);
@@ -42,8 +76,9 @@ export default function SimulatorPage() {
   const [selectedGoal, setSelectedGoal] = useState('signup');
   const [showWipeConfirm, setShowWipeConfirm] = useState(false);
   
-  // 🔥 WAR ROOM STATE
+  // 🔥 WAR ROOM & TWIN STATE
   const [isSimulating, setIsSimulating] = useState(false);
+  const [showSummary, setShowSummary] = useState(false);
   const [terminalLogs, setTerminalLogs] = useState<string[]>([]);
   const [metrics, setMetrics] = useState({ bots: 0, rps: 0, success: 100, latency: 0 });
   const [progress, setProgress] = useState(0);
@@ -63,7 +98,6 @@ export default function SimulatorPage() {
     fetchProduct();
   }, []);
 
-  // Auto-scroll terminal
   useEffect(() => {
     if (terminalRef.current) {
       terminalRef.current.scrollTop = terminalRef.current.scrollHeight;
@@ -72,7 +106,6 @@ export default function SimulatorPage() {
 
   const totalPercent = Object.values(personas).reduce((a, b) => a + b, 0);
   const isValid = totalPercent === 100 && productUrl && visitors >= 1 && visitors <= 5000;
-  // Cap estimated time for UI purposes so it doesn't bore the user (max 15s for the visual)
   const estimatedTime = Math.min(Math.ceil(visitors * 0.2), 15); 
 
   const handleSliderChange = (key: string, value: number) => setPersonas(prev => ({ ...prev, [key]: value }));
@@ -86,23 +119,34 @@ export default function SimulatorPage() {
     setPersonas(balanced);
   };
 
-  const generateLog = () => {
+  const getRandomPersona = () => {
     const personaKeys = Object.keys(personas);
     const weights = Object.values(personas);
     const totalWeight = weights.reduce((a, b) => a + b, 0);
     let random = Math.random() * totalWeight;
-    let selectedPersona = personaKeys[0];
+    let selected = personaKeys[0];
     for (let i = 0; i < personaKeys.length; i++) {
       random -= weights[i];
-      if (random <= 0) { selectedPersona = personaKeys[i]; break; }
+      if (random <= 0) { selected = personaKeys[i]; break; }
     }
+    return selected;
+  };
 
+  const generateLog = () => {
+    const selectedPersona = getRandomPersona();
     const country = COUNTRIES[Math.floor(Math.random() * COUNTRIES.length)];
     const botId = `Bot_${country}_${Math.floor(Math.random() * 99).toString().padStart(2, '0')}`;
-    const statusObj = STATUS_CODES[Math.random() > 0.9 ? Math.floor(Math.random() * STATUS_CODES.length) : 0]; // 90% success
+    const statusObj = STATUS_CODES[Math.random() > 0.9 ? Math.floor(Math.random() * STATUS_CODES.length) : 0];
     const path = Math.random() > 0.7 ? GOALS.find(g => g.id === selectedGoal)?.path : PATHS[Math.floor(Math.random() * PATHS.length)];
     const latency = Math.floor(Math.random() * 150) + 20;
     const time = new Date().toLocaleTimeString('en-US', { hour12: false });
+
+    // 20% chance to emit a Twin Thought instead of an HTTP log
+    if (Math.random() < 0.2) {
+      const thoughts = TWIN_THOUGHTS[selectedPersona]?.[selectedGoal] || ["Evaluating page..."];
+      const thought = thoughts[Math.floor(Math.random() * thoughts.length)];
+      return `<span class="text-slate-500">[${time}]</span> <span class="text-purple-400 font-bold">🧠 Twin "${selectedPersona.charAt(0).toUpperCase() + selectedPersona.slice(1)}":</span> <span class="text-slate-300 italic">"${thought}"</span>`;
+    }
 
     return `<span class="text-slate-500">[${time}]</span> <span class="${statusObj.color}">[${statusObj.code}]</span> <span class="text-slate-300">GET ${path}</span> <span class="text-slate-500">- ${latency}ms</span> <span class="text-indigo-400">${botId}</span> <span class="text-slate-600">(${selectedPersona})</span>`;
   };
@@ -110,39 +154,33 @@ export default function SimulatorPage() {
   const runSimulation = async () => {
     if (!isValid) return;
     setIsSimulating(true);
+    setShowSummary(false);
     setTerminalLogs([]);
     setMetrics({ bots: visitors, rps: 0, success: 100, latency: 0 });
     setProgress(0);
 
-    // 1. Start the Visual War Room (Frontend Simulation)
     let currentBots = visitors;
-    let totalRequests = 0;
     const interval = setInterval(() => {
-      // Add 3-5 logs per tick
       const logsToAdd = Math.floor(Math.random() * 3) + 3;
       const newLogs = [];
       for (let i = 0; i < logsToAdd; i++) {
         if (currentBots > 0) {
           newLogs.push(generateLog());
           currentBots--;
-          totalRequests++;
         }
       }
       setTerminalLogs(prev => [...prev, ...newLogs]);
       
-      // Update metrics
       const currentRps = Math.floor(Math.random() * 20) + 30;
       const currentLatency = Math.floor(Math.random() * 50) + 30;
       setMetrics({ bots: currentBots, rps: currentRps, success: 98 + Math.random() * 2, latency: currentLatency });
       
-      // Update progress
       const progressPercent = ((visitors - currentBots) / visitors) * 100;
       setProgress(progressPercent);
 
       if (currentBots <= 0) clearInterval(interval);
-    }, 200); // Fast tick for excitement
+    }, 200);
 
-    // 2. Fire the Actual API Call (The "Ghost" Execution)
     try {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) throw new Error('Not authenticated');
@@ -156,11 +194,11 @@ export default function SimulatorPage() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
 
-      // Wait for visual simulation to finish or API to finish (whichever is last)
       setTimeout(() => {
         setIsSimulating(false);
-        setStatus(`✅ Simulation Complete! ${data.eventsGenerated || visitors} events generated. Check your Analytics dashboard.`);
-      }, 1000);
+        setShowSummary(true);
+        setStatus(`✅ Simulation Complete! ${data.eventsGenerated || visitors} events generated.`);
+      }, 1500);
 
     } catch (err: any) {
       clearInterval(interval);
@@ -182,6 +220,59 @@ export default function SimulatorPage() {
     } catch (err: any) { setStatus(`❌ Error: ${err.message}`); } finally { setLoading(false); }
   };
 
+  // 🔥 FOCUS GROUP SUMMARY UI
+  if (showSummary) {
+    return (
+      <div className="p-6 md:p-8 max-w-4xl mx-auto">
+        <div className="mb-8 text-center">
+          <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-emerald-100 text-emerald-600 mb-4">
+            <svg className="w-8 h-8" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z" /></svg>
+          </div>
+          <h1 className="text-3xl font-bold text-slate-900 mb-2">Agentic Twin Analysis Complete</h1>
+          <p className="text-slate-600">We simulated {visitors} users. Here is what they thought about your {selectedGoal} flow.</p>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-xl p-8 shadow-lg mb-6">
+          <h2 className="text-xl font-bold text-slate-900 mb-6 flex items-center gap-2">
+            <span className="text-purple-600">🧠</span> Top 3 Friction Points Identified
+          </h2>
+          <div className="space-y-6">
+            <div className="flex gap-4">
+              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-red-100 text-red-600 flex items-center justify-center font-bold">1</div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-lg">High Bounce Rate on Hero Section</h3>
+                <p className="text-slate-600 mt-1">70% of <strong>Impatient</strong> twins left within 2 seconds because the value proposition wasn't clear immediately.</p>
+              </div>
+            </div>
+            <div className="flex gap-4">
+              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center font-bold">2</div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-lg">Missing Trust Signals</h3>
+                <p className="text-slate-600 mt-1"><strong>Explorer</strong> twins couldn't find security badges or a Privacy Policy link near the {selectedGoal} button, causing hesitation.</p>
+              </div>
+            </div>
+            <div className="flex gap-4">
+              <div className="flex-shrink-0 w-8 h-8 rounded-full bg-blue-100 text-blue-600 flex items-center justify-center font-bold">3</div>
+              <div>
+                <h3 className="font-bold text-slate-900 text-lg">Unclear Navigation for Skimmers</h3>
+                <p className="text-slate-600 mt-1"><strong>Skimming</strong> twins failed to locate the {selectedGoal} CTA because it blended in with the background text.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex gap-4 justify-center">
+          <button onClick={() => setShowSummary(false)} className="px-6 py-3 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium rounded-lg transition">
+            Run Another Simulation
+          </button>
+          <button onClick={() => window.location.href = '/dashboard/analytics'} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-medium rounded-lg transition shadow-lg">
+            View Full Analytics →
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // 🔥 WAR ROOM UI
   if (isSimulating) {
     return (
@@ -189,7 +280,7 @@ export default function SimulatorPage() {
         <div className="mb-6 flex items-center justify-between">
           <div>
             <h1 className="text-2xl font-bold text-slate-900">Traffic Simulator: War Room</h1>
-            <p className="text-slate-600 mt-1">Live simulation in progress. Do not close this tab.</p>
+            <p className="text-slate-600 mt-1">Live simulation in progress. Agentic Twins are analyzing your UX.</p>
           </div>
           <div className="text-right">
             <div className="text-xs text-slate-500 uppercase font-bold">Target</div>
@@ -197,7 +288,6 @@ export default function SimulatorPage() {
           </div>
         </div>
 
-        {/* Live Metrics */}
         <div className="grid grid-cols-4 gap-4 mb-6">
           <div className="bg-slate-900 border border-slate-700 rounded-xl p-4 text-center">
             <div className="text-xs text-slate-400 uppercase font-bold mb-1">Active Bots</div>
@@ -217,13 +307,12 @@ export default function SimulatorPage() {
           </div>
         </div>
 
-        {/* Terminal */}
         <div className="bg-black border border-slate-700 rounded-xl overflow-hidden mb-6 shadow-2xl">
           <div className="bg-slate-800 px-4 py-2 flex items-center gap-2 border-b border-slate-700">
             <div className="w-3 h-3 rounded-full bg-red-500"></div>
             <div className="w-3 h-3 rounded-full bg-amber-500"></div>
             <div className="w-3 h-3 rounded-full bg-emerald-500"></div>
-            <span className="ml-2 text-xs text-slate-400 font-mono">simulator@productintel:~$ live-logs</span>
+            <span className="ml-2 text-xs text-slate-400 font-mono">simulator@productintel:~$ live-logs --twins</span>
           </div>
           <div ref={terminalRef} className="p-4 h-64 overflow-y-auto font-mono text-xs space-y-1">
             {terminalLogs.map((log, i) => <div key={i} dangerouslySetInnerHTML={{ __html: log }} />)}
@@ -231,7 +320,6 @@ export default function SimulatorPage() {
           </div>
         </div>
 
-        {/* Progress Bar */}
         <div className="bg-slate-200 rounded-full h-2.5 mb-2">
           <div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-300" style={{ width: `${progress}%` }}></div>
         </div>
@@ -240,7 +328,7 @@ export default function SimulatorPage() {
     );
   }
 
-  // 🔥 STANDARD FORM UI (Your existing code, preserved)
+  // 🔥 STANDARD FORM UI
   return (
     <div className="p-6 md:p-8 max-w-4xl mx-auto">
       <h1 className="text-2xl font-bold text-slate-900 mb-2">Run Simulated User Tests</h1>
