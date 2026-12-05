@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { supabase } from '../../../lib/supabaseClient';
 
 const INITIAL_INTEGRATIONS = [
   { id: 'gsc', name: 'Google Search Console', desc: 'Get real search queries, impressions, and clicks from Google.', status: 'Available', color: 'bg-blue-100 text-blue-700', icon: '🔍' },
@@ -18,8 +19,20 @@ export default function Integrations() {
   const handleConnect = async (id: string) => {
     setConnectingId(id);
     try {
-      // Call our new API route to start the Google OAuth flow
-      const res = await fetch(`/api/integrations/${id}/connect`);
+      // 🔥 FIX: Get the current user's ID
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) {
+        alert('Please log in to connect integrations.');
+        return;
+      }
+
+      // Call our API route and pass the User ID in the headers
+      const res = await fetch(`/api/integrations/${id}/connect`, {
+        headers: {
+          'x-user-id': user.id
+        }
+      });
+      
       const data = await res.json();
       
       if (res.ok && data.url) {
