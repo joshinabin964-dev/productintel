@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '../../../../lib/supabaseServer'; // 🔥 Fixed path
+import { supabaseAdmin } from '../../../lib/supabaseServer'; // 🔥 FIXED: 3 dots, not 4
 
 export async function POST(request: NextRequest) {
   try {
@@ -34,7 +34,6 @@ export async function POST(request: NextRequest) {
     
     if (groqData.choices?.[0]?.message?.content) {
       try {
-        // Extract JSON from markdown if Groq wraps it
         const jsonMatch = groqData.choices[0].message.content.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           analysis = JSON.parse(jsonMatch[0]);
