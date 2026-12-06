@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '../../../lib/supabaseServer'; // 🔥 FIXED: 3 dots, not 4
+import { supabaseAdmin } from '../../../lib/supabaseServer';
 
 export async function POST(request: NextRequest) {
   try {
@@ -10,10 +10,12 @@ export async function POST(request: NextRequest) {
 
     // 1. Call Groq to analyze the feedback
     const prompt = `Analyze this user feedback for a beta product: "${message}". 
-    Return ONLY a valid JSON object with these exact keys:
-    - "sentiment": one of ["Angry", "Happy", "Neutral", "Confused"]
-    - "category": one of ["Bug", "Feature Request", "Pricing", "UI/UX", "Other"]
-    - "ai_fix": a concise, 1-sentence actionable solution for the founder to fix this issue.`;
+    Return ONLY a valid JSON object with these exact keys (no markdown, no text outside the JSON):
+    {
+      "sentiment": "Angry" or "Happy" or "Neutral" or "Confused",
+      "category": "Bug" or "Feature Request" or "Pricing" or "UI/UX" or "Other",
+      "ai_fix": "A concise 1-sentence actionable solution for the founder."
+    }`;
 
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -34,12 +36,14 @@ export async function POST(request: NextRequest) {
     
     if (groqData.choices?.[0]?.message?.content) {
       try {
-        const jsonMatch = groqData.choices[0].message.content.match(/\{[\s\S]*\}/);
+        // Strip markdown code blocks if Groq adds them
+        let cleanText = groqData.choices[0].message.content.replace(/```json/g, '').replace(/```/g, '').trim();
+        const jsonMatch = cleanText.match(/\{[\s\S]*\}/);
         if (jsonMatch) {
           analysis = JSON.parse(jsonMatch[0]);
         }
       } catch (e) {
-        console.error('Failed to parse Groq JSON', e);
+        console.error('Failed to parse Groq JSON, using fallback', e);
       }
     }
 
@@ -58,11 +62,15 @@ export async function POST(request: NextRequest) {
       .select()
       .single();
 
-    if (error) throw error;
+    if (error) {
+      console.error('Supabase Insert Error:', error);
+      return NextResponse.json({ error: error.message }, { status: 500 });
+    }
 
     return NextResponse.json({ success: true, data });
 
   } catch (e: any) {
+    console.error('Route Error:', e);
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
 }

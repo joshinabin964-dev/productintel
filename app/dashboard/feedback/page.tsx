@@ -23,6 +23,7 @@ export default function FeedbackPage() {
   const [loading, setLoading] = useState(true);
   const [isSimulating, setIsSimulating] = useState(false);
   const [productUrl, setProductUrl] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState(''); // 🔥 NEW ERROR STATE
 
   useEffect(() => {
     const fetchData = async () => {
@@ -42,6 +43,7 @@ export default function FeedbackPage() {
 
   const simulateFeedback = async () => {
     setIsSimulating(true);
+    setErrorMsg(''); // Clear previous errors
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
@@ -65,12 +67,22 @@ export default function FeedbackPage() {
           message: randomMsg
         })
       });
+      
       const data = await res.json();
-      if (res.ok) {
-        setFeedbacks(prev => [data.data, ...prev]);
+      
+      if (!res.ok) {
+        throw new Error(data.error || 'Failed to save feedback');
       }
-    } catch (err) {
-      console.error(err);
+
+      if (data.data) {
+        setFeedbacks(prev => [data.data, ...prev]);
+      } else {
+        throw new Error('Backend returned no data');
+      }
+    } catch (err: any) {
+      // 🔥 SHOW THE ERROR ON SCREEN
+      setErrorMsg(err.message || 'Unknown error occurred');
+      console.error('Feedback Error:', err);
     } finally {
       setIsSimulating(false);
     }
@@ -95,6 +107,12 @@ export default function FeedbackPage() {
             <h3 className="text-lg font-bold text-slate-900 mb-2">No feedback yet</h3>
             <p className="text-slate-600 text-sm text-center max-w-sm mb-6">Embed the widget on your site to start collecting AI-analyzed user feedback.</p>
             
+            {errorMsg && (
+              <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-medium max-w-md">
+                ⚠️ Error: {errorMsg}
+              </div>
+            )}
+
             <button 
               onClick={simulateFeedback}
               disabled={isSimulating}
@@ -125,6 +143,12 @@ export default function FeedbackPage() {
           {isSimulating ? 'Analyzing...' : '⚡ Simulate Feedback'}
         </button>
       </div>
+
+      {errorMsg && (
+        <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-medium">
+          ⚠️ Error: {errorMsg}
+        </div>
+      )}
 
       <div className="space-y-4">
         {feedbacks.map((fb) => (
