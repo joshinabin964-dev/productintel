@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-// 🔥 Jina Reader (Scrapes specific URLs, harder to block)
+// 🔥 Jina Reader (Scrapes specific URLs)
 async function scrapeUrl(url: string) {
   try {
     const res = await fetch(`https://r.jina.ai/${url}`, {
@@ -9,7 +9,7 @@ async function scrapeUrl(url: string) {
     });
     if (!res.ok) return '';
     const text = await res.text();
-    return text.substring(0, 4000); // Limit text to avoid token limits
+    return text.substring(0, 4000); 
   } catch (e) {
     console.error('Scrape Error:', e);
     return '';
@@ -89,16 +89,30 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 3. Scrape REAL Reddit threads for leads
-    const redditUrl = `https://www.reddit.com/search/?q=${encodeURIComponent(niche + ' problem OR hate OR alternative')}&type=link`;
-    const redditContent = await scrapeUrl(redditUrl);
-    
+    // 3. Hunt for REAL Leads using Hacker News API (Official, Free, Never Blocked)
     let leads = [];
-    if (redditContent.length > 100) {
-      const redditPrompt = `Find 3 real users complaining in this Reddit search result about "${niche}". Return ONLY JSON array: [{"username": "u/...", "pain_point": "...", "dm_template": "..."}]. Content: ${redditContent}`;
-      const redditRaw = await callGroq(redditPrompt);
-      const parsedLeads = parseJSON(redditRaw);
-      if (Array.isArray(parsedLeads)) leads = parsedLeads.slice(0, 3);
+    try {
+      // Search HN for real comments about the niche
+      const hnQuery = encodeURIComponent(niche);
+      const hnRes = await fetch(`https://hn.algolia.com/api/v1/search?query=${hnQuery}&tags=comment&hitsPerPage=10`);
+      const hnData = await hnRes.json();
+      
+      if (hnData.hits && hnData.hits.length > 0) {
+        // Strip HTML tags from comments and format for Groq
+        const hnText = hnData.hits
+          .map((h: any) => `User: ${h.author}, Comment: ${h.comment_text?.replace(/<[^>]*>/g, '').substring(0, 150)}`)
+          .join('\n---\n');
+
+        const leadPrompt = `Analyze these real Hacker News comments about "${niche}". Find up to 3 users who are expressing a clear pain point, frustration, or looking for a solution.
+        Return ONLY a JSON array: [{"username": "u/...", "pain_point": "summary of their problem", "dm_template": "A short, friendly, non-salesy DM offering help or asking to learn more"}].
+        Comments:\n${hnText}`;
+
+        const leadRaw = await callGroq(leadPrompt);
+        const parsedLeads = parseJSON(leadRaw);
+        if (Array.isArray(parsedLeads)) leads = parsedLeads.slice(0, 3);
+      }
+    } catch (e) {
+      console.error('HN API Error:', e);
     }
 
     return NextResponse.json({ 
@@ -106,7 +120,7 @@ export async function GET(request: NextRequest) {
       competitors, 
       leads, 
       weaknesses,
-      debug: { g2Scraped: weaknesses.length > 0, redditScraped: leads.length > 0 }
+      debug: { g2Scraped: weaknesses.length > 0, hnScraped: leads.length > 0 }
     });
 
   } catch (e: any) {
