@@ -34,7 +34,7 @@ export default function MarketIntelligence() {
       <div className="mb-8 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Market Intelligence</h1>
-          <p className="text-slate-600 mt-1">Auto-Spy on competitors & hunt for real Reddit leads.</p>
+          <p className="text-slate-600 mt-1">Auto-Spy on competitors & hunt for real leads.</p>
         </div>
         <button
           onClick={runAutoSpy}
@@ -63,7 +63,7 @@ export default function MarketIntelligence() {
           <div className="text-6xl mb-4">🕵️‍♂️</div>
           <h3 className="text-xl font-bold text-slate-900 mb-2">Ready to hunt?</h3>
           <p className="text-slate-600 max-w-md mx-auto">
-            Click the button above. We will scan your website, find your top competitors' weaknesses, and find real people on Reddit looking for your solution.
+            Click the button above. We will scan your website, find your top competitors' weaknesses, and find real people looking for your solution.
           </p>
         </div>
       )}
@@ -71,7 +71,7 @@ export default function MarketIntelligence() {
       {data && (
         <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-500">
           
-          {/* 🔥 NEW: Show what the AI found */}
+          {/* AI Analysis Box */}
           <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-5">
             <h3 className="text-sm font-bold text-indigo-900 uppercase mb-2">🧠 AI Analysis Complete</h3>
             <p className="text-sm text-indigo-700 mb-1"><strong>Niche Identified:</strong> {data.niche}</p>
@@ -97,15 +97,15 @@ export default function MarketIntelligence() {
               </div>
             ) : (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-center">
-                <p className="text-amber-800 font-medium">⚠️ No competitor weaknesses found. G2.com may have blocked the scraper. Try again in a few minutes.</p>
+                <p className="text-amber-800 font-medium">⚠️ No competitor data found yet. Try running it again.</p>
               </div>
             )}
           </div>
 
-          {/* Reddit Leads */}
+          {/* Leads */}
           <div>
             <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <span className="text-2xl">🔥</span> Ready-to-Buy Leads (Reddit Hunter)
+              <span className="text-2xl">🔥</span> Ready-to-Buy Leads (Live HN Hunter)
             </h2>
             {data.leads.length > 0 ? (
               <div className="space-y-4">
@@ -125,7 +125,7 @@ export default function MarketIntelligence() {
               </div>
             ) : (
               <div className="bg-amber-50 border border-amber-200 rounded-xl p-6 text-center">
-                <p className="text-amber-800 font-medium">⚠️ No Reddit leads found. Reddit may have blocked the scraper. Try again in a few minutes.</p>
+                <p className="text-amber-800 font-medium">⚠️ No live leads found yet. Try running it again.</p>
               </div>
             )}
           </div>
