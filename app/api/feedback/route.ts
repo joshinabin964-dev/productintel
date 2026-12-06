@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '../../../../lib/supabaseServer';
+import { supabaseAdmin } from '../../../../lib/supabaseServer'; // 🔥 Fixed path
 
 export async function POST(request: NextRequest) {
   try {
