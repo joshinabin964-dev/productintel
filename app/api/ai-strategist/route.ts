@@ -14,13 +14,18 @@ async function scrapeUrl(url: string) {
     if (!res.ok) return null;
     const text = await res.text();
     return (text && text.length > 50) ? text.substring(0, 4000) : null;
-  } catch (e) { console.error('Scrape Error:', e); return null; }
+  } catch (e) { 
+    console.error('Scrape Error:', e); 
+    return null; 
+  }
 }
 
 // 🔥 Jina Search (Live Web Scan)
 async function jinaSearch(query: string) {
   try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } });
+    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { 
+      headers: { 'Accept': 'application/json' } 
+    });
     if (!res.ok) return '';
     const data = await res.json();
     return data.data?.content || '';
@@ -32,39 +37,85 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
-      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 1500 })
+      headers: { 
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 
+        'Content-Type': 'application/json' 
+      },
+      body: JSON.stringify({ 
+        model, 
+        messages, 
+        temperature: 0.3, 
+        max_tokens: 1500 
+      })
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
     return data.choices?.[0]?.message?.content || '';
-  } catch (e) { return '⚠️ Network error.'; }
+  } catch (e) { 
+    console.error('Groq Fetch Error:', e);
+    return '⚠️ Network error.'; 
+  }
 }
 
+// 🔥 GET: Load Sessions or Messages
+export async function GET(request: NextRequest) {
+  try {
+    const userId = request.headers.get('x-user-id');
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const url = new URL(request.url);
+    const sessionId = url.searchParams.get('sessionId');
+
+    // Load single session messages
+    if (sessionId) {
+      const { data: messages, error } = await supabaseAdmin
+        .from('chat_messages')
+        .select('*')
+        .eq('session_id', sessionId)
+        .order('created_at', { ascending: true });
+      
+      if (error) throw error;
+      return NextResponse.json({ messages });
+    }
+
+    // Load user's session list
+    const { data: sessions, error } = await supabaseAdmin
+      .from('chat_sessions')
+      .select('id, title, created_at, updated_at')
+      .eq('user_id', userId)
+      .order('updated_at', { ascending: false })
+      .limit(20);
+    
+    if (error) throw error;
+    return NextResponse.json({ sessions });
+
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
+}
+
+// 🔥 POST: Process Message & Persist
 export async function POST(request: NextRequest) {
   try {
     const userId = request.headers.get('x-user-id');
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { message, history, projectId } = await request.json();
+    const { message, history, sessionId } = await request.json();
     if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
 
     // 1. LOAD CONTEXT
     let projectContext = "No active business project.";
     let connectedUrl = "";
     
-    if (projectId) {
-      const { data: project } = await supabaseAdmin.from('projects').select('*').eq('id', projectId).eq('user_id', userId).single();
-      if (project) {
-        projectContext = `BUSINESS: ${project.name} (${project.industry})\nURL: ${project.url}`;
-        connectedUrl = project.url;
-      }
-    } else {
-      const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
-      if (onboarding?.product_url) {
-        projectContext = `CONNECTED PRODUCT: ${onboarding.product_url}`;
-        connectedUrl = onboarding.product_url;
-      }
+    const { data: onboarding } = await supabaseAdmin
+      .from('onboarding')
+      .select('product_url')
+      .eq('user_id', userId)
+      .single();
+      
+    if (onboarding?.product_url) {
+      projectContext = `CONNECTED PRODUCT: ${onboarding.product_url}`;
+      connectedUrl = onboarding.product_url;
     }
 
     // 2. INTENT CLASSIFICATION
@@ -72,7 +123,9 @@ export async function POST(request: NextRequest) {
     Query: "${message}"
     Context: ${projectContext}
     Reply ONLY keyword.`;
+    
     const intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
+    console.log('🧭 INTENT:', intent);
 
     // 3. EXECUTE TOOL
     let toolData = "";
@@ -85,7 +138,9 @@ export async function POST(request: NextRequest) {
       usedLiveScan = true;
     } 
     else if (intent === 'COMPETITOR_ANALYSIS') {
-      const intelRes = await fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } });
+      const intelRes = await fetch(`${request.nextUrl.origin}/api/market-intel`, { 
+        headers: { 'x-user-id': userId } 
+      });
       if (intelRes.ok) {
         const intel = await intelRes.json();
         toolData = `MARKET INTEL:\nNiche: ${intel.niche}\nCompetitors: ${intel.competitors?.join(', ')}\nWeaknesses: ${JSON.stringify(intel.weaknesses)}`;
@@ -109,12 +164,13 @@ export async function POST(request: NextRequest) {
     if (scanError) {
       return NextResponse.json({ 
         response: `## ⚠️ SCAN FAILED\n\n${scanError}\n\n## 💡 NEXT STEPS\n\n1. Check if URL is public.\n2. Try a general business question.`,
-        usedLiveScan: false, intent, projectId 
+        usedLiveScan: false, 
+        intent, 
+        sessionId 
       });
     }
 
-    // 4. SANITIZE HISTORY (FIXES THE CRASH)
-    // Groq ONLY accepts {role, content}. We must strip 'intent', 'isLive', etc.
+    // 4. SANITIZE HISTORY & BUILD PROMPT
     const cleanHistory = (history || []).slice(-6).map((msg: any) => ({
       role: msg.role === 'user' ? 'user' : 'assistant',
       content: msg.content || ''
@@ -149,7 +205,53 @@ export async function POST(request: NextRequest) {
 
     const response = await callGroq(finalMessages);
 
-    return NextResponse.json({ response, usedLiveScan, intent, projectId });
+    // 5. PERSIST TO DATABASE
+    let currentSessionId = sessionId;
+    
+    // Create new session if none exists
+    if (!currentSessionId) {
+      const { data: newSession, error: sessionError } = await supabaseAdmin
+        .from('chat_sessions')
+        .insert({ user_id: userId, title: message.substring(0, 50) })
+        .select()
+        .single();
+      
+      if (sessionError) throw sessionError;
+      currentSessionId = newSession.id;
+    }
+
+    // Save user message
+    await supabaseAdmin.from('chat_messages').insert({
+      session_id: currentSessionId,
+      role: 'user',
+      content: message
+    });
+
+    // Save assistant response
+    await supabaseAdmin.from('chat_messages').insert({
+      session_id: currentSessionId,
+      role: 'assistant',
+      content: response,
+      metadata: { isLive: usedLiveScan, intent }
+    });
+
+    // Auto-generate title after first exchange (if still default)
+    if (history?.length === 0) {
+      const titlePrompt = `Generate a concise 3-5 word title for this business analysis conversation based on: "${message}". Return ONLY the title.`;
+      const generatedTitle = await callGroq([{ role: 'user', content: titlePrompt }]);
+      if (generatedTitle && generatedTitle.length < 60) {
+        await supabaseAdmin.from('chat_sessions')
+          .update({ title: generatedTitle.trim() })
+          .eq('id', currentSessionId);
+      }
+    }
+
+    return NextResponse.json({ 
+      response, 
+      usedLiveScan, 
+      intent, 
+      sessionId: currentSessionId 
+    });
 
   } catch (e: any) {
     console.error('CRITICAL ERROR:', e);
