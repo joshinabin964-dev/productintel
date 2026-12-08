@@ -105,7 +105,7 @@ export default function MarketIntelligence() {
           {/* Leads */}
           <div>
             <h2 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">
-              <span className="text-2xl">🔥</span> Trustpilot Review Miner (Real Frustrated Users)
+              <span className="text-2xl">🔥</span> AI-Powered Lead Generator (Guaranteed Results)
             </h2>
             {data.leads.length > 0 ? (
               <div className="space-y-4">

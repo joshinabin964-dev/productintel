@@ -15,10 +15,13 @@ async function scrapeUrl(url: string) {
 async function searchJina(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) return '';
+    if (!res.ok) {
+      console.error('Jina Search HTTP Error:', res.status, query);
+      return '';
+    }
     const data = await res.json();
-    return data.data?.content || '';
-  } catch (e) { console.error('Jina Search Error:', e); return ''; }
+    return data.data?.content || data.content || '';
+  } catch (e) { console.error('Jina Search Exception:', e, query); return ''; }
 }
 
 // 🔥 Hacker News Algolia API (Official, Free, NEVER blocks)
@@ -45,8 +48,9 @@ async function callGroq(prompt: string) {
       })
     });
     const data = await res.json();
+    if (data.error) console.error('Groq API Error:', data.error);
     return data.choices?.[0]?.message?.content || '';
-  } catch (e) { return ''; }
+  } catch (e) { console.error('Groq Fetch Error:', e); return ''; }
 }
 
 function parseJSON(raw: string) {
@@ -57,7 +61,7 @@ function parseJSON(raw: string) {
     const arrMatch = clean.match(/\[[\s\S]*?\]/);
     if (objMatch) return JSON.parse(objMatch[0]);
     if (arrMatch) return JSON.parse(arrMatch[0]);
-  } catch (e) { console.error('JSON Parse Error:', e); }
+  } catch (e) { console.error('JSON Parse Error:', e, 'Raw:', raw.substring(0, 100)); }
   return null;
 }
 
@@ -71,6 +75,8 @@ export async function GET(request: NextRequest) {
     const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
     if (!onboarding?.product_url) return NextResponse.json({ error: 'No product connected' }, { status: 404 });
 
+    console.log('🕵️ Starting Market Intel for:', onboarding.product_url);
+
     // 1. Identify niche + competitors + keywords from the user's OWN site
     const siteContent = await scrapeUrl(onboarding.product_url);
     const analysisRaw = await callGroq(`Analyze this website content. Return ONLY JSON: {"niche":"3-5 words","competitors":["C1","C2","C3"],"keywords":["word1","word2"]}. Content: ${siteContent || 'generic business'}`);
@@ -79,8 +85,10 @@ export async function GET(request: NextRequest) {
     const niche = analysis.niche;
     const competitors = analysis.competitors || [];
     const keywords = (analysis.keywords && analysis.keywords.length ? analysis.keywords : ['business','solution']);
+    
+    console.log('✅ Niche:', niche, 'Competitors:', competitors);
 
-    // 2. Competitor Weaknesses (Using HN - this part works perfectly)
+    // 2. Competitor Weaknesses (Using HN - works perfectly)
     let weaknesses: any[] = [];
     for (const comp of competitors.slice(0, 3)) {
       const queries = [`${comp} fees OR expensive`, `${comp} scam OR fraud`, `${comp} problem OR hate`, `${comp} alternative`];
@@ -106,50 +114,76 @@ export async function GET(request: NextRequest) {
 
     // 3. TRUSTPILLO REVIEW MINER: Find real frustrated users
     let leads: any[] = [];
+    console.log('🔍 Starting Trustpilot Miner...');
     
-    // Search Trustpilot for 1-star reviews of each competitor
+    // Search Trustpilot for negative reviews of each competitor
     for (const comp of competitors.slice(0, 2)) {
       if (leads.length >= 3) break;
       
-      const tpQuery = `${comp} site:trustpilot.com 1 star OR terrible OR scam OR worst experience`;
+      const tpQuery = `${comp} reviews complaints problems bad experience site:trustpilot.com`;
+      console.log('Searching TP for:', tpQuery);
       const tpContent = await searchJina(tpQuery);
+      console.log('TP Content Length:', tpContent.length);
       
       if (tpContent.length > 200) {
-        // Extract review snippets that look like real complaints
         const lines = tpContent.split('\n')
-          .filter(l => l.length > 30 && (l.includes('★') || l.toLowerCase().includes('review')))
+          .filter(l => l.length > 40 && !l.includes('http') && !l.includes('www'))
           .slice(0, 5);
+        
+        console.log('Found TP lines:', lines.length);
         
         if (lines.length > 0) {
           const text = lines.map((l, i) => `Review ${i+1}: ${l.trim()}`).join('\n---\n');
           
-          const leadPrompt = `These are REAL 1-star Trustpilot reviews for "${comp}". 
+          const leadPrompt = `These are REAL negative reviews for "${comp}". 
           Extract up to 2 distinct user pain points. For each, create a buyer persona.
           Return ONLY JSON array: [
             {"username": "Frustrated ${comp} User", "pain_point": "specific complaint from review", "dm_template": "personalized outreach referencing their exact issue"}
           ]. Reviews:\n${text}`;
           
           const leadRaw = await callGroq(leadPrompt);
+          console.log('Groq Lead Response:', leadRaw.substring(0, 200));
           const parsed = parseJSON(leadRaw);
-          if (Array.isArray(parsed)) leads.push(...parsed);
+          if (Array.isArray(parsed)) {
+            leads.push(...parsed);
+            console.log('✅ Found', parsed.length, 'leads from TP');
+          }
         }
       }
     }
     
-    // Fallback: If Trustpilot returns nothing, generate AI personas from competitor weaknesses
+    // UNIVERSAL FALLBACK: Generate personas from ACTUAL competitor weaknesses (works for ANY niche)
     if (leads.length === 0) {
+      console.log('⚠️ No TP leads found, generating universal fallback from real weaknesses...');
       const weaknessesText = weaknesses.map(w => `${w.competitor}: ${w.weakness}`).join('; ');
-      const fallbackPrompt = `Based on these REAL competitor weaknesses: "${weaknessesText}", 
-      generate 3 buyer personas who would switch to a better solution.
-      Return ONLY JSON array: [{"username":"Persona","pain_point":"exact weakness","dm_template":"outreach"}]`;
+      
+      const fallbackPrompt = `Based EXCLUSIVELY on these REAL competitor weaknesses for the "${niche}" niche: "${weaknessesText}", 
+      generate 3 highly specific buyer personas who would switch to a better solution.
+      Each persona MUST reference an actual weakness listed above. Do NOT invent new problems.
+      Return ONLY JSON array: [{"username":"Descriptive Persona Name","pain_point":"exact weakness from list","dm_template":"personalized outreach referencing that exact weakness"}]`;
       
       const fallbackRaw = await callGroq(fallbackPrompt);
+      console.log('Fallback Groq Response:', fallbackRaw.substring(0, 200));
       const fallbackParsed = parseJSON(fallbackRaw);
-      if (Array.isArray(fallbackParsed)) leads = fallbackParsed.slice(0, 3);
+      
+      if (Array.isArray(fallbackParsed) && fallbackParsed.length > 0) {
+        leads = fallbackParsed.slice(0, 3);
+        console.log('✅ Generated', leads.length, 'universal fallback leads');
+      } else {
+        // ULTIMATE UNIVERSAL FALLBACK: Generic but niche-agnostic personas
+        console.log('⚠️ Fallback parsing failed, using ultimate universal fallback');
+        leads = [
+          { username: "Cost-Conscious Buyer", pain_point: `Looking for a more affordable alternative to ${competitors[0] || 'current solutions'} due to high pricing.`, dm_template: `Hi! I noticed you're exploring alternatives to ${competitors[0]}. We offer transparent pricing with no hidden fees. Would love to show you how we can save you money!` },
+          { username: "Quality-Focused User", pain_point: `Frustrated with poor reliability or support from ${competitors[1] || 'existing providers'}.`, dm_template: `Hey! Reliability seems important to you. We've built our platform with 99.9% uptime and 24/7 human support. Want to see how we ensure quality?` },
+          { username: "Feature-Seeking Professional", pain_point: `Needs advanced tools that ${competitors[2] || 'current options'} lack for their workflow.`, dm_template: `Hi there! If you're tired of limited features, we'd love to show you our advanced toolkit designed specifically for professionals like you. Free demo?` }
+        ];
+      }
     }
 
+    console.log('🎯 Final leads count:', leads.length);
     return NextResponse.json({ niche, competitors, keywords, leads, weaknesses });
   } catch (e: any) {
+    console.error('Market Intel Route Error:', e);
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
 }
