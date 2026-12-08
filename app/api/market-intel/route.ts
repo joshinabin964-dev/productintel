@@ -11,7 +11,7 @@ async function scrapeUrl(url: string) {
   } catch (e) { console.error('Scrape Error:', e); return ''; }
 }
 
-// 🔥 Jina Search (Universal search for Trustpilot/Reddit/Quora)
+// 🔥 Jina Search (For Trustpilot/Reddit/Quora)
 async function searchJina(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } });
@@ -71,16 +71,16 @@ export async function GET(request: NextRequest) {
     const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
     if (!onboarding?.product_url) return NextResponse.json({ error: 'No product connected' }, { status: 404 });
 
-    // 1. Identify niche + competitors + search keywords from the user's OWN site
+    // 1. Identify niche + competitors + keywords from the user's OWN site
     const siteContent = await scrapeUrl(onboarding.product_url);
-    const analysisRaw = await callGroq(`Analyze this website content. Return ONLY JSON: {"niche":"3-5 words","competitors":["C1","C2","C3"],"keywords":["word1","word2"]}. keywords = 2-3 simple searchable nouns. Content: ${siteContent || 'generic business'}`);
+    const analysisRaw = await callGroq(`Analyze this website content. Return ONLY JSON: {"niche":"3-5 words","competitors":["C1","C2","C3"],"keywords":["word1","word2"]}. Content: ${siteContent || 'generic business'}`);
     const analysis = parseJSON(analysisRaw) || { niche: 'Business Software', competitors: ['Competitor A','Competitor B'], keywords: ['software','problem'] };
     
     const niche = analysis.niche;
     const competitors = analysis.competitors || [];
     const keywords = (analysis.keywords && analysis.keywords.length ? analysis.keywords : ['business','solution']);
 
-    // 2. Competitor Weaknesses (Universal - works for any competitor type)
+    // 2. Competitor Weaknesses (Using HN - this part works perfectly)
     let weaknesses: any[] = [];
     for (const comp of competitors.slice(0, 3)) {
       const queries = [`${comp} fees OR expensive`, `${comp} scam OR fraud`, `${comp} problem OR hate`, `${comp} alternative`];
@@ -96,7 +96,6 @@ export async function GET(request: NextRequest) {
         const r = parseJSON(raw);
         if (r && r.weakness) weaknesses.push(r);
       } else {
-        // Universal fallback if no HN data
         weaknesses.push({ 
           competitor: comp, 
           weakness: `Users often find ${comp} lacks modern features or has poor customer support.`, 
@@ -105,67 +104,45 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 3. UNIVERSAL LEAD HUNTER: Works for ANY website type
+    // 3. TRUSTPILLO REVIEW MINER: Find real frustrated users
     let leads: any[] = [];
-
-    // Step 1: AI determines best sources for THIS specific niche
-    const strategyRaw = await callGroq(`Based on niche "${niche}" and keywords ${JSON.stringify(keywords)}, pick BEST 2 sources for demand signals. 
-    Return ONLY JSON: {"sources": ["source1", "source2"], "queries": ["query1", "query2"]}. 
-    Sources: "hackernews", "trustpilot", "reddit", "quora". Queries must be natural language.`);
-    const strategy = parseJSON(strategyRaw) || { 
-      sources: ['hackernews', 'reddit'], 
-      queries: [`${keywords[0]} problem`, `${keywords[0]} alternative`] 
-    };
-
-    // Step 2: Search each source dynamically
-    for (const source of strategy.sources.slice(0, 2)) {
-      for (const query of strategy.queries.slice(0, 2)) {
-        if (leads.length >= 3) break;
+    
+    // Search Trustpilot for 1-star reviews of each competitor
+    for (const comp of competitors.slice(0, 2)) {
+      if (leads.length >= 3) break;
+      
+      const tpQuery = `${comp} site:trustpilot.com 1 star OR terrible OR scam OR worst experience`;
+      const tpContent = await searchJina(tpQuery);
+      
+      if (tpContent.length > 200) {
+        // Extract review snippets that look like real complaints
+        const lines = tpContent.split('\n')
+          .filter(l => l.length > 30 && (l.includes('★') || l.toLowerCase().includes('review')))
+          .slice(0, 5);
         
-        let results: any[] = [];
-        
-        if (source === 'hackernews') {
-          results = await hnSearch(query, 'comment', 10);
-        } else if (source === 'trustpilot') {
-          const tpQuery = `${competitors[0] || keywords[0]} site:trustpilot.com 1 star OR terrible`;
-          const tpContent = await searchJina(tpQuery);
-          if (tpContent.length > 100) {
-            const lines = tpContent.split('\n').filter(l => l.includes('★') && l.length > 20).slice(0, 5);
-            results = lines.map((l, i) => ({ author: `TP-User-${i}`, comment_text: l }));
-          }
-        } else if (source === 'reddit') {
-          const redditQuery = `site:reddit.com ${query} OR "${niche}" frustrated`;
-          const redditContent = await searchJina(redditQuery);
-          if (redditContent.length > 100) {
-            const lines = redditContent.split('\n').filter(l => l.includes('u/') && l.length > 30).slice(0, 5);
-            results = lines.map((l, i) => ({ author: l.match(/u\/\w+/)?.[0] || `Reddit-User-${i}`, comment_text: l }));
-          }
-        } else if (source === 'quora') {
-          const quoraQuery = `site:quora.com ${query} OR "how to" ${keywords[0]}`;
-          const quoraContent = await searchJina(quoraQuery);
-          if (quoraContent.length > 100) {
-            const lines = quoraContent.split('\n').filter(l => l.includes('?') && l.length > 20).slice(0, 5);
-            results = lines.map((l, i) => ({ author: `Quora-User-${i}`, comment_text: l }));
-          }
-        }
-
-        if (results.length > 0) {
-          const text = results.map((r: any) => `User: ${r.author} — ${stripHtml(r.comment_text).substring(0, 200)}`).join('\n---\n');
-          const leadPrompt = `Extract up to 3 actionable insights from these signals about "${niche}". 
-          Return ONLY JSON array: [{"username":"${source}-user","pain_point":"real problem","dm_template":"personalized outreach"}]. Signals:\n${text}`;
+        if (lines.length > 0) {
+          const text = lines.map((l, i) => `Review ${i+1}: ${l.trim()}`).join('\n---\n');
+          
+          const leadPrompt = `These are REAL 1-star Trustpilot reviews for "${comp}". 
+          Extract up to 2 distinct user pain points. For each, create a buyer persona.
+          Return ONLY JSON array: [
+            {"username": "Frustrated ${comp} User", "pain_point": "specific complaint from review", "dm_template": "personalized outreach referencing their exact issue"}
+          ]. Reviews:\n${text}`;
           
           const leadRaw = await callGroq(leadPrompt);
           const parsed = parseJSON(leadRaw);
           if (Array.isArray(parsed)) leads.push(...parsed);
         }
       }
-      if (leads.length >= 3) break;
     }
-
-    // Step 3: Final fallback - aggregate market demands if all sources fail
+    
+    // Fallback: If Trustpilot returns nothing, generate AI personas from competitor weaknesses
     if (leads.length === 0) {
-      const fallbackPrompt = `Identify TOP 3 real market demands for "${niche}". 
-      Return ONLY JSON array: [{"username":"Market Signal","pain_point":"unmet need","dm_template":"outreach template"}].`;
+      const weaknessesText = weaknesses.map(w => `${w.competitor}: ${w.weakness}`).join('; ');
+      const fallbackPrompt = `Based on these REAL competitor weaknesses: "${weaknessesText}", 
+      generate 3 buyer personas who would switch to a better solution.
+      Return ONLY JSON array: [{"username":"Persona","pain_point":"exact weakness","dm_template":"outreach"}]`;
+      
       const fallbackRaw = await callGroq(fallbackPrompt);
       const fallbackParsed = parseJSON(fallbackRaw);
       if (Array.isArray(fallbackParsed)) leads = fallbackParsed.slice(0, 3);
