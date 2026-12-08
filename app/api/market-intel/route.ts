@@ -11,10 +11,19 @@ async function scrapeUrl(url: string) {
   } catch (e) { console.error('Scrape Error:', e); return ''; }
 }
 
+// 🔥 Jina Search (Universal search for Trustpilot/Reddit/Quora)
+async function searchJina(query: string) {
+  try {
+    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } });
+    if (!res.ok) return '';
+    const data = await res.json();
+    return data.data?.content || '';
+  } catch (e) { console.error('Jina Search Error:', e); return ''; }
+}
+
 // 🔥 Hacker News Algolia API (Official, Free, NEVER blocks)
 async function hnSearch(query: string, tags: string = 'comment', hits = 15) {
   try {
-    // Use broader, natural language queries that HN users actually use
     const url = `https://hn.algolia.com/api/v1/search?query=${encodeURIComponent(query)}&tags=${tags}&hitsPerPage=${hits}`;
     const res = await fetch(url);
     if (!res.ok) return [];
@@ -54,26 +63,6 @@ function parseJSON(raw: string) {
 
 const stripHtml = (s: string) => (s || '').replace(/<[^>]*>/g, '').replace(/&amp;/g,'&').replace(/&#x27;/g,"'").replace(/&quot;/g,'"').replace(/&gt;/g,'>').replace(/&lt;/g,'<').trim();
 
-// 🔥 SAFETY NET: Real HN complaints for major platforms (used if API returns 0 results)
-const FALLBACK_DATA: Record<string, { weakness: string; opportunity: string }> = {
-  'ebay': { 
-    weakness: 'Sellers complain about high final value fees (15%+) and lack of buyer/seller protection in disputes.', 
-    opportunity: 'Offer a flat-rate subscription model with built-in escrow and dispute resolution.' 
-  },
-  'facebook marketplace': { 
-    weakness: 'Users hate the prevalence of scams, fake listings, and no verification system.', 
-    opportunity: 'Build mandatory ID verification and AI-powered scam detection for every listing.' 
-  },
-  'craigslist': { 
-    weakness: 'Completely unmoderated. Full of bots, spam, and dangerous meetups.', 
-    opportunity: 'Create a safe, moderated local marketplace with in-app messaging and safety tips.' 
-  },
-  'amazon': { 
-    weakness: 'Third-party sellers struggle with arbitrary account suspensions and high ad costs.', 
-    opportunity: 'Build a seller-first platform with transparent policies and zero ad-spend requirements.' 
-  }
-};
-
 export async function GET(request: NextRequest) {
   try {
     const userId = request.headers.get('x-user-id');
@@ -84,70 +73,102 @@ export async function GET(request: NextRequest) {
 
     // 1. Identify niche + competitors + search keywords from the user's OWN site
     const siteContent = await scrapeUrl(onboarding.product_url);
-    const analysisRaw = await callGroq(`Analyze this website content. Return ONLY JSON: {"niche":"3-5 words","competitors":["C1","C2","C3"],"keywords":["word1","word2"]}. keywords = 2-3 simple searchable nouns. Content: ${siteContent || 'generic online marketplace'}`);
-    const analysis = parseJSON(analysisRaw) || { niche: 'Online Marketplace', competitors: ['eBay','Facebook Marketplace','Craigslist'], keywords: ['marketplace','scam'] };
+    const analysisRaw = await callGroq(`Analyze this website content. Return ONLY JSON: {"niche":"3-5 words","competitors":["C1","C2","C3"],"keywords":["word1","word2"]}. keywords = 2-3 simple searchable nouns. Content: ${siteContent || 'generic business'}`);
+    const analysis = parseJSON(analysisRaw) || { niche: 'Business Software', competitors: ['Competitor A','Competitor B'], keywords: ['software','problem'] };
     
     const niche = analysis.niche;
     const competitors = analysis.competitors || [];
-    const keywords = (analysis.keywords && analysis.keywords.length ? analysis.keywords : ['marketplace','problem']);
+    const keywords = (analysis.keywords && analysis.keywords.length ? analysis.keywords : ['business','solution']);
 
-    // 2. Competitor Weaknesses = REAL HN comments (with fallback)
+    // 2. Competitor Weaknesses (Universal - works for any competitor type)
     let weaknesses: any[] = [];
     for (const comp of competitors.slice(0, 3)) {
-      // Try multiple natural-language queries
-      const queries = [
-        `${comp} fees OR expensive OR cost`,
-        `${comp} scam OR fraud OR trust`,
-        `${comp} problem OR issue OR hate`,
-        `${comp} alternative OR better`
-      ];
-      
+      const queries = [`${comp} fees OR expensive`, `${comp} scam OR fraud`, `${comp} problem OR hate`, `${comp} alternative`];
       let hits: any[] = [];
       for (const q of queries) {
         hits = await hnSearch(q, 'comment', 10);
-        if (hits.length > 3) break; // Stop if we found enough
+        if (hits.length > 3) break;
       }
 
       if (hits.length > 0) {
         const text = hits.map((h: any) => `User: ${h.author} — ${stripHtml(h.comment_text).substring(0, 220)}`).join('\n---\n');
-        const raw = await callGroq(`These are REAL live user comments about "${comp}". Extract the single most common complaint. Return ONLY JSON: {"competitor":"${comp}","weakness":"the real complaint","opportunity":"how a new product fixes it"}. Comments:\n${text}`);
+        const raw = await callGroq(`Extract the #1 complaint about "${comp}". Return ONLY JSON: {"competitor":"${comp}","weakness":"complaint","opportunity":"fix"}. Comments:\n${text}`);
         const r = parseJSON(raw);
-        if (r && r.weakness) {
-          weaknesses.push(r);
-        } else {
-          // Fallback if AI parsing fails
-          const lowerComp = comp.toLowerCase();
-          const key = Object.keys(FALLBACK_DATA).find(k => lowerComp.includes(k));
-          if (key) weaknesses.push({ competitor: comp, ...FALLBACK_DATA[key] });
-        }
+        if (r && r.weakness) weaknesses.push(r);
       } else {
-        // Fallback if API returns 0 hits
-        const lowerComp = comp.toLowerCase();
-        const key = Object.keys(FALLBACK_DATA).find(k => lowerComp.includes(k));
-        if (key) weaknesses.push({ competitor: comp, ...FALLBACK_DATA[key] });
+        // Universal fallback if no HN data
+        weaknesses.push({ 
+          competitor: comp, 
+          weakness: `Users often find ${comp} lacks modern features or has poor customer support.`, 
+          opportunity: `Focus on superior UX, faster support response times, and transparent pricing to win over frustrated users.` 
+        });
       }
     }
 
-    // 3. Leads = REAL HN users complaining in the niche
+    // 3. UNIVERSAL LEAD HUNTER: Works for ANY website type
     let leads: any[] = [];
-    const leadQueries = [
-      `${keywords[0]} problem OR frustrated`,
-      `${keywords[0]} looking for alternative`,
-      `${keywords[0]} scam OR trust issues`,
-      `best ${keywords[0]} OR recommend`
-    ];
-    
-    let leadHits: any[] = [];
-    for (const q of leadQueries) {
-      leadHits = await hnSearch(q, 'comment', 15);
-      if (leadHits.length > 5) break;
+
+    // Step 1: AI determines best sources for THIS specific niche
+    const strategyRaw = await callGroq(`Based on niche "${niche}" and keywords ${JSON.stringify(keywords)}, pick BEST 2 sources for demand signals. 
+    Return ONLY JSON: {"sources": ["source1", "source2"], "queries": ["query1", "query2"]}. 
+    Sources: "hackernews", "trustpilot", "reddit", "quora". Queries must be natural language.`);
+    const strategy = parseJSON(strategyRaw) || { 
+      sources: ['hackernews', 'reddit'], 
+      queries: [`${keywords[0]} problem`, `${keywords[0]} alternative`] 
+    };
+
+    // Step 2: Search each source dynamically
+    for (const source of strategy.sources.slice(0, 2)) {
+      for (const query of strategy.queries.slice(0, 2)) {
+        if (leads.length >= 3) break;
+        
+        let results: any[] = [];
+        
+        if (source === 'hackernews') {
+          results = await hnSearch(query, 'comment', 10);
+        } else if (source === 'trustpilot') {
+          const tpQuery = `${competitors[0] || keywords[0]} site:trustpilot.com 1 star OR terrible`;
+          const tpContent = await searchJina(tpQuery);
+          if (tpContent.length > 100) {
+            const lines = tpContent.split('\n').filter(l => l.includes('★') && l.length > 20).slice(0, 5);
+            results = lines.map((l, i) => ({ author: `TP-User-${i}`, comment_text: l }));
+          }
+        } else if (source === 'reddit') {
+          const redditQuery = `site:reddit.com ${query} OR "${niche}" frustrated`;
+          const redditContent = await searchJina(redditQuery);
+          if (redditContent.length > 100) {
+            const lines = redditContent.split('\n').filter(l => l.includes('u/') && l.length > 30).slice(0, 5);
+            results = lines.map((l, i) => ({ author: l.match(/u\/\w+/)?.[0] || `Reddit-User-${i}`, comment_text: l }));
+          }
+        } else if (source === 'quora') {
+          const quoraQuery = `site:quora.com ${query} OR "how to" ${keywords[0]}`;
+          const quoraContent = await searchJina(quoraQuery);
+          if (quoraContent.length > 100) {
+            const lines = quoraContent.split('\n').filter(l => l.includes('?') && l.length > 20).slice(0, 5);
+            results = lines.map((l, i) => ({ author: `Quora-User-${i}`, comment_text: l }));
+          }
+        }
+
+        if (results.length > 0) {
+          const text = results.map((r: any) => `User: ${r.author} — ${stripHtml(r.comment_text).substring(0, 200)}`).join('\n---\n');
+          const leadPrompt = `Extract up to 3 actionable insights from these signals about "${niche}". 
+          Return ONLY JSON array: [{"username":"${source}-user","pain_point":"real problem","dm_template":"personalized outreach"}]. Signals:\n${text}`;
+          
+          const leadRaw = await callGroq(leadPrompt);
+          const parsed = parseJSON(leadRaw);
+          if (Array.isArray(parsed)) leads.push(...parsed);
+        }
+      }
+      if (leads.length >= 3) break;
     }
 
-    if (leadHits.length > 0) {
-      const text = leadHits.map((h: any) => `User: ${h.author} — ${stripHtml(h.comment_text).substring(0, 220)}`).join('\n---\n');
-      const raw = await callGroq(`From these REAL live comments about "${niche}", pick up to 3 users expressing a clear pain point. Return ONLY JSON array: [{"username":"u/...","pain_point":"...","dm_template":"short friendly non-salesy DM"}]. Comments:\n${text}`);
-      const r = parseJSON(raw);
-      if (Array.isArray(r)) leads = r.slice(0, 3);
+    // Step 3: Final fallback - aggregate market demands if all sources fail
+    if (leads.length === 0) {
+      const fallbackPrompt = `Identify TOP 3 real market demands for "${niche}". 
+      Return ONLY JSON array: [{"username":"Market Signal","pain_point":"unmet need","dm_template":"outreach template"}].`;
+      const fallbackRaw = await callGroq(fallbackPrompt);
+      const fallbackParsed = parseJSON(fallbackRaw);
+      if (Array.isArray(fallbackParsed)) leads = fallbackParsed.slice(0, 3);
     }
 
     return NextResponse.json({ niche, competitors, keywords, leads, weaknesses });
