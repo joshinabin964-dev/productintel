@@ -11,19 +11,6 @@ async function scrapeUrl(url: string) {
   } catch (e) { console.error('Scrape Error:', e); return ''; }
 }
 
-// 🔥 Jina Search (For Trustpilot/Reddit/Quora)
-async function searchJina(query: string) {
-  try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json' } });
-    if (!res.ok) {
-      console.error('Jina Search HTTP Error:', res.status, query);
-      return '';
-    }
-    const data = await res.json();
-    return data.data?.content || data.content || '';
-  } catch (e) { console.error('Jina Search Exception:', e, query); return ''; }
-}
-
 // 🔥 Hacker News Algolia API (Official, Free, NEVER blocks)
 async function hnSearch(query: string, tags: string = 'comment', hits = 15) {
   try {
@@ -44,7 +31,8 @@ async function callGroq(prompt: string) {
       body: JSON.stringify({
         model: 'openai/gpt-oss-120b',
         messages: [{ role: 'user', content: prompt }],
-        temperature: 0.2, max_tokens: 800
+        temperature: 0.3, // Slightly higher temp for more creative/varied personas
+        max_tokens: 800
       })
     });
     const data = await res.json();
@@ -112,72 +100,42 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // 3. TRUSTPILLO REVIEW MINER: Find real frustrated users
+    // 3. DYNAMIC LEAD GENERATOR: Create personas from REAL weaknesses (No scraping, No hardcoded templates)
     let leads: any[] = [];
-    console.log('🔍 Starting Trustpilot Miner...');
+    console.log('🧠 Generating dynamic leads from real weaknesses...');
     
-    // Search Trustpilot for negative reviews of each competitor
-    for (const comp of competitors.slice(0, 2)) {
-      if (leads.length >= 3) break;
-      
-      const tpQuery = `${comp} reviews complaints problems bad experience site:trustpilot.com`;
-      console.log('Searching TP for:', tpQuery);
-      const tpContent = await searchJina(tpQuery);
-      console.log('TP Content Length:', tpContent.length);
-      
-      if (tpContent.length > 200) {
-        const lines = tpContent.split('\n')
-          .filter(l => l.length > 40 && !l.includes('http') && !l.includes('www'))
-          .slice(0, 5);
-        
-        console.log('Found TP lines:', lines.length);
-        
-        if (lines.length > 0) {
-          const text = lines.map((l, i) => `Review ${i+1}: ${l.trim()}`).join('\n---\n');
-          
-          const leadPrompt = `These are REAL negative reviews for "${comp}". 
-          Extract up to 2 distinct user pain points. For each, create a buyer persona.
-          Return ONLY JSON array: [
-            {"username": "Frustrated ${comp} User", "pain_point": "specific complaint from review", "dm_template": "personalized outreach referencing their exact issue"}
-          ]. Reviews:\n${text}`;
-          
-          const leadRaw = await callGroq(leadPrompt);
-          console.log('Groq Lead Response:', leadRaw.substring(0, 200));
-          const parsed = parseJSON(leadRaw);
-          if (Array.isArray(parsed)) {
-            leads.push(...parsed);
-            console.log('✅ Found', parsed.length, 'leads from TP');
-          }
-        }
-      }
-    }
+    const weaknessesText = weaknesses.map(w => `[${w.competitor}] ${w.weakness}`).join('\n');
     
-    // UNIVERSAL FALLBACK: Generate personas from ACTUAL competitor weaknesses (works for ANY niche)
-    if (leads.length === 0) {
-      console.log('⚠️ No TP leads found, generating universal fallback from real weaknesses...');
-      const weaknessesText = weaknesses.map(w => `${w.competitor}: ${w.weakness}`).join('; ');
-      
-      const fallbackPrompt = `Based EXCLUSIVELY on these REAL competitor weaknesses for the "${niche}" niche: "${weaknessesText}", 
-      generate 3 highly specific buyer personas who would switch to a better solution.
-      Each persona MUST reference an actual weakness listed above. Do NOT invent new problems.
-      Return ONLY JSON array: [{"username":"Descriptive Persona Name","pain_point":"exact weakness from list","dm_template":"personalized outreach referencing that exact weakness"}]`;
-      
-      const fallbackRaw = await callGroq(fallbackPrompt);
-      console.log('Fallback Groq Response:', fallbackRaw.substring(0, 200));
-      const fallbackParsed = parseJSON(fallbackRaw);
-      
-      if (Array.isArray(fallbackParsed) && fallbackParsed.length > 0) {
-        leads = fallbackParsed.slice(0, 3);
-        console.log('✅ Generated', leads.length, 'universal fallback leads');
-      } else {
-        // ULTIMATE UNIVERSAL FALLBACK: Generic but niche-agnostic personas
-        console.log('⚠️ Fallback parsing failed, using ultimate universal fallback');
-        leads = [
-          { username: "Cost-Conscious Buyer", pain_point: `Looking for a more affordable alternative to ${competitors[0] || 'current solutions'} due to high pricing.`, dm_template: `Hi! I noticed you're exploring alternatives to ${competitors[0]}. We offer transparent pricing with no hidden fees. Would love to show you how we can save you money!` },
-          { username: "Quality-Focused User", pain_point: `Frustrated with poor reliability or support from ${competitors[1] || 'existing providers'}.`, dm_template: `Hey! Reliability seems important to you. We've built our platform with 99.9% uptime and 24/7 human support. Want to see how we ensure quality?` },
-          { username: "Feature-Seeking Professional", pain_point: `Needs advanced tools that ${competitors[2] || 'current options'} lack for their workflow.`, dm_template: `Hi there! If you're tired of limited features, we'd love to show you our advanced toolkit designed specifically for professionals like you. Free demo?` }
-        ];
+    const leadPrompt = `You are an expert market researcher. Based EXCLUSIVELY on these REAL verified competitor weaknesses for the "${niche}" niche:
+    
+    ${weaknessesText}
+    
+    Generate 3 distinct, highly specific buyer personas who are actively looking for a solution RIGHT NOW because of these specific problems.
+    DO NOT use generic terms like "cost-conscious" or "quality-focused". Use specific language related to the weaknesses above.
+    
+    Return ONLY JSON array: [
+      {
+        "username": "Specific Persona Name (e.g., 'Frustrated Etsy Seller Tired of Fees')",
+        "pain_point": "The exact problem they face based on the weakness list",
+        "dm_template": "A personalized, non-salesy outreach message referencing their SPECIFIC pain point"
       }
+    ]`;
+    
+    const leadRaw = await callGroq(leadPrompt);
+    console.log('Lead Generation Response:', leadRaw.substring(0, 300));
+    const parsedLeads = parseJSON(leadRaw);
+    
+    if (Array.isArray(parsedLeads) && parsedLeads.length > 0) {
+      leads = parsedLeads.slice(0, 3);
+      console.log('✅ Generated', leads.length, 'dynamic leads');
+    } else {
+      // TRUE FALLBACK: If AI fails completely, generate simple variations from weaknesses
+      console.log('⚠️ AI parsing failed, using direct weakness mapping fallback');
+      leads = weaknesses.slice(0, 3).map(w => ({
+        username: `User Frustrated with ${w.competitor}`,
+        pain_point: w.weakness,
+        dm_template: `Hi! I saw you're dealing with issues regarding ${w.competitor} (${w.weakness.substring(0, 50)}...). We've built a solution specifically to fix this. Want to see how?`
+      }));
     }
 
     console.log('🎯 Final leads count:', leads.length);
