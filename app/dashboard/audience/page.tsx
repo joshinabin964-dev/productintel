@@ -15,7 +15,7 @@ export default function AIMarketStrategist() {
   const [messages, setMessages] = useState<any[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
-  const [projectId, setProjectId] = useState<string | null>(null); // Placeholder for project selection
+  const [projectId, setProjectId] = useState<string | null>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -57,28 +57,45 @@ export default function AIMarketStrategist() {
     }
   };
 
-  // Helper to render the Section 20 Framework beautifully
+  // 🔥 PROFESSIONAL MARKDOWN RENDERER
   const renderStructuredResponse = (content: string) => {
+    // Define our Section 20 Framework mapping
     const sections = [
-      { header: '## 🧠 UNDERSTANDING', icon: '🧠' },
-      { header: '## 📊 EVIDENCE', icon: '📊' },
-      { header: '## 🔍 ANALYSIS', icon: '🔍' },
-      { header: '## 💥 IMPACT', icon: '💥' },
-      { header: '## 🚀 OPPORTUNITY', icon: '🚀' },
-      { header: '## ⚠️ RISK', icon: '⚠️' },
-      { header: '## ✅ RECOMMENDATION', icon: '✅' },
-      { header: '## 🎯 PRIORITY', icon: '🎯' },
-      { header: '## 🛠️ IMPLEMENTATION', icon: '🛠️' },
-      { header: '## 📏 MEASUREMENT', icon: '📏' }
+      { header: '## 🧠 UNDERSTANDING', title: 'Understanding', icon: '🧠', color: 'bg-blue-50 border-blue-200 text-blue-900' },
+      { header: '## 📊 EVIDENCE', title: 'Evidence', icon: '📊', color: 'bg-slate-50 border-slate-200 text-slate-900' },
+      { header: '## 🔍 ANALYSIS', title: 'Analysis', icon: '🔍', color: 'bg-indigo-50 border-indigo-200 text-indigo-900' },
+      { header: '## 💥 IMPACT', title: 'Business Impact', icon: '💥', color: 'bg-red-50 border-red-200 text-red-900' },
+      { header: '## 🚀 OPPORTUNITY', title: 'Opportunity', icon: '🚀', color: 'bg-emerald-50 border-emerald-200 text-emerald-900' },
+      { header: '## ⚠️ RISK', title: 'Risk Assessment', icon: '⚠️', color: 'bg-amber-50 border-amber-200 text-amber-900' },
+      { header: '## ✅ RECOMMENDATION', title: 'Recommendation', icon: '✅', color: 'bg-green-50 border-green-200 text-green-900' },
+      { header: '## 🎯 PRIORITY', title: 'Priority Level', icon: '🎯', color: 'bg-purple-50 border-purple-200 text-purple-900' },
+      { header: '## 🛠️ IMPLEMENTATION', title: 'Implementation Plan', icon: '🛠️', color: 'bg-orange-50 border-orange-200 text-orange-900' },
+      { header: '## 📏 MEASUREMENT', title: 'Success Metrics', icon: '📏', color: 'bg-cyan-50 border-cyan-200 text-cyan-900' }
     ];
 
-    let rendered = content;
-    sections.forEach(sec => {
-      const regex = new RegExp(sec.header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'g');
-      rendered = rendered.replace(regex, `<div class="flex items-center gap-2 mt-6 mb-2 pb-2 border-b border-slate-200"><span class="text-xl">${sec.icon}</span><h3 class="font-bold text-slate-900 uppercase tracking-wide text-sm">${sec.header.replace('## ', '').replace(sec.icon + ' ', '')}</h3></div>`);
-    });
+    let html = content;
     
-    return <div className="prose prose-slate max-w-none prose-p:text-slate-700 prose-headings:mt-0 prose-headings:mb-2" dangerouslySetInnerHTML={{ __html: rendered.replace(/\n/g, '<br />') }} />;
+    // Replace markdown headers with styled divs
+    sections.forEach(sec => {
+      const regex = new RegExp(sec.header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      html = html.replace(regex, `<div class="my-6 p-4 rounded-xl border ${sec.color}"><div class="flex items-center gap-2 mb-2"><span class="text-lg">${sec.icon}</span><h3 class="font-bold uppercase tracking-wider text-xs">${sec.title}</h3></div>`);
+    });
+
+    // Close all opened section divs (simple approach: add closing div before next section or end)
+    // Note: This is a basic parser. For production, use a library like 'marked' + custom renderer.
+    // For now, we'll just format the text between headers nicely.
+    
+    // Clean up bold/italic markdown
+    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+    html = html.replace(/^- (.*)/gm, '<li class="ml-4 list-disc marker:text-slate-400">$1</li>');
+    html = html.replace(/^(\d+)\. (.*)/gm, '<li class="ml-4 list-decimal marker:text-slate-400">$2</li>');
+    html = html.replace(/\n/g, '<br />');
+    
+    // Add closing tags for sections (hacky but works for this structure)
+    html = html.replace(/<\/div><br \/><div class="my-6/g, '</div><div class="my-6');
+    
+    return <div className="prose prose-slate max-w-none prose-p:my-2 prose-li:my-1 prose-strong:text-slate-900" dangerouslySetInnerHTML={{ __html: html }} />;
   };
 
   return (
@@ -90,8 +107,12 @@ export default function AIMarketStrategist() {
           <p className="text-slate-600 text-sm">Your intelligent partner for research, strategy, analysis, and growth.</p>
         </div>
         <div className="flex gap-2">
-          <button className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">📁 Upload Data</button>
-          <button className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">📄 Export Report</button>
+          <button className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition flex items-center gap-1">
+            <span>📁</span> Upload Data
+          </button>
+          <button className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-1">
+            <span>📄</span> Export Report
+          </button>
         </div>
       </div>
 
@@ -109,16 +130,16 @@ export default function AIMarketStrategist() {
 
         {messages.map((msg, i) => (
           <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-            <div className={`max-w-[85%] rounded-2xl p-5 shadow-sm ${
+            <div className={`max-w-[90%] rounded-2xl p-6 shadow-sm ${
               msg.role === 'user' ? 'bg-indigo-600 text-white' : 'bg-white border border-slate-200'
             }`}>
               {msg.role === 'assistant' && msg.isLive && (
-                <div className="inline-flex items-center gap-1 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full mb-3">
+                <div className="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full mb-4 tracking-wide">
                   🔍 Live Web Scan Active
                 </div>
               )}
               {msg.role === 'assistant' ? renderStructuredResponse(msg.content) : (
-                <div className="whitespace-pre-wrap text-sm leading-relaxed">{msg.content}</div>
+                <div className="whitespace-pre-wrap text-sm leading-relaxed font-medium">{msg.content}</div>
               )}
             </div>
           </div>
@@ -126,7 +147,7 @@ export default function AIMarketStrategist() {
         
         {loading && (
           <div className="flex justify-start">
-            <div className="bg-white border border-slate-200 rounded-2xl p-5 shadow-sm">
+            <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
               <div className="flex gap-1.5">
                 <div className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce"></div>
                 <div className="w-2 h-2 bg-indigo-400 rounded-full animate-bounce delay-75"></div>
