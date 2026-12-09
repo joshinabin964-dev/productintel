@@ -1,6 +1,8 @@
 'use client';
 import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 
 const SUGGESTED_ACTIONS = [
   "Analyze my market size and opportunities",
@@ -36,7 +38,6 @@ export default function AIMarketStrategist() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
 
-  // Load sessions on mount
   useEffect(() => {
     loadSessions();
   }, []);
@@ -98,7 +99,6 @@ export default function AIMarketStrategist() {
         }]);
         setSessionId(data.sessionId);
         
-        // Refresh session list to show updated title
         if (!sessionId) loadSessions();
       } else {
         setMessages(prev => [...prev, { role: 'assistant', content: `⚠️ Error: ${data.error}` }]);
@@ -110,49 +110,77 @@ export default function AIMarketStrategist() {
     }
   };
 
-  // 🔥 CLEAN PROFESSIONAL RENDERER
-  const renderStructuredResponse = (content: string) => {
-    const sections = [
-      { header: '## 🧠 UNDERSTANDING', title: 'Understanding', icon: '🧠' },
-      { header: '## 📊 EVIDENCE', title: 'Evidence', icon: '📊' },
-      { header: '## 🔍 ANALYSIS', title: 'Analysis', icon: '🔍' },
-      { header: '## 💥 IMPACT', title: 'Business Impact', icon: '💥' },
-      { header: '## 🚀 OPPORTUNITY', title: 'Opportunity', icon: '🚀' },
-      { header: '## ⚠️ RISK', title: 'Risk Assessment', icon: '⚠️' },
-      { header: '## ✅ RECOMMENDATION', title: 'Recommendation', icon: '✅' },
-      { header: '## 🎯 PRIORITY', title: 'Priority Level', icon: '🎯' },
-      { header: '## 🛠️ IMPLEMENTATION', title: 'Implementation Plan', icon: '🛠️' },
-      { header: '## 📏 MEASUREMENT', title: 'Success Metrics', icon: '📏' }
-    ];
-
-    let html = content;
-    
-    // Replace section headers with clean divs
-    sections.forEach(sec => {
-      const regex = new RegExp(sec.header.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
-      html = html.replace(regex, `<div class="mb-6 last:mb-0"><div class="flex items-center gap-2 mb-3 pb-2 border-b border-slate-100"><span class="text-lg">${sec.icon}</span><h4 class="font-bold text-slate-800 uppercase tracking-wide text-xs">${sec.title}</h4></div><div class="pl-1">`);
-    });
-
-    // Close section divs
-    html = html.replace(/<\/div><br \/><div class="mb-6/g, '</div></div><div class="mb-6');
-    
-    // Format markdown
-    html = html.replace(/\*\*(.*?)\*\*/g, '<strong class="text-slate-900 font-semibold">$1</strong>');
-    html = html.replace(/\*(.*?)\*/g, '<em class="text-slate-600">$1</em>');
-    html = html.replace(/^- (.*)/gm, '<li class="ml-4 list-disc marker:text-indigo-500 text-slate-700 mb-1">$1</li>');
-    html = html.replace(/^(\d+)\. (.*)/gm, '<li class="ml-4 list-decimal marker:text-indigo-500 text-slate-700 mb-1">$2</li>');
-    html = html.replace(/\n/g, '<br />');
-    
-    // Add closing tags for open sections
-    const openCount = (html.match(/class="mb-6/g) || []).length;
-    html += '</div></div>'.repeat(openCount);
-    
-    return <div className="text-sm leading-relaxed text-slate-700 space-y-2" dangerouslySetInnerHTML={{ __html: html }} />;
+  // 🔥 CUSTOM MARKDOWN COMPONENTS FOR CLEAN UI
+  const markdownComponents = {
+    // Style the Section 20 Headers (## 🧠 UNDERSTANDING)
+    h2: ({ children }: { children: React.ReactNode }) => {
+      const text = String(children);
+      const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌';
+      const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase();
+      
+      return (
+        <div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100">
+          <span className="text-lg">{icon}</span>
+          <h4 className="font-bold text-slate-800 uppercase tracking-wide text-xs">{title}</h4>
+        </div>
+      );
+    },
+    // Style Tables
+    table: ({ children }: { children: React.ReactNode }) => (
+      <div className="overflow-x-auto my-4 border border-slate-200 rounded-lg">
+        <table className="min-w-full divide-y divide-slate-200 text-sm">{children}</table>
+      </div>
+    ),
+    thead: ({ children }: { children: React.ReactNode }) => (
+      <thead className="bg-slate-50">{children}</thead>
+    ),
+    th: ({ children }: { children: React.ReactNode }) => (
+      <th className="px-4 py-2 text-left font-semibold text-slate-700">{children}</th>
+    ),
+    td: ({ children }: { children: React.ReactNode }) => (
+      <td className="px-4 py-2 text-slate-600 border-t border-slate-100">{children}</td>
+    ),
+    // Style Lists
+    ul: ({ children }: { children: React.ReactNode }) => (
+      <ul className="list-disc ml-5 space-y-1 my-3 text-slate-700">{children}</ul>
+    ),
+    ol: ({ children }: { children: React.ReactNode }) => (
+      <ol className="list-decimal ml-5 space-y-1 my-3 text-slate-700">{children}</ol>
+    ),
+    li: ({ children }: { children: React.ReactNode }) => (
+      <li className="pl-1 text-slate-700">{children}</li>
+    ),
+    // Style Text
+    p: ({ children }: { children: React.ReactNode }) => (
+      <p className="mb-3 text-slate-700 leading-relaxed">{children}</p>
+    ),
+    strong: ({ children }: { children: React.ReactNode }) => (
+      <strong className="font-semibold text-slate-900">{children}</strong>
+    ),
+    em: ({ children }: { children: React.ReactNode }) => (
+      <em className="text-slate-600 italic">{children}</em>
+    ),
+    // Style Code Blocks
+    code: ({ className, children, ...props }: any) => {
+      const isInline = !className;
+      if (isInline) {
+        return <code className="bg-slate-100 text-indigo-600 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>;
+      }
+      return (
+        <pre className="bg-slate-900 text-slate-100 p-4 rounded-lg overflow-x-auto my-4 text-sm font-mono">
+          <code {...props}>{children}</code>
+        </pre>
+      );
+    },
+    blockquote: ({ children }: { children: React.ReactNode }) => (
+      <blockquote className="border-l-4 border-indigo-200 pl-4 italic text-slate-600 my-4">{children}</blockquote>
+    ),
+    hr: () => <hr className="my-6 border-slate-200" />
   };
 
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white">
-      {/* Sidebar - Matches Dashboard Style */}
+      {/* Sidebar */}
       <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
         <div className="p-4 border-b border-slate-200 bg-white">
           <button onClick={startNewSession} className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm">
@@ -185,9 +213,7 @@ export default function AIMarketStrategist() {
         {/* Header */}
         <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
           <div className="flex items-center gap-3">
-            <h1 className="text-lg font-bold text-slate-900">
-              Market, Business & Website Intelligence AI
-            </h1>
+            <h1 className="text-lg font-bold text-slate-900">Market, Business & Website Intelligence AI</h1>
           </div>
           <div className="flex gap-2">
             <button className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition flex items-center gap-2">
@@ -224,7 +250,13 @@ export default function AIMarketStrategist() {
                     Live Web Scan Active
                   </div>
                 )}
-                {msg.role === 'assistant' ? renderStructuredResponse(msg.content) : (
+                {msg.role === 'assistant' ? (
+                  <div className="prose prose-slate max-w-none prose-sm">
+                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                      {msg.content}
+                    </ReactMarkdown>
+                  </div>
+                ) : (
                   <div className="whitespace-pre-wrap text-sm sm:text-base leading-relaxed font-medium">{msg.content}</div>
                 )}
               </div>
