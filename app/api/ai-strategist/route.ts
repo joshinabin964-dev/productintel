@@ -6,25 +6,23 @@ async function scrapeUrl(url: string) {
   try {
     const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
     console.log('🕸️ Scraping:', cleanUrl);
-    
-    const res = await fetch(`https://r.jina.ai/${cleanUrl}`, { 
-      headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } 
+    const res = await fetch(`https://r.jina.ai/${cleanUrl}`, {
+      headers: { 'Accept': 'text/plain', 'X-Timeout': '10' }
     });
-    
     if (!res.ok) return null;
     const text = await res.text();
-    return (text && text.length > 50) ? text.substring(0, 4000) : null;
-  } catch (e) { 
-    console.error('Scrape Error:', e); 
-    return null; 
+    return (text && text.length > 50) ? text.substring(0, 3000) : null;
+  } catch (e) {
+    console.error('Scrape Error:', e);
+    return null;
   }
 }
 
 // 🔥 Jina Search (Live Web Scan)
 async function jinaSearch(query: string) {
   try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { 
-      headers: { 'Accept': 'application/json' } 
+    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
+      headers: { 'Accept': 'application/json' }
     });
     if (!res.ok) return '';
     const data = await res.json();
@@ -37,23 +35,18 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
-      headers: { 
-        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 
-        'Content-Type': 'application/json' 
+      headers: {
+        'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+        'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ 
-        model, 
-        messages, 
-        temperature: 0.3, 
-        max_tokens: 2000 // Increased for file analysis
-      })
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 2000 })
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
     return data.choices?.[0]?.message?.content || '';
-  } catch (e) { 
+  } catch (e) {
     console.error('Groq Fetch Error:', e);
-    return '⚠️ Network error.'; 
+    return '⚠️ Network error.';
   }
 }
 
@@ -72,7 +65,6 @@ export async function GET(request: NextRequest) {
         .select('*')
         .eq('session_id', sessionId)
         .order('created_at', { ascending: true });
-      
       if (error) throw error;
       return NextResponse.json({ messages });
     }
@@ -83,10 +75,8 @@ export async function GET(request: NextRequest) {
       .eq('user_id', userId)
       .order('updated_at', { ascending: false })
       .limit(20);
-    
     if (error) throw error;
     return NextResponse.json({ sessions });
-
   } catch (e: any) {
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
@@ -101,89 +91,91 @@ export async function POST(request: NextRequest) {
     const { message, history, sessionId, fileContent, fileName } = await request.json();
     if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
 
-    // 1. LOAD CONTEXT
-    let projectContext = "No active business project.";
+    // 1. LOAD CONNECTED URL
     let connectedUrl = "";
-    
     const { data: onboarding } = await supabaseAdmin
       .from('onboarding')
       .select('product_url')
       .eq('user_id', userId)
       .single();
-      
-    if (onboarding?.product_url) {
-      projectContext = `CONNECTED PRODUCT: ${onboarding.product_url}`;
-      connectedUrl = onboarding.product_url;
-    }
+    if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
     // 2. INTENT CLASSIFICATION
     const routerPrompt = `Classify intent: MARKET_RESEARCH, COMPETITOR_ANALYSIS, WEBSITE_AUDIT, LIVE_SEARCH, DATA_ANALYSIS, GENERAL_BUSINESS.
     Query: "${message}"
-    Context: ${projectContext}
     ${fileName ? `User uploaded a file: ${fileName}` : ''}
     Reply ONLY keyword.`;
-    
-    const intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
+    // ✅ FIX: was 'const' which caused the build crash
+    let intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
     console.log('🧭 INTENT:', intent);
 
-    // 3. EXECUTE TOOL
+    // 3. 🔥 DEEP CONTEXT (cached 24h so chat stays fast but always specific)
+    let intelData: any = null;
+    let siteContent: string | null = null;
+
+    const { data: cache } = await supabaseAdmin
+      .from('market_intel_cache')
+      .select('*')
+      .eq('user_id', userId)
+      .single();
+
+    const isStale = !cache || (Date.now() - new Date(cache.updated_at).getTime() > 24 * 60 * 60 * 1000);
+
+    if (!isStale) {
+      intelData = { niche: cache.niche, competitors: cache.competitors, weaknesses: cache.weaknesses };
+      siteContent = cache.site_content;
+    } else if (connectedUrl) {
+      // Refresh in parallel (slow, but only once/day)
+      const [intel, site] = await Promise.all([
+        fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } })
+          .then(r => r.ok ? r.json() : null).catch(() => null),
+        scrapeUrl(connectedUrl).catch(() => null)
+      ]);
+      intelData = intel;
+      siteContent = site;
+      await supabaseAdmin.from('market_intel_cache').upsert({
+        user_id: userId,
+        niche: intel?.niche || null,
+        competitors: intel?.competitors || [],
+        weaknesses: intel?.weaknesses || [],
+        site_content: site || null,
+        updated_at: new Date().toISOString()
+      });
+    }
+
+    let deepContext = `--- USER'S BUSINESS CONTEXT (ALWAYS USE THIS) ---\n`;
+    if (intelData?.niche) deepContext += `NICHE: ${intelData.niche}\n`;
+    if (intelData?.competitors?.length) deepContext += `COMPETITORS: ${intelData.competitors.join(', ')}\n`;
+    if (intelData?.weaknesses?.length) deepContext += `COMPETITOR WEAKNESSES: ${JSON.stringify(intelData.weaknesses)}\n`;
+    if (siteContent) deepContext += `WEBSITE CONTENT:\n${siteContent}\n`;
+    if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
+    deepContext += `--------------------------------------------------`;
+
+    // 4. EXECUTE SPECIFIC TOOL
     let toolData = "";
     let usedLiveScan = false;
-    let scanError = "";
 
-    // Handle File Upload Data
     if (fileContent && fileName) {
       toolData = `UPLOADED FILE DATA (${fileName}):\n${fileContent.substring(0, 15000)}`;
-      intent = 'DATA_ANALYSIS'; // Force data analysis intent if file is present
-    }
-    else if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
+      intent = 'DATA_ANALYSIS';
+    } else if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
       const searchQuery = await callGroq([{ role: 'user', content: `Generate search query for: "${message}". Return ONLY query.` }]);
       toolData = await jinaSearch(searchQuery);
       usedLiveScan = true;
-    } 
-    else if (intent === 'COMPETITOR_ANALYSIS') {
-      const intelRes = await fetch(`${request.nextUrl.origin}/api/market-intel`, { 
-        headers: { 'x-user-id': userId } 
-      });
-      if (intelRes.ok) {
-        const intel = await intelRes.json();
-        toolData = `MARKET INTEL:\nNiche: ${intel.niche}\nCompetitors: ${intel.competitors?.join(', ')}\nWeaknesses: ${JSON.stringify(intel.weaknesses)}`;
-      }
     }
-    else if (intent === 'WEBSITE_AUDIT') {
-      if (!connectedUrl) {
-        scanError = "No website URL found. Please connect a product first.";
-      } else {
-        const siteContent = await scrapeUrl(connectedUrl);
-        if (siteContent) {
-          toolData = `WEBSITE CONTENT (${connectedUrl}):\n${siteContent}`;
-          usedLiveScan = true;
-        } else {
-          scanError = `Could not read ${connectedUrl}. It may be blocked or require login.`;
-        }
-      }
-    }
+    // COMPETITOR_ANALYSIS / WEBSITE_AUDIT now served by deepContext (no extra fetch)
 
-    if (scanError) {
-      return NextResponse.json({ 
-        response: `## ⚠️ SCAN FAILED\n\n${scanError}\n\n## 💡 NEXT STEPS\n\n1. Check if URL is public.\n2. Try a general business question.`,
-        usedLiveScan: false, 
-        intent, 
-        sessionId 
-      });
-    }
-
-    // 4. SANITIZE HISTORY & BUILD PROMPT
+    // 5. SANITIZE HISTORY & BUILD PROMPT
     const cleanHistory = (history || []).slice(-6).map((msg: any) => ({
       role: msg.role === 'user' ? 'user' : 'assistant',
       content: msg.content || ''
     }));
 
-    const systemPrompt = `You are ProductIntel AI Strategist. Use Section 20 Framework for ALL responses.
-    
-    MANDATORY HEADERS:
+    const systemPrompt = `You are ProductIntel AI Strategist, an expert business consultant.
+
+    MANDATORY RESPONSE FRAMEWORK (Section 20) — use these headers where relevant:
     ## 🧠 UNDERSTANDING
-    ## 📊 EVIDENCE  
+    ## 📊 EVIDENCE
     ## 🔍 ANALYSIS
     ## 💥 IMPACT
     ## 🚀 OPPORTUNITY
@@ -192,14 +184,17 @@ export async function POST(request: NextRequest) {
     ## 🎯 PRIORITY
     ## 🛠️ IMPLEMENTATION
     ## 📏 MEASUREMENT
-    
-    RULES:
-    - Reference SPECIFIC elements from TOOL DATA or UPLOADED FILE DATA.
-    - If analyzing a file, look for patterns, anomalies, and key metrics.
-    - If TOOL DATA is empty, state it in EVIDENCE.
-    
-    CONTEXT: ${projectContext}
-    TOOL DATA: ${toolData.substring(0, 3500) || 'NO TOOL DATA AVAILABLE'}`;
+
+    CRITICAL RULES:
+    1. ALWAYS tailor advice to the USER'S BUSINESS CONTEXT below. Never give generic textbook answers.
+    2. Reference SPECIFIC competitors, weaknesses, or website elements from the context.
+    3. If analyzing an uploaded file, look for patterns, anomalies, and key metrics.
+    4. If a header isn't relevant to a simple question, you may omit it — but still be specific.
+
+    ${deepContext}
+
+    TOOL DATA (specific to this query):
+    ${toolData.substring(0, 3500) || 'None'}`;
 
     const finalMessages = [
       { role: 'system', content: systemPrompt },
@@ -209,32 +204,23 @@ export async function POST(request: NextRequest) {
 
     const response = await callGroq(finalMessages);
 
-    // 5. PERSIST TO DATABASE
+    // 6. PERSIST TO DATABASE
     let currentSessionId = sessionId;
-    
     if (!currentSessionId) {
       const { data: newSession, error: sessionError } = await supabaseAdmin
         .from('chat_sessions')
         .insert({ user_id: userId, title: message.substring(0, 50) })
-        .select()
-        .single();
-      
+        .select().single();
       if (sessionError) throw sessionError;
       currentSessionId = newSession.id;
     }
 
-    // Save user message (include file name in content for history view)
     const userMessageContent = fileName ? `[Uploaded: ${fileName}]\n${message}` : message;
     await supabaseAdmin.from('chat_messages').insert({
-      session_id: currentSessionId,
-      role: 'user',
-      content: userMessageContent
+      session_id: currentSessionId, role: 'user', content: userMessageContent
     });
-
     await supabaseAdmin.from('chat_messages').insert({
-      session_id: currentSessionId,
-      role: 'assistant',
-      content: response,
+      session_id: currentSessionId, role: 'assistant', content: response,
       metadata: { isLive: usedLiveScan, intent, fileName: fileName || null }
     });
 
@@ -242,24 +228,13 @@ export async function POST(request: NextRequest) {
       const titlePrompt = `Generate a concise 3-5 word title for this business analysis conversation based on: "${message}". Return ONLY the title.`;
       const generatedTitle = await callGroq([{ role: 'user', content: titlePrompt }]);
       if (generatedTitle && generatedTitle.length < 60) {
-        await supabaseAdmin.from('chat_sessions')
-          .update({ title: generatedTitle.trim() })
-          .eq('id', currentSessionId);
+        await supabaseAdmin.from('chat_sessions').update({ title: generatedTitle.trim() }).eq('id', currentSessionId);
       }
     }
 
-    return NextResponse.json({ 
-      response, 
-      usedLiveScan, 
-      intent, 
-      sessionId: currentSessionId 
-    });
-
+    return NextResponse.json({ response, usedLiveScan, intent, sessionId: currentSessionId });
   } catch (e: any) {
     console.error('CRITICAL ERROR:', e);
-    return NextResponse.json({ 
-      response: `## ⚠️ SYSTEM ERROR\n\n${e.message}`,
-      usedLiveScan: false 
-    }, { status: 500 });
+    return NextResponse.json({ response: `## ⚠️ SYSTEM ERROR\n\n${e.message}`, usedLiveScan: false }, { status: 500 });
   }
 }
