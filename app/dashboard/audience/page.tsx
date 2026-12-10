@@ -1,4 +1,4 @@
-'use client';
+c'use client';
 import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 import ReactMarkdown from 'react-markdown';
@@ -17,7 +17,7 @@ interface Message {
   id?: string;
   role: 'user' | 'assistant';
   content: string;
-  metadata?: { isLive?: boolean; intent?: string };
+  metadata?: { isLive?: boolean; intent?: string; fileName?: string };
 }
 
 interface Session {
@@ -32,6 +32,8 @@ export default function AIMarketStrategist() {
   const [loading, setLoading] = useState(false);
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
+  const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -71,13 +73,48 @@ export default function AIMarketStrategist() {
     setMessages([]);
     setSessionId(null);
     setInput('');
+    setAttachedFile(null);
+  };
+
+  // 🔥 FILE UPLOAD HANDLER
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    // Limit to text-based files for now (CSV, TXT, JSON, MD)
+    const allowedTypes = ['text/csv', 'text/plain', 'application/json', 'text/markdown'];
+    if (!allowedTypes.includes(file.type) && !file.name.endsWith('.csv') && !file.name.endsWith('.txt')) {
+      alert('Please upload a CSV, TXT, or JSON file.');
+      return;
+    }
+
+    if (file.size > 1024 * 1024) { // 1MB limit
+      alert('File is too large. Please upload a file smaller than 1MB.');
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setAttachedFile({
+        name: file.name,
+        content: event.target?.result as string
+      });
+    };
+    reader.readAsText(file);
+    
+    // Reset input so same file can be selected again if needed
+    if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
   const sendMessage = async (text?: string) => {
     const msgText = text || input;
     if (!msgText.trim() || loading) return;
     
-    const userMsg: Message = { role: 'user', content: msgText };
+    const userMsg: Message = { 
+      role: 'user', 
+      content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText,
+      metadata: { fileName: attachedFile?.name }
+    };
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setLoading(true);
@@ -87,7 +124,13 @@ export default function AIMarketStrategist() {
       const res = await fetch('/api/ai-strategist', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'x-user-id': user!.id },
-        body: JSON.stringify({ message: msgText, history: messages, sessionId })
+        body: JSON.stringify({ 
+          message: msgText, 
+          history: messages, 
+          sessionId,
+          fileContent: attachedFile?.content,
+          fileName: attachedFile?.name
+        })
       });
       const data = await res.json();
       
@@ -98,6 +141,7 @@ export default function AIMarketStrategist() {
           metadata: { isLive: data.usedLiveScan, intent: data.intent }
         }]);
         setSessionId(data.sessionId);
+        setAttachedFile(null); // Clear file after sending
         
         if (!sessionId) loadSessions();
       } else {
@@ -110,9 +154,8 @@ export default function AIMarketStrategist() {
     }
   };
 
-  // 🔥 CUSTOM MARKDOWN COMPONENTS FOR CLEAN UI
+  // 🔥 CUSTOM MARKDOWN COMPONENTS
   const markdownComponents = {
-    // Style the Section 20 Headers (## 🧠 UNDERSTANDING)
     h2: ({ children }: { children: React.ReactNode }) => {
       const text = String(children);
       const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌';
@@ -125,61 +168,44 @@ export default function AIMarketStrategist() {
         </div>
       );
     },
-    // Style Tables
     table: ({ children }: { children: React.ReactNode }) => (
       <div className="overflow-x-auto my-4 border border-slate-200 rounded-lg">
         <table className="min-w-full divide-y divide-slate-200 text-sm">{children}</table>
       </div>
     ),
-    thead: ({ children }: { children: React.ReactNode }) => (
-      <thead className="bg-slate-50">{children}</thead>
-    ),
-    th: ({ children }: { children: React.ReactNode }) => (
-      <th className="px-4 py-2 text-left font-semibold text-slate-700">{children}</th>
-    ),
-    td: ({ children }: { children: React.ReactNode }) => (
-      <td className="px-4 py-2 text-slate-600 border-t border-slate-100">{children}</td>
-    ),
-    // Style Lists
-    ul: ({ children }: { children: React.ReactNode }) => (
-      <ul className="list-disc ml-5 space-y-1 my-3 text-slate-700">{children}</ul>
-    ),
-    ol: ({ children }: { children: React.ReactNode }) => (
-      <ol className="list-decimal ml-5 space-y-1 my-3 text-slate-700">{children}</ol>
-    ),
-    li: ({ children }: { children: React.ReactNode }) => (
-      <li className="pl-1 text-slate-700">{children}</li>
-    ),
-    // Style Text
-    p: ({ children }: { children: React.ReactNode }) => (
-      <p className="mb-3 text-slate-700 leading-relaxed">{children}</p>
-    ),
-    strong: ({ children }: { children: React.ReactNode }) => (
-      <strong className="font-semibold text-slate-900">{children}</strong>
-    ),
-    em: ({ children }: { children: React.ReactNode }) => (
-      <em className="text-slate-600 italic">{children}</em>
-    ),
-    // Style Code Blocks
+    thead: ({ children }: { children: React.ReactNode }) => <thead className="bg-slate-50">{children}</thead>,
+    th: ({ children }: { children: React.ReactNode }) => <th className="px-4 py-2 text-left font-semibold text-slate-700">{children}</th>,
+    td: ({ children }: { children: React.ReactNode }) => <td className="px-4 py-2 text-slate-600 border-t border-slate-100">{children}</td>,
+    ul: ({ children }: { children: React.ReactNode }) => <ul className="list-disc ml-5 space-y-1 my-3 text-slate-700">{children}</ul>,
+    ol: ({ children }: { children: React.ReactNode }) => <ol className="list-decimal ml-5 space-y-1 my-3 text-slate-700">{children}</ol>,
+    li: ({ children }: { children: React.ReactNode }) => <li className="pl-1 text-slate-700">{children}</li>,
+    p: ({ children }: { children: React.ReactNode }) => <p className="mb-3 text-slate-700 leading-relaxed">{children}</p>,
+    strong: ({ children }: { children: React.ReactNode }) => <strong className="font-semibold text-slate-900">{children}</strong>,
+    em: ({ children }: { children: React.ReactNode }) => <em className="text-slate-600 italic">{children}</em>,
     code: ({ className, children, ...props }: any) => {
       const isInline = !className;
-      if (isInline) {
-        return <code className="bg-slate-100 text-indigo-600 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>;
-      }
+      if (isInline) return <code className="bg-slate-100 text-indigo-600 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>;
       return (
         <pre className="bg-slate-900 text-slate-100 p-4 rounded-lg overflow-x-auto my-4 text-sm font-mono">
           <code {...props}>{children}</code>
         </pre>
       );
     },
-    blockquote: ({ children }: { children: React.ReactNode }) => (
-      <blockquote className="border-l-4 border-indigo-200 pl-4 italic text-slate-600 my-4">{children}</blockquote>
-    ),
+    blockquote: ({ children }: { children: React.ReactNode }) => <blockquote className="border-l-4 border-indigo-200 pl-4 italic text-slate-600 my-4">{children}</blockquote>,
     hr: () => <hr className="my-6 border-slate-200" />
   };
 
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white">
+      {/* Hidden File Input */}
+      <input 
+        type="file" 
+        ref={fileInputRef} 
+        onChange={handleFileChange} 
+        className="hidden" 
+        accept=".csv,.txt,.json,.md"
+      />
+
       {/* Sidebar */}
       <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
         <div className="p-4 border-b border-slate-200 bg-white">
@@ -216,7 +242,10 @@ export default function AIMarketStrategist() {
             <h1 className="text-lg font-bold text-slate-900">Market, Business & Website Intelligence AI</h1>
           </div>
           <div className="flex gap-2">
-            <button className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition flex items-center gap-2">
+            <button 
+              onClick={() => fileInputRef.current?.click()}
+              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition flex items-center gap-2"
+            >
               <span>📁</span> Upload Data
             </button>
             <button className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
@@ -279,24 +308,40 @@ export default function AIMarketStrategist() {
 
         {/* Input Area */}
         <div className="p-6 border-t border-slate-200 bg-white">
-          <div className="max-w-4xl mx-auto relative bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition-shadow shadow-sm">
-            <textarea
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }}}
-              placeholder="Ask about markets, competitors, websites, strategy..."
-              disabled={loading}
-              rows={1}
-              className="w-full pl-4 pr-14 py-3 bg-transparent focus:outline-none resize-none text-sm disabled:opacity-50 text-slate-900 placeholder-slate-400"
-              style={{ minHeight: '52px', maxHeight: '150px' }}
-            />
-            <button
-              onClick={() => sendMessage()}
-              disabled={loading || !input.trim()}
-              className="absolute right-3 bottom-3 p-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
-            >
-              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg>
-            </button>
+          <div className="max-w-4xl mx-auto">
+            {/* Attached File Preview */}
+            {attachedFile && (
+              <div className="mb-3 flex items-center justify-between bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-2">
+                <div className="flex items-center gap-2 text-sm text-indigo-700">
+                  <span>📎</span>
+                  <span className="font-medium truncate max-w-[300px]">{attachedFile.name}</span>
+                  <span className="text-xs text-indigo-400">Ready to analyze</span>
+                </div>
+                <button onClick={() => setAttachedFile(null)} className="text-indigo-400 hover:text-indigo-700 transition">
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
+                </button>
+              </div>
+            )}
+
+            <div className="relative bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition-shadow shadow-sm">
+              <textarea
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }}}
+                placeholder={attachedFile ? "Ask a question about the uploaded file..." : "Ask about markets, competitors, websites, strategy..."}
+                disabled={loading}
+                rows={1}
+                className="w-full pl-4 pr-14 py-3 bg-transparent focus:outline-none resize-none text-sm disabled:opacity-50 text-slate-900 placeholder-slate-400"
+                style={{ minHeight: '52px', maxHeight: '150px' }}
+              />
+              <button
+                onClick={() => sendMessage()}
+                disabled={loading || !input.trim()}
+                className="absolute right-3 bottom-3 p-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg>
+              </button>
+            </div>
           </div>
         </div>
       </div>

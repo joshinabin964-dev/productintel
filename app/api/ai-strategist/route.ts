@@ -45,7 +45,7 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
         model, 
         messages, 
         temperature: 0.3, 
-        max_tokens: 1500 
+        max_tokens: 2000 // Increased for file analysis
       })
     });
     const data = await res.json();
@@ -66,7 +66,6 @@ export async function GET(request: NextRequest) {
     const url = new URL(request.url);
     const sessionId = url.searchParams.get('sessionId');
 
-    // Load single session messages
     if (sessionId) {
       const { data: messages, error } = await supabaseAdmin
         .from('chat_messages')
@@ -78,7 +77,6 @@ export async function GET(request: NextRequest) {
       return NextResponse.json({ messages });
     }
 
-    // Load user's session list
     const { data: sessions, error } = await supabaseAdmin
       .from('chat_sessions')
       .select('id, title, created_at, updated_at')
@@ -100,7 +98,7 @@ export async function POST(request: NextRequest) {
     const userId = request.headers.get('x-user-id');
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { message, history, sessionId } = await request.json();
+    const { message, history, sessionId, fileContent, fileName } = await request.json();
     if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
 
     // 1. LOAD CONTEXT
@@ -119,9 +117,10 @@ export async function POST(request: NextRequest) {
     }
 
     // 2. INTENT CLASSIFICATION
-    const routerPrompt = `Classify intent: MARKET_RESEARCH, COMPETITOR_ANALYSIS, WEBSITE_AUDIT, LIVE_SEARCH, GENERAL_BUSINESS.
+    const routerPrompt = `Classify intent: MARKET_RESEARCH, COMPETITOR_ANALYSIS, WEBSITE_AUDIT, LIVE_SEARCH, DATA_ANALYSIS, GENERAL_BUSINESS.
     Query: "${message}"
     Context: ${projectContext}
+    ${fileName ? `User uploaded a file: ${fileName}` : ''}
     Reply ONLY keyword.`;
     
     const intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
@@ -132,7 +131,12 @@ export async function POST(request: NextRequest) {
     let usedLiveScan = false;
     let scanError = "";
 
-    if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
+    // Handle File Upload Data
+    if (fileContent && fileName) {
+      toolData = `UPLOADED FILE DATA (${fileName}):\n${fileContent.substring(0, 15000)}`;
+      intent = 'DATA_ANALYSIS'; // Force data analysis intent if file is present
+    }
+    else if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
       const searchQuery = await callGroq([{ role: 'user', content: `Generate search query for: "${message}". Return ONLY query.` }]);
       toolData = await jinaSearch(searchQuery);
       usedLiveScan = true;
@@ -160,7 +164,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // Handle scan errors gracefully
     if (scanError) {
       return NextResponse.json({ 
         response: `## ⚠️ SCAN FAILED\n\n${scanError}\n\n## 💡 NEXT STEPS\n\n1. Check if URL is public.\n2. Try a general business question.`,
@@ -191,7 +194,8 @@ export async function POST(request: NextRequest) {
     ## 📏 MEASUREMENT
     
     RULES:
-    - Reference SPECIFIC elements from TOOL DATA.
+    - Reference SPECIFIC elements from TOOL DATA or UPLOADED FILE DATA.
+    - If analyzing a file, look for patterns, anomalies, and key metrics.
     - If TOOL DATA is empty, state it in EVIDENCE.
     
     CONTEXT: ${projectContext}
@@ -208,7 +212,6 @@ export async function POST(request: NextRequest) {
     // 5. PERSIST TO DATABASE
     let currentSessionId = sessionId;
     
-    // Create new session if none exists
     if (!currentSessionId) {
       const { data: newSession, error: sessionError } = await supabaseAdmin
         .from('chat_sessions')
@@ -220,22 +223,21 @@ export async function POST(request: NextRequest) {
       currentSessionId = newSession.id;
     }
 
-    // Save user message
+    // Save user message (include file name in content for history view)
+    const userMessageContent = fileName ? `[Uploaded: ${fileName}]\n${message}` : message;
     await supabaseAdmin.from('chat_messages').insert({
       session_id: currentSessionId,
       role: 'user',
-      content: message
+      content: userMessageContent
     });
 
-    // Save assistant response
     await supabaseAdmin.from('chat_messages').insert({
       session_id: currentSessionId,
       role: 'assistant',
       content: response,
-      metadata: { isLive: usedLiveScan, intent }
+      metadata: { isLive: usedLiveScan, intent, fileName: fileName || null }
     });
 
-    // Auto-generate title after first exchange (if still default)
     if (history?.length === 0) {
       const titlePrompt = `Generate a concise 3-5 word title for this business analysis conversation based on: "${message}". Return ONLY the title.`;
       const generatedTitle = await callGroq([{ role: 'user', content: titlePrompt }]);
