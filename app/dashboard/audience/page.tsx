@@ -47,7 +47,6 @@ export default function AIMarketStrategist() {
   const loadSessions = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    
     try {
       const res = await fetch('/api/ai-strategist', { headers: { 'x-user-id': user.id } });
       const data = await res.json();
@@ -58,7 +57,6 @@ export default function AIMarketStrategist() {
   const loadSession = async (id: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    
     try {
       const res = await fetch(`/api/ai-strategist?sessionId=${id}`, { headers: { 'x-user-id': user.id } });
       const data = await res.json();
@@ -76,34 +74,46 @@ export default function AIMarketStrategist() {
     setAttachedFile(null);
   };
 
-  // 🔥 FILE UPLOAD HANDLER
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-
-    // Limit to text-based files for now (CSV, TXT, JSON, MD)
     const allowedTypes = ['text/csv', 'text/plain', 'application/json', 'text/markdown'];
     if (!allowedTypes.includes(file.type) && !file.name.endsWith('.csv') && !file.name.endsWith('.txt')) {
       alert('Please upload a CSV, TXT, or JSON file.');
       return;
     }
-
-    if (file.size > 1024 * 1024) { // 1MB limit
+    if (file.size > 1024 * 1024) {
       alert('File is too large. Please upload a file smaller than 1MB.');
       return;
     }
-
     const reader = new FileReader();
     reader.onload = (event) => {
-      setAttachedFile({
-        name: file.name,
-        content: event.target?.result as string
-      });
+      setAttachedFile({ name: file.name, content: event.target?.result as string });
     };
     reader.readAsText(file);
-    
-    // Reset input so same file can be selected again if needed
     if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  // 🔥 EXPORT REPORT FUNCTION
+  const handleExport = () => {
+    if (messages.length === 0) return;
+    let mdContent = `# ProductIntel AI Analysis Report\n\n`;
+    mdContent += `**Generated:** ${new Date().toLocaleString()}\n\n---\n\n`;
+    
+    messages.forEach(msg => {
+      const role = msg.role === 'user' ? '👤 **User**' : '🤖 **AI Strategist**';
+      mdContent += `### ${role}\n\n${msg.content}\n\n---\n\n`;
+    });
+
+    const blob = new Blob([mdContent], { type: 'text/markdown' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ProductIntel-Report-${new Date().toISOString().slice(0,10)}.md`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
   };
 
   const sendMessage = async (text?: string) => {
@@ -141,8 +151,7 @@ export default function AIMarketStrategist() {
           metadata: { isLive: data.usedLiveScan, intent: data.intent }
         }]);
         setSessionId(data.sessionId);
-        setAttachedFile(null); // Clear file after sending
-        
+        setAttachedFile(null);
         if (!sessionId) loadSessions();
       } else {
         setMessages(prev => [...prev, { role: 'assistant', content: `⚠️ Error: ${data.error}` }]);
@@ -160,7 +169,6 @@ export default function AIMarketStrategist() {
       const text = String(children);
       const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌';
       const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase();
-      
       return (
         <div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100">
           <span className="text-lg">{icon}</span>
@@ -197,14 +205,7 @@ export default function AIMarketStrategist() {
 
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white">
-      {/* Hidden File Input */}
-      <input 
-        type="file" 
-        ref={fileInputRef} 
-        onChange={handleFileChange} 
-        className="hidden" 
-        accept=".csv,.txt,.json,.md"
-      />
+      <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
       {/* Sidebar */}
       <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
@@ -242,13 +243,10 @@ export default function AIMarketStrategist() {
             <h1 className="text-lg font-bold text-slate-900">Market, Business & Website Intelligence AI</h1>
           </div>
           <div className="flex gap-2">
-            <button 
-              onClick={() => fileInputRef.current?.click()}
-              className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition flex items-center gap-2"
-            >
+            <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition flex items-center gap-2">
               <span>📁</span> Upload Data
             </button>
-            <button className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
+            <button onClick={handleExport} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
               <span>📄</span> Export Report
             </button>
           </div>
@@ -309,7 +307,6 @@ export default function AIMarketStrategist() {
         {/* Input Area */}
         <div className="p-6 border-t border-slate-200 bg-white">
           <div className="max-w-4xl mx-auto">
-            {/* Attached File Preview */}
             {attachedFile && (
               <div className="mb-3 flex items-center justify-between bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-2">
                 <div className="flex items-center gap-2 text-sm text-indigo-700">

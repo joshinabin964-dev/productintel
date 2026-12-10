@@ -5,7 +5,6 @@ import { supabaseAdmin } from '../../../lib/supabaseServer';
 async function scrapeUrl(url: string) {
   try {
     const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
-    console.log('🕸️ Scraping:', cleanUrl);
     const res = await fetch(`https://r.jina.ai/${cleanUrl}`, {
       headers: { 'Accept': 'text/plain', 'X-Timeout': '10' }
     });
@@ -105,11 +104,10 @@ export async function POST(request: NextRequest) {
     Query: "${message}"
     ${fileName ? `User uploaded a file: ${fileName}` : ''}
     Reply ONLY keyword.`;
-    // ✅ FIX: was 'const' which caused the build crash
     let intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
     console.log('🧭 INTENT:', intent);
 
-    // 3. 🔥 DEEP CONTEXT (cached 24h so chat stays fast but always specific)
+    // 3. 🔥 DEEP CONTEXT (cached 24h)
     let intelData: any = null;
     let siteContent: string | null = null;
 
@@ -125,7 +123,6 @@ export async function POST(request: NextRequest) {
       intelData = { niche: cache.niche, competitors: cache.competitors, weaknesses: cache.weaknesses };
       siteContent = cache.site_content;
     } else if (connectedUrl) {
-      // Refresh in parallel (slow, but only once/day)
       const [intel, site] = await Promise.all([
         fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } })
           .then(r => r.ok ? r.json() : null).catch(() => null),
@@ -143,7 +140,7 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    let deepContext = `--- USER'S BUSINESS CONTEXT (ALWAYS USE THIS) ---\n`;
+    let deepContext = `--- USER'S BUSINESS CONTEXT (SOURCE [[1]]) ---\n`;
     if (intelData?.niche) deepContext += `NICHE: ${intelData.niche}\n`;
     if (intelData?.competitors?.length) deepContext += `COMPETITORS: ${intelData.competitors.join(', ')}\n`;
     if (intelData?.weaknesses?.length) deepContext += `COMPETITOR WEAKNESSES: ${JSON.stringify(intelData.weaknesses)}\n`;
@@ -156,14 +153,13 @@ export async function POST(request: NextRequest) {
     let usedLiveScan = false;
 
     if (fileContent && fileName) {
-      toolData = `UPLOADED FILE DATA (${fileName}):\n${fileContent.substring(0, 15000)}`;
+      toolData = `UPLOADED FILE DATA (SOURCE [[3]] - ${fileName}):\n${fileContent.substring(0, 15000)}`;
       intent = 'DATA_ANALYSIS';
     } else if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
       const searchQuery = await callGroq([{ role: 'user', content: `Generate search query for: "${message}". Return ONLY query.` }]);
-      toolData = await jinaSearch(searchQuery);
+      toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(searchQuery)}`;
       usedLiveScan = true;
     }
-    // COMPETITOR_ANALYSIS / WEBSITE_AUDIT now served by deepContext (no extra fetch)
 
     // 5. SANITIZE HISTORY & BUILD PROMPT
     const cleanHistory = (history || []).slice(-6).map((msg: any) => ({
@@ -171,6 +167,7 @@ export async function POST(request: NextRequest) {
       content: msg.content || ''
     }));
 
+    // 🔥 CITATION ENFORCED SYSTEM PROMPT
     const systemPrompt = `You are ProductIntel AI Strategist, an expert business consultant.
 
     MANDATORY RESPONSE FRAMEWORK (Section 20) — use these headers where relevant:
@@ -185,11 +182,17 @@ export async function POST(request: NextRequest) {
     ## 🛠️ IMPLEMENTATION
     ## 📏 MEASUREMENT
 
+    🔥 STRICT CITATION RULES:
+    You MUST cite your data sources using bracketed numbers at the end of relevant sentences.
+    - Use [[1]] when referencing the USER'S BUSINESS CONTEXT (niche, competitors, website content).
+    - Use [[2]] when referencing LIVE WEB SCAN results or specific search data.
+    - Use [[3]] when referencing an UPLOADED FILE.
+    Example: "Your competitor eBay struggles with hidden fees [[1]], which is a major opportunity for you."
+
     CRITICAL RULES:
-    1. ALWAYS tailor advice to the USER'S BUSINESS CONTEXT below. Never give generic textbook answers.
-    2. Reference SPECIFIC competitors, weaknesses, or website elements from the context.
+    1. ALWAYS tailor advice to the USER'S BUSINESS CONTEXT. Never give generic textbook answers.
+    2. Reference SPECIFIC competitors, weaknesses, or website elements.
     3. If analyzing an uploaded file, look for patterns, anomalies, and key metrics.
-    4. If a header isn't relevant to a simple question, you may omit it — but still be specific.
 
     ${deepContext}
 
