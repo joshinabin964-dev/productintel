@@ -33,6 +33,7 @@ export default function AIMarketStrategist() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
+  const [isExporting, setIsExporting] = useState(false); // 🔥 NEW STATE FOR EXPORT VIEW
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -94,26 +95,14 @@ export default function AIMarketStrategist() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // 🔥 EXPORT REPORT FUNCTION
+  // 🔥 UPDATED EXPORT FUNCTION
   const handleExport = () => {
     if (messages.length === 0) return;
-    let mdContent = `# ProductIntel AI Analysis Report\n\n`;
-    mdContent += `**Generated:** ${new Date().toLocaleString()}\n\n---\n\n`;
-    
-    messages.forEach(msg => {
-      const role = msg.role === 'user' ? '👤 **User**' : '🤖 **AI Strategist**';
-      mdContent += `### ${role}\n\n${msg.content}\n\n---\n\n`;
-    });
+    setIsExporting(true);
+  };
 
-    const blob = new Blob([mdContent], { type: 'text/markdown' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `ProductIntel-Report-${new Date().toISOString().slice(0,10)}.md`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    URL.revokeObjectURL(url);
+  const handlePrint = () => {
+    window.print();
   };
 
   // 🔥 STREAMING SEND MESSAGE
@@ -132,7 +121,6 @@ export default function AIMarketStrategist() {
     setLoading(true);
     setAttachedFile(null);
 
-    // Add a placeholder for the streaming AI response
     const streamingMsgId = `streaming-${Date.now()}`;
     setMessages(prev => [...prev, { 
       id: streamingMsgId,
@@ -150,7 +138,7 @@ export default function AIMarketStrategist() {
         headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify({ 
           message: msgText, 
-          history: messages, // Send previous history (excluding the new user msg for now to avoid dupes in backend logic if needed, but backend handles slice)
+          history: messages,
           sessionId,
           fileContent: attachedFile?.content,
           fileName: attachedFile?.name
@@ -181,13 +169,11 @@ export default function AIMarketStrategist() {
               
               if (parsed.token) {
                 accumulatedContent += parsed.token;
-                // Update the streaming message in real-time
                 setMessages(prev => prev.map(msg => 
                   msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg
                 ));
               } 
               else if (parsed.done) {
-                // Stream finished. Finalize metadata.
                 setMessages(prev => prev.map(msg => 
                   msg.id === streamingMsgId ? { 
                     ...msg, 
@@ -205,7 +191,7 @@ export default function AIMarketStrategist() {
                 throw new Error(parsed.error);
               }
             } catch (e) {
-              // Ignore partial JSON parse errors during stream
+              // Ignore partial JSON parse errors
             }
           }
         }
@@ -219,7 +205,7 @@ export default function AIMarketStrategist() {
     }
   };
 
-  // 🔥 CUSTOM MARKDOWN COMPONENTS
+  // 🔥 CUSTOM MARKDOWN COMPONENTS (Chat View)
   const markdownComponents = {
     h2: ({ children }: { children: React.ReactNode }) => {
       const text = String(children);
@@ -259,12 +245,45 @@ export default function AIMarketStrategist() {
     hr: () => <hr className="my-6 border-slate-200" />
   };
 
+  // 🔥 DOCUMENT MARKDOWN COMPONENTS (For PDF Export)
+  const docMarkdownComponents = {
+    h2: ({ children }: { children: React.ReactNode }) => (
+      <h2 className="text-xl font-bold text-slate-900 mt-8 mb-4 pb-2 border-b border-slate-200 uppercase tracking-wide">{String(children).replace(/^[^\w\s]*\s*/, '')}</h2>
+    ),
+    h3: ({ children }: { children: React.ReactNode }) => <h3 className="text-lg font-semibold text-slate-800 mt-6 mb-3">{children}</h3>,
+    table: ({ children }: { children: React.ReactNode }) => (
+      <div className="overflow-x-auto my-4 border border-slate-300 rounded">
+        <table className="min-w-full divide-y divide-slate-300 text-sm border-collapse">{children}</table>
+      </div>
+    ),
+    thead: ({ children }: { children: React.ReactNode }) => <thead className="bg-slate-100">{children}</thead>,
+    th: ({ children }: { children: React.ReactNode }) => <th className="px-3 py-2 text-left font-bold text-slate-900 border border-slate-300">{children}</th>,
+    td: ({ children }: { children: React.ReactNode }) => <td className="px-3 py-2 text-slate-700 border border-slate-300">{children}</td>,
+    ul: ({ children }: { children: React.ReactNode }) => <ul className="list-disc ml-6 space-y-1 my-3 text-slate-800">{children}</ul>,
+    ol: ({ children }: { children: React.ReactNode }) => <ol className="list-decimal ml-6 space-y-1 my-3 text-slate-800">{children}</ol>,
+    li: ({ children }: { children: React.ReactNode }) => <li className="pl-1 text-slate-800">{children}</li>,
+    p: ({ children }: { children: React.ReactNode }) => <p className="mb-4 text-slate-800 leading-relaxed text-[11pt]">{children}</p>,
+    strong: ({ children }: { children: React.ReactNode }) => <strong className="font-bold text-slate-900">{children}</strong>,
+    em: ({ children }: { children: React.ReactNode }) => <em className="italic text-slate-700">{children}</em>,
+    code: ({ className, children, ...props }: any) => {
+      const isInline = !className;
+      if (isInline) return <code className="bg-slate-100 text-indigo-700 px-1 rounded text-xs font-mono border border-slate-200" {...props}>{children}</code>;
+      return (
+        <pre className="bg-slate-50 text-slate-800 p-3 rounded border border-slate-200 my-4 text-xs font-mono overflow-x-auto">
+          <code {...props}>{children}</code>
+        </pre>
+      );
+    },
+    blockquote: ({ children }: { children: React.ReactNode }) => <blockquote className="border-l-4 border-indigo-500 pl-4 italic text-slate-600 my-4 bg-slate-50 py-2 pr-2">{children}</blockquote>,
+    hr: () => <hr className="my-8 border-slate-300" />
+  };
+
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white">
       <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
       {/* Sidebar */}
-      <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
+      <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 no-print">
         <div className="p-4 border-b border-slate-200 bg-white">
           <button onClick={startNewSession} className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm">
             <span className="text-lg leading-none">+</span> New Intelligence Session
@@ -294,7 +313,7 @@ export default function AIMarketStrategist() {
       {/* Main Chat Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
         {/* Header */}
-        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
+        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10 no-print">
           <div className="flex items-center gap-3">
             <h1 className="text-lg font-bold text-slate-900">Market, Business & Website Intelligence AI</h1>
           </div>
@@ -361,7 +380,7 @@ export default function AIMarketStrategist() {
         </div>
 
         {/* Input Area */}
-        <div className="p-6 border-t border-slate-200 bg-white">
+        <div className="p-6 border-t border-slate-200 bg-white no-print">
           <div className="max-w-4xl mx-auto">
             {attachedFile && (
               <div className="mb-3 flex items-center justify-between bg-indigo-50 border border-indigo-100 rounded-lg px-4 py-2">
@@ -398,6 +417,128 @@ export default function AIMarketStrategist() {
           </div>
         </div>
       </div>
+
+      {/* 🔥 PROFESSIONAL EXPORT OVERLAY */}
+      {isExporting && (
+        <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
+          {/* Overlay Header (Hidden when printing) */}
+          <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between shadow-sm no-print">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Export Intelligence Report</h2>
+              <p className="text-xs text-slate-500">Preview your document before saving as PDF</p>
+            </div>
+            <div className="flex gap-3">
+              <button onClick={() => setIsExporting(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                Close
+              </button>
+              <button onClick={handlePrint} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
+                Download PDF
+              </button>
+            </div>
+          </div>
+
+          {/* Document Content (Printable Area) */}
+          <div id="printable-report" className="max-w-4xl mx-auto bg-white min-h-[297mm] my-8 p-12 shadow-lg print:shadow-none print:my-0 print:p-8">
+            {/* Report Header */}
+            <div className="border-b-2 border-indigo-600 pb-6 mb-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">PI</div>
+                  <div>
+                    <h1 className="text-2xl font-bold text-slate-900">ProductIntel</h1>
+                    <p className="text-xs text-slate-500 uppercase tracking-wider">Business Intelligence Report</p>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-medium text-slate-900">{new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                  <p className="text-xs text-slate-500 mt-1">Generated by AI Strategist</p>
+                </div>
+              </div>
+              <div className="mt-6">
+                <h2 className="text-3xl font-bold text-slate-900 mb-2">
+                  {sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session'}
+                </h2>
+                <p className="text-sm text-slate-600">
+                  Comprehensive analysis covering market research, competitor intelligence, and strategic recommendations.
+                </p>
+              </div>
+            </div>
+
+            {/* Report Body */}
+            <div className="space-y-8">
+              {messages.map((msg, i) => (
+                <div key={i} className="break-inside-avoid">
+                  {msg.role === 'user' ? (
+                    <div className="mb-6">
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-600">U</div>
+                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">User Query</h3>
+                      </div>
+                      <p className="text-slate-700 pl-8 font-medium">{msg.content.replace(/\[Uploaded:.*?\]\n?/, '')}</p>
+                    </div>
+                  ) : (
+                    <div className="mb-8">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div>
+                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">Strategic Analysis</h3>
+                        {msg.metadata?.isLive && (
+                          <span className="ml-2 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full border border-emerald-200">
+                            Live Data Included
+                          </span>
+                        )}
+                      </div>
+                      <div className="pl-8">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={docMarkdownComponents}>
+                          {msg.content}
+                        </ReactMarkdown>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            {/* Report Footer */}
+            <div className="mt-16 pt-6 border-t border-slate-200 text-center">
+              <p className="text-xs text-slate-400">
+                © {new Date().getFullYear()} ProductIntel. Confidential Business Intelligence.
+              </p>
+              <p className="text-[10px] text-slate-300 mt-1">
+                This report was generated using AI analysis. Verify critical data points before making financial decisions.
+              </p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 PRINT STYLES */}
+      <style jsx global>{`
+        @media print {
+          body * {
+            visibility: hidden;
+          }
+          #printable-report, #printable-report * {
+            visibility: visible;
+          }
+          #printable-report {
+            position: absolute;
+            left: 0;
+            top: 0;
+            width: 100%;
+            margin: 0;
+            padding: 20px;
+            box-shadow: none;
+          }
+          .no-print {
+            display: none !important;
+          }
+          @page {
+            size: A4;
+            margin: 1.5cm;
+          }
+        }
+      `}</style>
     </div>
   );
 }
