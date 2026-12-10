@@ -30,7 +30,10 @@ export default function AIMarketStrategist() {
   
   // --- SIMULATOR STATE ---
   const [activeTab, setActiveTab] = useState<'chat' | 'simulator'>('chat');
+  const [simMode, setSimMode] = useState<'url' | 'connected' | 'manual'>('url');
+  const [simUrl, setSimUrl] = useState('');
   const [simInput, setSimInput] = useState('');
+  const [connectedUrl, setConnectedUrl] = useState('');
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
@@ -47,9 +50,16 @@ export default function AIMarketStrategist() {
   useEffect(() => { 
     loadSessions(); 
     loadCredits(); 
+    loadConnectedProduct();
   }, []);
 
-  // 🔥 LOAD CREDITS
+  const loadConnectedProduct = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data } = await supabase.from('onboarding').select('product_url').eq('user_id', user.id).single();
+    if (data?.product_url) setConnectedUrl(data.product_url);
+  };
+
   const loadCredits = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -148,17 +158,27 @@ export default function AIMarketStrategist() {
   };
 
   const runSimulation = async () => {
-    if (!simInput.trim() || simLoading) return;
+    if (simLoading) return;
     if (credits < 10) { setShowPaywall(true); return; }
     
+    // Validate input based on mode
+    if (simMode === 'url' && !simUrl.trim()) return alert('Please enter a URL');
+    if (simMode === 'connected' && !connectedUrl) return alert('No connected product found');
+    if (simMode === 'manual' && !simInput.trim()) return alert('Please enter a description');
+
     setSimLoading(true); setSimResult(null); setSimProgress(0);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
+    const payload: any = {};
+    if (simMode === 'url') payload.url = simUrl;
+    else if (simMode === 'connected') payload.url = connectedUrl;
+    else if (simMode === 'manual') payload.productDescription = simInput;
+
     try {
       const res = await fetch('/api/simulator', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-        body: JSON.stringify({ productDescription: simInput })
+        body: JSON.stringify(payload)
       });
       
       if (res.status === 402) { setShowPaywall(true); setSimLoading(false); return; }
@@ -281,9 +301,48 @@ export default function AIMarketStrategist() {
             <div className="max-w-4xl mx-auto space-y-8">
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
-                <p className="text-sm text-slate-500 mb-4">Describe your product, idea, or paste your landing page copy.</p>
-                <textarea value={simInput} onChange={(e) => setSimInput(e.target.value)} placeholder="e.g. A subscription box for eco-friendly pet toys..." className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm min-h-[120px]" />
-                <button onClick={runSimulation} disabled={simLoading || !simInput.trim() || credits < 10} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2">
+                <p className="text-sm text-slate-500 mb-6">We automatically extract your product info. No writing required.</p>
+                
+                {/* Mode Tabs */}
+                <div className="flex gap-2 mb-4 bg-slate-100 p-1 rounded-lg w-fit">
+                  <button onClick={() => setSimMode('url')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'url' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🌐 Scrape URL</button>
+                  <button onClick={() => setSimMode('connected')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'connected' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>⚡ Connected Product</button>
+                  <button onClick={() => setSimMode('manual')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'manual' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>📝 Paste Description</button>
+                </div>
+
+                {/* Inputs based on mode */}
+                {simMode === 'url' && (
+                  <input 
+                    type="text" 
+                    value={simUrl} 
+                    onChange={(e) => setSimUrl(e.target.value)} 
+                    placeholder="https://your-landing-page.com" 
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
+                  />
+                )}
+                
+                {simMode === 'connected' && (
+                  <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
+                    <div className="text-xs font-bold text-slate-500 uppercase mb-1">Connected Product URL</div>
+                    <div className="text-sm text-slate-800 font-medium break-all">{connectedUrl || 'No product connected. Go to Overview to connect one.'}</div>
+                  </div>
+                )}
+
+                {simMode === 'manual' && (
+                  <textarea 
+                    value={simInput} 
+                    onChange={(e) => setSimInput(e.target.value)} 
+                    placeholder="Describe your product manually..." 
+                    className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
+                    style={{ minHeight: '120px', height: '120px', resize: 'vertical' }}
+                  />
+                )}
+
+                <button 
+                  onClick={runSimulation} 
+                  disabled={simLoading || (simMode === 'url' && !simUrl) || (simMode === 'connected' && !connectedUrl) || (simMode === 'manual' && !simInput) || credits < 10} 
+                  className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2"
+                >
                   {simLoading ? `Simulating... ${simProgress}%` : '🚀 Launch Simulation'}
                 </button>
               </div>

@@ -1,6 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
+// 🔥 Jina Reader (Scrapes specific URLs)
+async function scrapeUrl(url: string) {
+  try {
+    const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
+    const res = await fetch(`https://r.jina.ai/${cleanUrl}`, {
+      headers: { 'Accept': 'text/plain', 'X-Timeout': '10' }
+    });
+    if (!res.ok) return null;
+    const text = await res.text();
+    return (text && text.length > 50) ? text.substring(0, 2000) : null;
+  } catch (e) {
+    console.error('Scrape Error:', e);
+    return null;
+  }
+}
+
 // 🔥 Groq Call (Using the big model)
 async function callGroq(messages: any[]) {
   try {
@@ -22,7 +38,7 @@ async function callGroq(messages: any[]) {
   } catch (e) { return ''; }
 }
 
-// 🔥 The 10 Tribes (Hardcoded to save a generation call)
+// 🔥 The 10 Tribes
 const TRIBES = [
   { id: 1, name: "Budget-Conscious Students", demo: "18-24, low income, high tech literacy", motivation: "Cheap & Fast" },
   { id: 2, name: "Skeptical Investors", demo: "35-55, high net worth, risk-averse", motivation: "ROI & Scalability" },
@@ -41,10 +57,9 @@ export async function POST(request: NextRequest) {
     const userId = request.headers.get('x-user-id');
     if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const { productDescription } = await request.json();
-    if (!productDescription) return NextResponse.json({ error: 'No description' }, { status: 400 });
+    const { url, productDescription } = await request.json();
 
-    // 🔥 1. CREDIT CHECK (THE BOUNCER)
+    // 🔥 1. CREDIT CHECK
     const { data: profile, error: profileError } = await supabaseAdmin
       .from('profiles')
       .select('credits')
@@ -55,14 +70,42 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
     }
 
-    // 2. Create Simulation Record
+    // 🔥 2. AUTO-FILL PRODUCT INFO
+    let finalDescription = productDescription;
+    let targetUrl = url;
+
+    // If no URL or description provided, try to get connected product from onboarding
+    if (!targetUrl && !finalDescription) {
+      const { data: onboarding } = await supabaseAdmin
+        .from('onboarding')
+        .select('product_url')
+        .eq('user_id', userId)
+        .single();
+      if (onboarding?.product_url) targetUrl = onboarding.product_url;
+    }
+
+    // If we have a URL, scrape it automatically
+    if (targetUrl && !finalDescription) {
+      const scrapedContent = await scrapeUrl(targetUrl);
+      if (scrapedContent) {
+        finalDescription = `Website Content extracted from ${targetUrl}:\n\n${scrapedContent}`;
+      } else {
+        return NextResponse.json({ error: 'Could not scrape website. Please check the URL or paste a description.' }, { status: 400 });
+      }
+    }
+
+    if (!finalDescription) {
+      return NextResponse.json({ error: 'No product information provided.' }, { status: 400 });
+    }
+
+    // 3. Create Simulation Record
     const { data: sim, error: simError } = await supabaseAdmin
       .from('simulations')
-      .insert({ user_id: userId, product_description: productDescription, status: 'running' })
+      .insert({ user_id: userId, product_description: finalDescription.substring(0, 100), status: 'running' })
       .select().single();
     if (simError) throw simError;
 
-    // 🔥 3. DEDUCT 10 CREDITS (UPFRONT FOR HEAVY COMPUTE)
+    // 🔥 4. DEDUCT 10 CREDITS
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 10 }).eq('id', userId);
 
     let totalBuy = 0;
@@ -70,11 +113,13 @@ export async function POST(request: NextRequest) {
     let totalMaybe = 0;
     let segmentResults: any[] = [];
 
-    // 4. The Swarm (10 API Calls)
+    // 5. The Swarm (10 API Calls)
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
       const prompt = `You are evaluating this product on behalf of the "${tribe.name}" segment (${tribe.demo}). Their main motivation is ${tribe.motivation}.
-      Product: "${productDescription}"
+      
+      PRODUCT INFO:
+      ${finalDescription.substring(0, 1500)}
       
       Output ONLY valid JSON (no markdown):
       { "will_buy": "yes"|"no"|"maybe", "reason": "short reason", "objection": "main concern" }`;
@@ -95,8 +140,8 @@ export async function POST(request: NextRequest) {
       await supabaseAdmin.from('simulations').update({ progress: (i + 1) * 10 }).eq('id', sim.id);
     }
 
-    // 5. Final Verifier Call (1 API Call)
-    const finalPrompt = `Based on these 10 segment evaluations of a product: ${productDescription}
+    // 6. Final Verifier Call
+    const finalPrompt = `Based on these 10 segment evaluations of a product:
     Results: ${JSON.stringify(segmentResults)}
     
     Write a concise "Final Intelligence Report" (max 200 words). Include:
@@ -106,7 +151,7 @@ export async function POST(request: NextRequest) {
 
     const finalReport = await callGroq([{ role: 'user', content: finalPrompt }]);
 
-    // 6. Save Final Results
+    // 7. Save Final Results
     await supabaseAdmin.from('simulations').update({
       status: 'completed',
       progress: 100,
