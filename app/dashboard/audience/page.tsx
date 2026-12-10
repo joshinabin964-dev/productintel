@@ -38,6 +38,7 @@ export default function AIMarketStrategist() {
   // 🔥 CREDIT & PAYWALL STATE
   const [credits, setCredits] = useState(0);
   const [showPaywall, setShowPaywall] = useState(false);
+  const [isExporting, setIsExporting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -78,10 +79,33 @@ export default function AIMarketStrategist() {
 
   const startNewSession = () => { setMessages([]); setSessionId(null); setInput(''); setAttachedFile(null); };
 
+  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const allowedTypes = ['text/csv', 'text/plain', 'application/json', 'text/markdown'];
+    if (!allowedTypes.includes(file.type) && !file.name.endsWith('.csv') && !file.name.endsWith('.txt')) {
+      alert('Please upload a CSV, TXT, or JSON file.');
+      return;
+    }
+    if (file.size > 1024 * 1024) {
+      alert('File is too large. Please upload a file smaller than 1MB.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      setAttachedFile({ name: file.name, content: event.target?.result as string });
+    };
+    reader.readAsText(file);
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const handleExport = () => { if (messages.length === 0) return; setIsExporting(true); };
+  const handlePrint = () => { window.print(); };
+
   const sendMessage = async (text?: string) => {
     const msgText = text || input;
     if (!msgText.trim() || loading) return;
-    if (credits <= 0) { setShowPaywall(true); return; } // 🔥 PAYWALL CHECK
+    if (credits <= 0) { setShowPaywall(true); return; }
 
     const userMsg: Message = { role: 'user', content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText, metadata: { fileName: attachedFile?.name } };
     setMessages(prev => [...prev, userMsg]);
@@ -96,7 +120,7 @@ export default function AIMarketStrategist() {
         body: JSON.stringify({ message: msgText, history: messages, sessionId, fileContent: attachedFile?.content, fileName: attachedFile?.name })
       });
       
-      if (res.status === 402) { setShowPaywall(true); setLoading(false); return; } // 🔥 TRIGGER PAYWALL
+      if (res.status === 402) { setShowPaywall(true); setLoading(false); return; }
       if (!res.ok) throw new Error('Failed');
 
       const reader = res.body?.getReader(); const decoder = new TextDecoder(); let accumulatedContent = '';
@@ -113,7 +137,7 @@ export default function AIMarketStrategist() {
               else if (parsed.done) {
                 setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent, metadata: { isLive: parsed.usedLiveScan, intent: parsed.intent } } : msg));
                 setSessionId(parsed.sessionId); if (!sessionId) loadSessions();
-                loadCredits(); // 🔥 UPDATE CREDITS AFTER SUCCESS
+                loadCredits();
               }
             } catch (e) {}
           }
@@ -125,7 +149,7 @@ export default function AIMarketStrategist() {
 
   const runSimulation = async () => {
     if (!simInput.trim() || simLoading) return;
-    if (credits < 10) { setShowPaywall(true); return; } // 🔥 PAYWALL CHECK (10 CREDITS)
+    if (credits < 10) { setShowPaywall(true); return; }
     
     setSimLoading(true); setSimResult(null); setSimProgress(0);
     const { data: { user } } = await supabase.auth.getUser();
@@ -137,7 +161,7 @@ export default function AIMarketStrategist() {
         body: JSON.stringify({ productDescription: simInput })
       });
       
-      if (res.status === 402) { setShowPaywall(true); setSimLoading(false); return; } // 🔥 TRIGGER PAYWALL
+      if (res.status === 402) { setShowPaywall(true); setSimLoading(false); return; }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       
@@ -147,7 +171,7 @@ export default function AIMarketStrategist() {
         const pollData = await pollRes.json();
         setSimProgress(pollData.progress);
         if (pollData.status === 'completed') {
-          clearInterval(poll); setSimResult(pollData); setSimLoading(false); loadCredits(); // 🔥 UPDATE CREDITS
+          clearInterval(poll); setSimResult(pollData); setSimLoading(false); loadCredits();
         }
       }, 2000);
     } catch (err: any) { alert(err.message); setSimLoading(false); }
@@ -169,7 +193,7 @@ export default function AIMarketStrategist() {
 
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white relative">
-      <input type="file" ref={fileInputRef} onChange={(e) => { const f = e.target.files?.[0]; if(f) { const r = new FileReader(); r.onload = (ev) => setAttachedFile({name: f.name, content: ev.target?.result as string}); r.readAsText(f); }}} className="hidden" accept=".csv,.txt,.json,.md" />
+      <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
       {/* Sidebar */}
       <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
@@ -201,12 +225,14 @@ export default function AIMarketStrategist() {
             </div>
           </div>
           <div className="flex items-center gap-4">
-            {/* 🔥 CREDIT BADGE */}
             <div className={`px-3 py-1.5 rounded-full text-xs font-bold border ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
               ⚡ {credits} Credits
             </div>
             {activeTab === 'chat' && (
-              <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
+              <>
+                <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
+                <button onClick={handleExport} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">📄 Export</button>
+              </>
             )}
           </div>
         </div>
@@ -308,19 +334,101 @@ export default function AIMarketStrategist() {
             </div>
             <h2 className="text-2xl font-bold text-slate-900 mb-2">Intelligence Limit Reached</h2>
             <p className="text-slate-600 mb-6">You've used all your free credits. Upgrade to Pro to unlock unlimited market research, or earn more credits by inviting your team.</p>
-            
             <div className="space-y-3">
-              <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">
-                Upgrade to Pro ($19/mo)
-              </button>
-              <button onClick={() => setShowPaywall(false)} className="w-full py-3 bg-white border border-slate-200 text-slate-700 font-medium rounded-xl hover:bg-slate-50 transition">
-                Maybe Later
-              </button>
+              <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">Upgrade to Pro ($19/mo)</button>
+              <button onClick={() => setShowPaywall(false)} className="w-full py-3 bg-white border border-slate-200 text-slate-700 font-medium rounded-xl hover:bg-slate-50 transition">Maybe Later</button>
             </div>
-            <p className="text-[10px] text-slate-400 mt-4">Secure payment processing via Stripe</p>
           </div>
         </div>
       )}
+
+      {/* 🔥 EXPORT OVERLAY */}
+      {isExporting && (
+        <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
+          <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between shadow-sm no-print">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Export Intelligence Report</h2>
+              <p className="text-xs text-slate-500">Preview your document before saving as PDF</p>
+            </div>
+            <div className="flex gap-3">
+              <button onClick={() => setIsExporting(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">Close</button>
+              <button onClick={handlePrint} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
+                Download PDF
+              </button>
+            </div>
+          </div>
+
+          <div id="printable-report" className="max-w-4xl mx-auto bg-white min-h-[297mm] my-8 p-12 shadow-lg print:shadow-none print:my-0 print:p-8">
+            <div className="border-b-2 border-indigo-600 pb-6 mb-10">
+              <div className="flex items-center justify-between mb-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-10 h-10 bg-indigo-600 rounded-lg flex items-center justify-center text-white font-bold text-lg">PI</div>
+                  <div>
+                    <h1 className="text-2xl font-bold text-slate-900">ProductIntel</h1>
+                    <p className="text-xs text-slate-500 uppercase tracking-wider">Business Intelligence Report</p>
+                  </div>
+                </div>
+                <div className="text-right">
+                  <p className="text-sm font-medium text-slate-900">{new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}</p>
+                  <p className="text-xs text-slate-500 mt-1">Generated by AI Strategist</p>
+                </div>
+              </div>
+              <div className="mt-6">
+                <h2 className="text-3xl font-bold text-slate-900 mb-2">
+                  {sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session'}
+                </h2>
+                <p className="text-sm text-slate-600">Comprehensive analysis covering market research, competitor intelligence, and strategic recommendations.</p>
+              </div>
+            </div>
+
+            <div className="space-y-8">
+              {messages.map((msg, i) => (
+                <div key={i} className="break-inside-avoid">
+                  {msg.role === 'user' ? (
+                    <div className="mb-6">
+                      <div className="flex items-center gap-2 mb-2">
+                        <div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-600">U</div>
+                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">User Query</h3>
+                      </div>
+                      <p className="text-slate-700 pl-8 font-medium">{msg.content.replace(/\[Uploaded:.*?\]\n?/, '')}</p>
+                    </div>
+                  ) : (
+                    <div className="mb-8">
+                      <div className="flex items-center gap-2 mb-4">
+                        <div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div>
+                        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">Strategic Analysis</h3>
+                        {msg.metadata?.isLive && (
+                          <span className="ml-2 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full border border-emerald-200">Live Data Included</span>
+                        )}
+                      </div>
+                      <div className="pl-8">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content}</ReactMarkdown>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="mt-16 pt-6 border-t border-slate-200 text-center">
+              <p className="text-xs text-slate-400">© {new Date().getFullYear()} ProductIntel. Confidential Business Intelligence.</p>
+              <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 PRINT STYLES */}
+      <style jsx global>{`
+        @media print {
+          body * { visibility: hidden; }
+          #printable-report, #printable-report * { visibility: visible; }
+          #printable-report { position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 20px; box-shadow: none; }
+          .no-print { display: none !important; }
+          @page { size: A4; margin: 1.5cm; }
+        }
+      `}</style>
     </div>
   );
 }
