@@ -116,6 +116,7 @@ export default function AIMarketStrategist() {
     URL.revokeObjectURL(url);
   };
 
+  // 🔥 STREAMING SEND MESSAGE
   const sendMessage = async (text?: string) => {
     const msgText = text || input;
     if (!msgText.trim() || loading) return;
@@ -125,39 +126,94 @@ export default function AIMarketStrategist() {
       content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText,
       metadata: { fileName: attachedFile?.name }
     };
+    
     setMessages(prev => [...prev, userMsg]);
     setInput('');
     setLoading(true);
+    setAttachedFile(null);
+
+    // Add a placeholder for the streaming AI response
+    const streamingMsgId = `streaming-${Date.now()}`;
+    setMessages(prev => [...prev, { 
+      id: streamingMsgId,
+      role: 'assistant', 
+      content: '',
+      metadata: {} 
+    }]);
 
     const { data: { user } } = await supabase.auth.getUser();
+    if (!user) { setLoading(false); return; }
+
     try {
       const res = await fetch('/api/ai-strategist', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-user-id': user!.id },
+        headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify({ 
           message: msgText, 
-          history: messages, 
+          history: messages, // Send previous history (excluding the new user msg for now to avoid dupes in backend logic if needed, but backend handles slice)
           sessionId,
           fileContent: attachedFile?.content,
           fileName: attachedFile?.name
         })
       });
-      const data = await res.json();
-      
-      if (res.ok) {
-        setMessages(prev => [...prev, { 
-          role: 'assistant', 
-          content: data.response,
-          metadata: { isLive: data.usedLiveScan, intent: data.intent }
-        }]);
-        setSessionId(data.sessionId);
-        setAttachedFile(null);
-        if (!sessionId) loadSessions();
-      } else {
-        setMessages(prev => [...prev, { role: 'assistant', content: `⚠️ Error: ${data.error}` }]);
+
+      if (!res.ok) {
+        const errorData = await res.json();
+        throw new Error(errorData.error || 'Failed to fetch');
       }
-    } catch (err) {
-      setMessages(prev => [...prev, { role: 'assistant', content: '⚠️ Network error. Please try again.' }]);
+
+      const reader = res.body?.getReader();
+      const decoder = new TextDecoder();
+      let accumulatedContent = '';
+
+      if (reader) {
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+
+          const chunk = decoder.decode(value, { stream: true });
+          const lines = chunk.split('\n').filter(line => line.startsWith('data: '));
+
+          for (const line of lines) {
+            const dataStr = line.replace('data: ', '');
+            try {
+              const parsed = JSON.parse(dataStr);
+              
+              if (parsed.token) {
+                accumulatedContent += parsed.token;
+                // Update the streaming message in real-time
+                setMessages(prev => prev.map(msg => 
+                  msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg
+                ));
+              } 
+              else if (parsed.done) {
+                // Stream finished. Finalize metadata.
+                setMessages(prev => prev.map(msg => 
+                  msg.id === streamingMsgId ? { 
+                    ...msg, 
+                    content: accumulatedContent,
+                    metadata: { 
+                      isLive: parsed.usedLiveScan, 
+                      intent: parsed.intent 
+                    } 
+                  } : msg
+                ));
+                setSessionId(parsed.sessionId);
+                if (!sessionId) loadSessions();
+              }
+              else if (parsed.error) {
+                throw new Error(parsed.error);
+              }
+            } catch (e) {
+              // Ignore partial JSON parse errors during stream
+            }
+          }
+        }
+      }
+    } catch (err: any) {
+      setMessages(prev => prev.map(msg => 
+        msg.id === streamingMsgId ? { ...msg, content: `⚠️ Error: ${err.message}` } : msg
+      ));
     } finally {
       setLoading(false);
     }
@@ -265,7 +321,7 @@ export default function AIMarketStrategist() {
           )}
 
           {messages.map((msg, i) => (
-            <div key={i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+            <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
               <div className={`max-w-[85%] rounded-2xl p-5 sm:p-6 shadow-sm border ${
                 msg.role === 'user' 
                   ? 'bg-indigo-600 border-indigo-600 text-white' 
@@ -280,7 +336,7 @@ export default function AIMarketStrategist() {
                 {msg.role === 'assistant' ? (
                   <div className="prose prose-slate max-w-none prose-sm">
                     <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                      {msg.content}
+                      {msg.content || (loading && i === messages.length - 1 ? 'Thinking...' : '')}
                     </ReactMarkdown>
                   </div>
                 ) : (
@@ -290,7 +346,7 @@ export default function AIMarketStrategist() {
             </div>
           ))}
           
-          {loading && (
+          {loading && messages[messages.length - 1]?.role === 'user' && (
             <div className="flex justify-start">
               <div className="bg-white border border-slate-200 rounded-2xl p-6 shadow-sm">
                 <div className="flex gap-1.5">
