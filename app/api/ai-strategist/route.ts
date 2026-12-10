@@ -29,7 +29,7 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 Groq Call (Non-streaming, used for intent & titles)
+// 🔥 Groq Call (Non-streaming, used for intent, titles & summaries)
 async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -160,8 +160,26 @@ export async function POST(request: NextRequest) {
       usedLiveScan = true;
     }
 
-    // 5. SANITIZE HISTORY & BUILD PROMPT
-    const cleanHistory = (history || []).slice(-6).map((msg: any) => ({
+    // 5. 🔥 SMART SUMMARIZATION (INFINITE MEMORY)
+    let conversationSummary = "";
+    let recentHistory = history || [];
+
+    // If chat is getting long, summarize the older parts to save tokens but keep memory
+    if (recentHistory.length > 8) {
+      // Take messages between the beginning and the last 4 recent messages
+      const oldMessages = recentHistory.slice(0, -4); 
+      // Limit to last 15 old messages to prevent token overflow during summarization
+      const messagesToSummarize = oldMessages.slice(-15); 
+      
+      const summaryText = messagesToSummarize.map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n');
+      const summaryPrompt = `Summarize this conversation history concisely. Retain ALL key business facts, decisions, user preferences, and data points. Do not include pleasantries. Return ONLY the summary text.\n\n${summaryText}`;
+      
+      conversationSummary = await callGroq([{ role: 'user', content: summaryPrompt }]);
+      // Only keep the last 4 messages as actual history
+      recentHistory = recentHistory.slice(-4); 
+    }
+
+    const cleanHistory = recentHistory.slice(-6).map((msg: any) => ({
       role: msg.role === 'user' ? 'user' : 'assistant',
       content: msg.content || ''
     }));
@@ -190,8 +208,12 @@ export async function POST(request: NextRequest) {
     1. ALWAYS tailor advice to the USER'S BUSINESS CONTEXT. Never give generic textbook answers.
     2. Reference SPECIFIC competitors, weaknesses, or website elements.
     3. If analyzing an uploaded file, look for patterns, anomalies, and key metrics.
+    4. Use the CONVERSATION SUMMARY below to remember past context.
 
     ${deepContext}
+
+    CONVERSATION SUMMARY (Past Context):
+    ${conversationSummary || 'None - this is the start of the conversation.'}
 
     TOOL DATA (specific to this query):
     ${toolData.substring(0, 3500) || 'None'}`;
@@ -273,7 +295,6 @@ export async function POST(request: NextRequest) {
                 const content = parsed.choices?.[0]?.delta?.content || '';
                 if (content) {
                   fullResponse += content;
-                  // Send token to frontend
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
                 }
               } catch (e) {
