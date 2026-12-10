@@ -29,7 +29,7 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 Groq Call
+// 🔥 Groq Call (Non-streaming, used for intent & titles)
 async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -38,7 +38,7 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
         'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
         'Content-Type': 'application/json'
       },
-      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 2000 })
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 500 })
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
@@ -81,7 +81,7 @@ export async function GET(request: NextRequest) {
   }
 }
 
-// 🔥 POST: Process Message & Persist
+// 🔥 POST: Stream Response & Persist
 export async function POST(request: NextRequest) {
   try {
     const userId = request.headers.get('x-user-id');
@@ -105,7 +105,6 @@ export async function POST(request: NextRequest) {
     ${fileName ? `User uploaded a file: ${fileName}` : ''}
     Reply ONLY keyword.`;
     let intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
-    console.log('🧭 INTENT:', intent);
 
     // 3. 🔥 DEEP CONTEXT (cached 24h)
     let intelData: any = null;
@@ -167,7 +166,6 @@ export async function POST(request: NextRequest) {
       content: msg.content || ''
     }));
 
-    // 🔥 CITATION ENFORCED SYSTEM PROMPT
     const systemPrompt = `You are ProductIntel AI Strategist, an expert business consultant.
 
     MANDATORY RESPONSE FRAMEWORK (Section 20) — use these headers where relevant:
@@ -187,7 +185,6 @@ export async function POST(request: NextRequest) {
     - Use [[1]] when referencing the USER'S BUSINESS CONTEXT (niche, competitors, website content).
     - Use [[2]] when referencing LIVE WEB SCAN results or specific search data.
     - Use [[3]] when referencing an UPLOADED FILE.
-    Example: "Your competitor eBay struggles with hidden fees [[1]], which is a major opportunity for you."
 
     CRITICAL RULES:
     1. ALWAYS tailor advice to the USER'S BUSINESS CONTEXT. Never give generic textbook answers.
@@ -205,9 +202,7 @@ export async function POST(request: NextRequest) {
       { role: 'user', content: message }
     ];
 
-    const response = await callGroq(finalMessages);
-
-    // 6. PERSIST TO DATABASE
+    // 6. PREPARE DATABASE SESSION
     let currentSessionId = sessionId;
     if (!currentSessionId) {
       const { data: newSession, error: sessionError } = await supabaseAdmin
@@ -218,15 +213,13 @@ export async function POST(request: NextRequest) {
       currentSessionId = newSession.id;
     }
 
+    // Save user message immediately
     const userMessageContent = fileName ? `[Uploaded: ${fileName}]\n${message}` : message;
     await supabaseAdmin.from('chat_messages').insert({
       session_id: currentSessionId, role: 'user', content: userMessageContent
     });
-    await supabaseAdmin.from('chat_messages').insert({
-      session_id: currentSessionId, role: 'assistant', content: response,
-      metadata: { isLive: usedLiveScan, intent, fileName: fileName || null }
-    });
 
+    // Auto-title if first message
     if (history?.length === 0) {
       const titlePrompt = `Generate a concise 3-5 word title for this business analysis conversation based on: "${message}". Return ONLY the title.`;
       const generatedTitle = await callGroq([{ role: 'user', content: titlePrompt }]);
@@ -235,9 +228,87 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    return NextResponse.json({ response, usedLiveScan, intent, sessionId: currentSessionId });
+    // 7. 🔥 STREAM THE AI RESPONSE
+    const stream = new ReadableStream({
+      async start(controller) {
+        const encoder = new TextEncoder();
+        let fullResponse = '';
+
+        try {
+          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+            method: 'POST',
+            headers: {
+              'Authorization': `Bearer ${process.env.GROQ_API_KEY}`,
+              'Content-Type': 'application/json'
+            },
+            body: JSON.stringify({
+              model: 'openai/gpt-oss-120b',
+              messages: finalMessages,
+              temperature: 0.3,
+              max_tokens: 2000,
+              stream: true
+            })
+          });
+
+          if (!res.ok || !res.body) {
+            throw new Error('Failed to stream from Groq');
+          }
+
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+
+          while (true) {
+            const { done, value } = await reader.read();
+            if (done) break;
+
+            const chunk = decoder.decode(value, { stream: true });
+            const lines = chunk.split('\n').filter(line => line.startsWith('data: '));
+
+            for (const line of lines) {
+              const dataStr = line.replace('data: ', '');
+              if (dataStr === '[DONE]') continue;
+
+              try {
+                const parsed = JSON.parse(dataStr);
+                const content = parsed.choices?.[0]?.delta?.content || '';
+                if (content) {
+                  fullResponse += content;
+                  // Send token to frontend
+                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
+                }
+              } catch (e) {
+                // Ignore partial JSON chunks
+              }
+            }
+          }
+
+          // Save full assistant response to DB after stream finishes
+          await supabaseAdmin.from('chat_messages').insert({
+            session_id: currentSessionId, role: 'assistant', content: fullResponse,
+            metadata: { isLive: usedLiveScan, intent, fileName: fileName || null }
+          });
+
+          // Send completion signal
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, intent, usedLiveScan })}\n\n`));
+          controller.close();
+
+        } catch (error: any) {
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
+          controller.close();
+        }
+      }
+    });
+
+    return new Response(stream, {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'Connection': 'keep-alive'
+      }
+    });
+
   } catch (e: any) {
     console.error('CRITICAL ERROR:', e);
-    return NextResponse.json({ response: `## ⚠️ SYSTEM ERROR\n\n${e.message}`, usedLiveScan: false }, { status: 500 });
+    return NextResponse.json({ error: e.message }, { status: 500 });
   }
 }
