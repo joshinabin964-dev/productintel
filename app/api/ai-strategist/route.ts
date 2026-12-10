@@ -90,7 +90,18 @@ export async function POST(request: NextRequest) {
     const { message, history, sessionId, fileContent, fileName } = await request.json();
     if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
 
-    // 1. LOAD CONNECTED URL
+    // 🔥 1. CREDIT CHECK (THE BOUNCER)
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('profiles')
+      .select('credits')
+      .eq('id', userId)
+      .single();
+
+    if (profileError || !profile || profile.credits < 1) {
+      return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
+    }
+
+    // 2. LOAD CONNECTED URL
     let connectedUrl = "";
     const { data: onboarding } = await supabaseAdmin
       .from('onboarding')
@@ -99,14 +110,14 @@ export async function POST(request: NextRequest) {
       .single();
     if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
-    // 2. INTENT CLASSIFICATION
+    // 3. INTENT CLASSIFICATION
     const routerPrompt = `Classify intent: MARKET_RESEARCH, COMPETITOR_ANALYSIS, WEBSITE_AUDIT, LIVE_SEARCH, DATA_ANALYSIS, GENERAL_BUSINESS.
     Query: "${message}"
     ${fileName ? `User uploaded a file: ${fileName}` : ''}
     Reply ONLY keyword.`;
     let intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
 
-    // 3. 🔥 DEEP CONTEXT (cached 24h)
+    // 4. 🔥 DEEP CONTEXT (cached 24h)
     let intelData: any = null;
     let siteContent: string | null = null;
 
@@ -147,7 +158,7 @@ export async function POST(request: NextRequest) {
     if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
     deepContext += `--------------------------------------------------`;
 
-    // 4. EXECUTE SPECIFIC TOOL
+    // 5. EXECUTE SPECIFIC TOOL
     let toolData = "";
     let usedLiveScan = false;
 
@@ -160,22 +171,17 @@ export async function POST(request: NextRequest) {
       usedLiveScan = true;
     }
 
-    // 5. 🔥 SMART SUMMARIZATION (INFINITE MEMORY)
+    // 6. 🔥 SMART SUMMARIZATION (INFINITE MEMORY)
     let conversationSummary = "";
     let recentHistory = history || [];
 
-    // If chat is getting long, summarize the older parts to save tokens but keep memory
     if (recentHistory.length > 8) {
-      // Take messages between the beginning and the last 4 recent messages
       const oldMessages = recentHistory.slice(0, -4); 
-      // Limit to last 15 old messages to prevent token overflow during summarization
       const messagesToSummarize = oldMessages.slice(-15); 
-      
       const summaryText = messagesToSummarize.map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n');
       const summaryPrompt = `Summarize this conversation history concisely. Retain ALL key business facts, decisions, user preferences, and data points. Do not include pleasantries. Return ONLY the summary text.\n\n${summaryText}`;
       
       conversationSummary = await callGroq([{ role: 'user', content: summaryPrompt }]);
-      // Only keep the last 4 messages as actual history
       recentHistory = recentHistory.slice(-4); 
     }
 
@@ -224,7 +230,7 @@ export async function POST(request: NextRequest) {
       { role: 'user', content: message }
     ];
 
-    // 6. PREPARE DATABASE SESSION
+    // 7. PREPARE DATABASE SESSION
     let currentSessionId = sessionId;
     if (!currentSessionId) {
       const { data: newSession, error: sessionError } = await supabaseAdmin
@@ -235,13 +241,11 @@ export async function POST(request: NextRequest) {
       currentSessionId = newSession.id;
     }
 
-    // Save user message immediately
     const userMessageContent = fileName ? `[Uploaded: ${fileName}]\n${message}` : message;
     await supabaseAdmin.from('chat_messages').insert({
       session_id: currentSessionId, role: 'user', content: userMessageContent
     });
 
-    // Auto-title if first message
     if (history?.length === 0) {
       const titlePrompt = `Generate a concise 3-5 word title for this business analysis conversation based on: "${message}". Return ONLY the title.`;
       const generatedTitle = await callGroq([{ role: 'user', content: titlePrompt }]);
@@ -250,7 +254,10 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 7. 🔥 STREAM THE AI RESPONSE
+    // 🔥 8. DEDUCT CREDIT (RIGHT BEFORE STREAMING)
+    await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
+
+    // 9. 🔥 STREAM THE AI RESPONSE
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
@@ -303,13 +310,11 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          // Save full assistant response to DB after stream finishes
           await supabaseAdmin.from('chat_messages').insert({
             session_id: currentSessionId, role: 'assistant', content: fullResponse,
             metadata: { isLive: usedLiveScan, intent, fileName: fileName || null }
           });
 
-          // Send completion signal
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, intent, usedLiveScan })}\n\n`));
           controller.close();
 

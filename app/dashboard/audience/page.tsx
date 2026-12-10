@@ -27,7 +27,6 @@ export default function AIMarketStrategist() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
-  const [isExporting, setIsExporting] = useState(false);
   
   // --- SIMULATOR STATE ---
   const [activeTab, setActiveTab] = useState<'chat' | 'simulator'>('chat');
@@ -36,13 +35,27 @@ export default function AIMarketStrategist() {
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
 
+  // 🔥 CREDIT & PAYWALL STATE
+  const [credits, setCredits] = useState(0);
+  const [showPaywall, setShowPaywall] = useState(false);
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
-  useEffect(() => { loadSessions(); }, []);
+  useEffect(() => { 
+    loadSessions(); 
+    loadCredits(); 
+  }, []);
 
-  // --- CHAT LOGIC ---
+  // 🔥 LOAD CREDITS
+  const loadCredits = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const { data } = await supabase.from('profiles').select('credits').eq('id', user.id).single();
+    if (data) setCredits(data.credits);
+  };
+
   const loadSessions = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -68,6 +81,8 @@ export default function AIMarketStrategist() {
   const sendMessage = async (text?: string) => {
     const msgText = text || input;
     if (!msgText.trim() || loading) return;
+    if (credits <= 0) { setShowPaywall(true); return; } // 🔥 PAYWALL CHECK
+
     const userMsg: Message = { role: 'user', content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText, metadata: { fileName: attachedFile?.name } };
     setMessages(prev => [...prev, userMsg]);
     setInput(''); setLoading(true); setAttachedFile(null);
@@ -80,7 +95,10 @@ export default function AIMarketStrategist() {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify({ message: msgText, history: messages, sessionId, fileContent: attachedFile?.content, fileName: attachedFile?.name })
       });
+      
+      if (res.status === 402) { setShowPaywall(true); setLoading(false); return; } // 🔥 TRIGGER PAYWALL
       if (!res.ok) throw new Error('Failed');
+
       const reader = res.body?.getReader(); const decoder = new TextDecoder(); let accumulatedContent = '';
       if (reader) {
         while (true) {
@@ -95,6 +113,7 @@ export default function AIMarketStrategist() {
               else if (parsed.done) {
                 setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent, metadata: { isLive: parsed.usedLiveScan, intent: parsed.intent } } : msg));
                 setSessionId(parsed.sessionId); if (!sessionId) loadSessions();
+                loadCredits(); // 🔥 UPDATE CREDITS AFTER SUCCESS
               }
             } catch (e) {}
           }
@@ -104,41 +123,36 @@ export default function AIMarketStrategist() {
     finally { setLoading(false); }
   };
 
-  // --- SIMULATOR LOGIC ---
   const runSimulation = async () => {
     if (!simInput.trim() || simLoading) return;
+    if (credits < 10) { setShowPaywall(true); return; } // 🔥 PAYWALL CHECK (10 CREDITS)
+    
     setSimLoading(true); setSimResult(null); setSimProgress(0);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
     try {
-      // Start Simulation
       const res = await fetch('/api/simulator', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify({ productDescription: simInput })
       });
+      
+      if (res.status === 402) { setShowPaywall(true); setSimLoading(false); return; } // 🔥 TRIGGER PAYWALL
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       
       const simId = data.simulationId;
-
-      // Poll for progress
       const poll = setInterval(async () => {
         const pollRes = await fetch(`/api/simulator?id=${simId}`, { headers: { 'x-user-id': user.id } });
         const pollData = await pollRes.json();
         setSimProgress(pollData.progress);
-        
         if (pollData.status === 'completed') {
-          clearInterval(poll);
-          setSimResult(pollData);
-          setSimLoading(false);
+          clearInterval(poll); setSimResult(pollData); setSimLoading(false); loadCredits(); // 🔥 UPDATE CREDITS
         }
-      }, 2000); // Check every 2 seconds
-
+      }, 2000);
     } catch (err: any) { alert(err.message); setSimLoading(false); }
   };
 
-  // --- MARKDOWN COMPONENTS ---
   const markdownComponents = {
     h2: ({ children }: any) => { const text = String(children); const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌'; const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase(); return (<div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100"><span className="text-lg">{icon}</span><h4 className="font-bold text-slate-800 uppercase tracking-wide text-xs">{title}</h4></div>); },
     table: ({ children }: any) => (<div className="overflow-x-auto my-4 border border-slate-200 rounded-lg"><table className="min-w-full divide-y divide-slate-200 text-sm">{children}</table></div>),
@@ -154,7 +168,7 @@ export default function AIMarketStrategist() {
   };
 
   return (
-    <div className="flex h-[calc(100vh-80px)] bg-white">
+    <div className="flex h-[calc(100vh-80px)] bg-white relative">
       <input type="file" ref={fileInputRef} onChange={(e) => { const f = e.target.files?.[0]; if(f) { const r = new FileReader(); r.onload = (ev) => setAttachedFile({name: f.name, content: ev.target?.result as string}); r.readAsText(f); }}} className="hidden" accept=".csv,.txt,.json,.md" />
 
       {/* Sidebar */}
@@ -177,7 +191,7 @@ export default function AIMarketStrategist() {
 
       {/* Main Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* Header with Toggle */}
+        {/* Header with Toggle & Credits */}
         <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
           <div className="flex items-center gap-4">
             <h1 className="text-lg font-bold text-slate-900">ProductIntel</h1>
@@ -186,12 +200,15 @@ export default function AIMarketStrategist() {
               <button onClick={() => setActiveTab('simulator')} className={`px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'simulator' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🧪 Market Simulator</button>
             </div>
           </div>
-          {activeTab === 'chat' && (
-            <div className="flex gap-2">
-              <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
-              <button onClick={() => setIsExporting(true)} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">📄 Export</button>
+          <div className="flex items-center gap-4">
+            {/* 🔥 CREDIT BADGE */}
+            <div className={`px-3 py-1.5 rounded-full text-xs font-bold border ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
+              ⚡ {credits} Credits
             </div>
-          )}
+            {activeTab === 'chat' && (
+              <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
+            )}
+          </div>
         </div>
 
         {/* --- CHAT VIEW --- */}
@@ -236,29 +253,24 @@ export default function AIMarketStrategist() {
         {activeTab === 'simulator' && (
           <div className="flex-1 overflow-y-auto p-8 bg-slate-50">
             <div className="max-w-4xl mx-auto space-y-8">
-              {/* Input Section */}
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers</h2>
-                <p className="text-sm text-slate-500 mb-4">Describe your product, idea, or paste your landing page copy. Our engine will simulate 10 distinct market segments to predict your success.</p>
+                <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
+                <p className="text-sm text-slate-500 mb-4">Describe your product, idea, or paste your landing page copy.</p>
                 <textarea value={simInput} onChange={(e) => setSimInput(e.target.value)} placeholder="e.g. A subscription box for eco-friendly pet toys..." className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm min-h-[120px]" />
-                <button onClick={runSimulation} disabled={simLoading || !simInput.trim()} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2">
+                <button onClick={runSimulation} disabled={simLoading || !simInput.trim() || credits < 10} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2">
                   {simLoading ? `Simulating... ${simProgress}%` : '🚀 Launch Simulation'}
                 </button>
               </div>
 
-              {/* Progress Bar */}
               {simLoading && (
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                   <div className="flex justify-between text-xs font-bold text-slate-500 mb-2 uppercase"><span>Processing Segments</span><span>{simProgress}%</span></div>
                   <div className="w-full bg-slate-100 rounded-full h-2.5"><div className="bg-indigo-600 h-2.5 rounded-full transition-all duration-500" style={{ width: `${simProgress}%` }}></div></div>
-                  <p className="text-xs text-slate-400 mt-3">Analyzing 10 distinct customer tribes... This takes about 30 seconds.</p>
                 </div>
               )}
 
-              {/* Results Dashboard */}
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  {/* Score Cards */}
                   <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
@@ -273,30 +285,9 @@ export default function AIMarketStrategist() {
                       <div className="text-4xl font-black text-slate-400">{simResult.pass_percentage}%</div>
                     </div>
                   </div>
-
-                  {/* Final Report */}
                   <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-                    <h3 className="text-lg font-bold text-slate-900 mb-4 flex items-center gap-2">📊 Final Intelligence Report</h3>
-                    <div className="prose prose-slate max-w-none">
-                      <ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown>
-                    </div>
-                  </div>
-
-                  {/* Segment Breakdown */}
-                  <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-                    <h3 className="text-lg font-bold text-slate-900 mb-4">👥 Segment Breakdown</h3>
-                    <div className="space-y-3">
-                      {simResult.segment_results.map((seg, i) => (
-                        <div key={i} className="flex items-start gap-4 p-4 bg-slate-50 rounded-xl border border-slate-100">
-                          <div className={`w-2 h-2 mt-2 rounded-full shrink-0 ${seg.will_buy === 'yes' ? 'bg-emerald-500' : seg.will_buy === 'no' ? 'bg-red-500' : 'bg-amber-500'}`}></div>
-                          <div className="flex-1">
-                            <div className="font-bold text-sm text-slate-900">{seg.tribe}</div>
-                            <div className="text-xs text-slate-600 mt-1"><span className="font-semibold">Verdict:</span> {seg.will_buy.toUpperCase()} — {seg.reason}</div>
-                            {seg.objection && <div className="text-xs text-red-600 mt-1"><span className="font-semibold">Objection:</span> {seg.objection}</div>}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
+                    <h3 className="text-lg font-bold text-slate-900 mb-4">📊 Final Intelligence Report</h3>
+                    <div className="prose prose-slate max-w-none"><ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown></div>
                   </div>
                 </div>
               )}
@@ -304,6 +295,32 @@ export default function AIMarketStrategist() {
           </div>
         )}
       </div>
+
+      {/* 🔥 PAYWALL MODAL */}
+      {showPaywall && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 text-center relative animate-in zoom-in-95 duration-200">
+            <button onClick={() => setShowPaywall(false)} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
+              <span className="text-3xl">🔒</span>
+            </div>
+            <h2 className="text-2xl font-bold text-slate-900 mb-2">Intelligence Limit Reached</h2>
+            <p className="text-slate-600 mb-6">You've used all your free credits. Upgrade to Pro to unlock unlimited market research, or earn more credits by inviting your team.</p>
+            
+            <div className="space-y-3">
+              <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">
+                Upgrade to Pro ($19/mo)
+              </button>
+              <button onClick={() => setShowPaywall(false)} className="w-full py-3 bg-white border border-slate-200 text-slate-700 font-medium rounded-xl hover:bg-slate-50 transition">
+                Maybe Later
+              </button>
+            </div>
+            <p className="text-[10px] text-slate-400 mt-4">Secure payment processing via Stripe</p>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

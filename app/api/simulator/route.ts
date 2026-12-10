@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-// 🔥 Groq Call (Using the big model as requested)
+// 🔥 Groq Call (Using the big model)
 async function callGroq(messages: any[]) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -13,8 +13,8 @@ async function callGroq(messages: any[]) {
       body: JSON.stringify({ 
         model: 'openai/gpt-oss-120b', 
         messages, 
-        temperature: 0.7, // Higher temp for diverse persona responses
-        max_tokens: 300 // Keep it short to save tokens
+        temperature: 0.7, 
+        max_tokens: 300 
       })
     });
     const data = await res.json();
@@ -44,19 +44,33 @@ export async function POST(request: NextRequest) {
     const { productDescription } = await request.json();
     if (!productDescription) return NextResponse.json({ error: 'No description' }, { status: 400 });
 
-    // 1. Create Simulation Record
+    // 🔥 1. CREDIT CHECK (THE BOUNCER)
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('profiles')
+      .select('credits')
+      .eq('id', userId)
+      .single();
+
+    if (profileError || !profile || profile.credits < 10) {
+      return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
+    }
+
+    // 2. Create Simulation Record
     const { data: sim, error: simError } = await supabaseAdmin
       .from('simulations')
       .insert({ user_id: userId, product_description: productDescription, status: 'running' })
       .select().single();
     if (simError) throw simError;
 
+    // 🔥 3. DEDUCT 10 CREDITS (UPFRONT FOR HEAVY COMPUTE)
+    await supabaseAdmin.from('profiles').update({ credits: profile.credits - 10 }).eq('id', userId);
+
     let totalBuy = 0;
     let totalPass = 0;
     let totalMaybe = 0;
     let segmentResults: any[] = [];
 
-    // 2. The Swarm (10 API Calls)
+    // 4. The Swarm (10 API Calls)
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
       const prompt = `You are evaluating this product on behalf of the "${tribe.name}" segment (${tribe.demo}). Their main motivation is ${tribe.motivation}.
@@ -67,12 +81,10 @@ export async function POST(request: NextRequest) {
 
       const response = await callGroq([{ role: 'user', content: prompt }]);
       
-      // Parse response (handle potential markdown code blocks)
       let jsonStr = response.replace(/```json/g, '').replace(/```/g, '').trim();
       let result = { will_buy: 'maybe', reason: 'Error parsing', objection: 'None' };
       try { result = JSON.parse(jsonStr); } catch (e) { console.log('Parse error for tribe', tribe.name); }
 
-      // Tally votes
       if (result.will_buy?.toLowerCase() === 'yes') totalBuy++;
       else if (result.will_buy?.toLowerCase() === 'no') totalPass++;
       else totalMaybe++;
@@ -83,7 +95,7 @@ export async function POST(request: NextRequest) {
       await supabaseAdmin.from('simulations').update({ progress: (i + 1) * 10 }).eq('id', sim.id);
     }
 
-    // 3. Final Verifier Call (1 API Call)
+    // 5. Final Verifier Call (1 API Call)
     const finalPrompt = `Based on these 10 segment evaluations of a product: ${productDescription}
     Results: ${JSON.stringify(segmentResults)}
     
@@ -94,7 +106,7 @@ export async function POST(request: NextRequest) {
 
     const finalReport = await callGroq([{ role: 'user', content: finalPrompt }]);
 
-    // 4. Save Final Results
+    // 6. Save Final Results
     await supabaseAdmin.from('simulations').update({
       status: 'completed',
       progress: 100,
