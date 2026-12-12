@@ -3,6 +3,8 @@ import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+// 🔥 NEW: Import Recharts
+import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts';
 
 const SUGGESTED_ACTIONS = [
   "Analyze my market size", "Find competitor weaknesses", "Audit my website SEO",
@@ -55,7 +57,7 @@ export default function AIMarketStrategist() {
     loadSessions(); 
     loadCredits(); 
     loadConnectedProduct();
-    loadPastSimulations(); // 🔥 Load history on mount
+    loadPastSimulations();
   }, []);
 
   const loadConnectedProduct = async () => {
@@ -92,7 +94,6 @@ export default function AIMarketStrategist() {
     } catch (e) { console.error(e); }
   };
 
-  // 🔥 LOAD SIMULATION HISTORY
   const loadPastSimulations = async () => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -103,7 +104,6 @@ export default function AIMarketStrategist() {
     } catch (e) { console.error(e); }
   };
 
-  // 🔥 LOAD SINGLE PAST SIMULATION
   const loadSingleSimulation = async (id: string) => {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
@@ -112,7 +112,7 @@ export default function AIMarketStrategist() {
       const data = await res.json();
       if (data && data.status === 'completed') {
         setSimResult(data);
-        setActiveTab('simulator'); // Auto-switch to simulator tab to view it
+        setActiveTab('simulator');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (e) { console.error(e); }
@@ -225,7 +225,7 @@ export default function AIMarketStrategist() {
           setSimResult(pollData); 
           setSimLoading(false); 
           loadCredits();
-          loadPastSimulations(); // 🔥 Refresh history list
+          loadPastSimulations();
         }
       }, 2000);
     } catch (err: any) { alert(err.message); setSimLoading(false); }
@@ -261,6 +261,19 @@ export default function AIMarketStrategist() {
     if (value >= 4) return 'bg-amber-500';
     return 'bg-emerald-500';
   };
+
+  // 🔥 CHART DATA PREPARATION
+  const pieData = simResult ? [
+    { name: 'Will Buy', value: simResult.buy_percentage, color: '#10b981' },
+    { name: 'Maybe', value: simResult.maybe_percentage, color: '#f59e0b' },
+    { name: 'Will Pass', value: simResult.pass_percentage, color: '#ef4444' }
+  ] : [];
+
+  const barData = simResult?.segment_results.map(seg => ({
+    name: seg.tribe.split(' ').slice(0, 2).join(' '), // Shorten name for X-axis
+    confidence: Number(seg.confidence_score) || 5,
+    price_sensitivity: Number(seg.price_sensitivity) || 5
+  })) || [];
 
   const markdownComponents = {
     h2: ({ children }: any) => { const text = String(children); const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌'; const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase(); return (<div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100"><span className="text-lg">{icon}</span><h4 className="font-bold text-slate-800 uppercase tracking-wide text-xs">{title}</h4></div>); },
@@ -370,7 +383,7 @@ export default function AIMarketStrategist() {
         {/* --- SIMULATOR VIEW --- */}
         {activeTab === 'simulator' && (
           <div className="flex-1 overflow-y-auto p-8 bg-slate-50">
-            <div className="max-w-5xl mx-auto space-y-8">
+            <div className="max-w-6xl mx-auto space-y-8">
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
                 <p className="text-sm text-slate-500 mb-6">We automatically extract your product info. No writing required.</p>
@@ -433,6 +446,8 @@ export default function AIMarketStrategist() {
 
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
+                  
+                  {/* 🔥 1. TOP-LEVEL VALIDATION SCORES */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
@@ -452,6 +467,43 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
+                  {/* 🔥 2. VISUAL CHARTS (THE ENTERPRISE LOOK) */}
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                    {/* Pie Chart: Market Sentiment */}
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                      <h3 className="text-lg font-bold text-slate-900 mb-4">🥧 Market Sentiment</h3>
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <PieChart>
+                            <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={5} dataKey="value">
+                              {pieData.map((entry, index) => (
+                                <Cell key={`cell-${index}`} fill={entry.color} />
+                              ))}
+                            </Pie>
+                            <Tooltip />
+                            <Legend verticalAlign="bottom" height={36} />
+                          </PieChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+
+                    {/* Bar Chart: Tribe Confidence */}
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                      <h3 className="text-lg font-bold text-slate-900 mb-4">📊 Purchase Confidence by Tribe</h3>
+                      <div className="h-64">
+                        <ResponsiveContainer width="100%" height="100%">
+                          <BarChart data={barData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
+                            <XAxis dataKey="name" tick={{ fontSize: 10 }} />
+                            <YAxis domain={[0, 10]} tick={{ fontSize: 10 }} />
+                            <Tooltip />
+                            <Bar dataKey="confidence" fill="#6366f1" radius={[4, 4, 0, 0]} name="Confidence (1-10)" />
+                          </BarChart>
+                        </ResponsiveContainer>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 🔥 3. PSYCHOLOGICAL FRICTION HEATMAP */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
@@ -488,6 +540,7 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
+                  {/* 🔥 4. CHURN TRIGGERS */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
@@ -503,6 +556,7 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
+                  {/* 🔥 5. HOSTILE VS FRIENDLY SEGMENTS */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
                       <h3 className="text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
@@ -544,6 +598,7 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
+                  {/* 🔥 6. FINAL VC INTELLIGENCE REPORT */}
                   <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center gap-2 mb-4">
                       <h3 className="text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
