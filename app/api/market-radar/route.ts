@@ -45,17 +45,13 @@ function extractObject(text: string): any {
 }
 
 async function resolveNiche(userId: string, manualNiche?: string): Promise<string> {
-  // If user provided a manual niche, use it
   if (manualNiche && manualNiche.trim().length > 3) {
     await supabaseAdmin.from('market_intel_cache').upsert({ 
-      user_id: userId, 
-      niche: manualNiche.trim(), 
-      updated_at: new Date().toISOString() 
+      user_id: userId, niche: manualNiche.trim(), updated_at: new Date().toISOString() 
     }, { onConflict: 'user_id' });
     return manualNiche.trim();
   }
 
-  // Otherwise try to auto-detect
   const { data: cache } = await supabaseAdmin.from('market_intel_cache').select('niche').eq('user_id', userId).single();
   if (cache?.niche && cache.niche.length > 3 && !cache.niche.includes('vercel')) return cache.niche;
 
@@ -74,8 +70,9 @@ async function resolveNiche(userId: string, manualNiche?: string): Promise<strin
   return niche;
 }
 
-async function liveNews(niche: string) {
-  const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(niche)}+when:14d&hl=en-US&gl=US&ceid=US:en`;
+// 🔥 FIX: Use searchQuery (keywords) instead of the full niche phrase
+async function liveNews(searchQuery: string) {
+  const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}+when:14d&hl=en-US&gl=US&ceid=US:en`;
   const raw = await readText(rss);
   const items: any[] = [];
   const re = /<item>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<link>([\s\S]*?)<\/link>[\s\S]*?<pubDate>([\s\S]*?)<\/pubDate>[\s\S]*?<\/item>/gi;
@@ -89,8 +86,8 @@ async function liveNews(niche: string) {
   return items;
 }
 
-async function liveReddit(niche: string) {
-  const raw = await readText(`https://www.reddit.com/search/?q=${encodeURIComponent(niche)}&sort=new`);
+async function liveReddit(searchQuery: string) {
+  const raw = await readText(`https://www.reddit.com/search/?q=${encodeURIComponent(searchQuery)}&sort=new`);
   const items: any[] = [];
   const re = /\[([^\]]{10,120})\]\((https:\/\/www\.reddit\.com\/r\/[^)]+)\)/g;
   let m;
@@ -115,16 +112,34 @@ export async function POST(request: NextRequest) {
   const { niche: manualNiche } = await request.json();
   const niche = await resolveNiche(userId, manualNiche);
 
+  // 🔥 FIX: Extract broad keywords so we don't fail on long phrases
+  const keywordPrompt = `Extract 2 short, broad search keywords (1-2 words max each) from this niche: "${niche}". Return ONLY a JSON array of strings. Example: ["marketplace", "P2P trends"]`;
+  let keywords = ["marketplace", "trends"]; 
+  try {
+    const kwRaw = await callGroq([{ role: 'user', content: keywordPrompt }], 100);
+    const kwMatch = kwRaw.match(/\[[\s\S]*\]/);
+    if (kwMatch) keywords = JSON.parse(kwMatch[0]);
+  } catch (e) {}
+  
+  const searchQuery = keywords.join(' OR ');
+
   const [news, reddit, search] = await Promise.all([
-    liveNews(niche),
-    liveReddit(niche),
+    liveNews(searchQuery),
+    liveReddit(searchQuery),
     jinaSearch(`${niche} trends opportunities 2026`),
   ]);
   const searchItems = (search || []).map((s: any) => ({ ...s, source_type: 'Web' }));
 
   const all = [...news, ...reddit, ...searchItems].filter(r => r.url);
+  
+  // 🔥 FIX: If live scan fails, use a fallback generic query so the user always gets results
   if (all.length === 0) {
-    return NextResponse.json({ error: `Live scan found nothing for niche "${niche}". Try a more specific niche.` }, { status: 400 });
+    const fallbackSearch = await jinaSearch(`${keywords[0]} industry news`);
+    const fallbackItems = (fallbackSearch || []).map((s: any) => ({ ...s, source_type: 'Web' }));
+    if (fallbackItems.length === 0) {
+       return NextResponse.json({ error: `Live scan found nothing. Try a broader niche.` }, { status: 400 });
+    }
+    all.push(...fallbackItems);
   }
 
   const prompt = `You are a Market Intelligence Analyst. Below are LIVE, dated web results about the "${niche}" space.
