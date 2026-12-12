@@ -17,16 +17,27 @@ async function scrapeUrl(url: string) {
   }
 }
 
-// 🔥 Jina Search (Live Web Scan)
+// 🔥 FIXED Jina Search — correctly parses the ARRAY response
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
-      headers: { 'Accept': 'application/json' }
+      headers: { 'Accept': 'application/json', 'X-Timeout': '12' }
     });
     if (!res.ok) return '';
     const data = await res.json();
-    return data.data?.content || '';
-  } catch (e) { return ''; }
+    // Jina Search returns an ARRAY: { "data": [{ "title": "...", "content": "..." }, ...] }
+    const arr = Array.isArray(data?.data)
+      ? data.data
+      : (data?.data?.content ? [data.data] : []);
+    const text = arr
+      .map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim())
+      .filter(Boolean)
+      .join('\n\n---\n\n');
+    return text.substring(0, 4000);
+  } catch (e) {
+    console.error('jinaSearch error:', e);
+    return '';
+  }
 }
 
 // 🔥 Groq Call (Non-streaming, used for intent, titles & summaries)
