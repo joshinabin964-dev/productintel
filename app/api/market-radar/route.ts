@@ -1,22 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-async function readText(url: string) {
-  try {
-    const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '12' } });
-    if (!res.ok) return '';
-    return await res.text();
-  } catch (e) { return ''; }
-}
-
+// 🔥 RELIABLE Jina Search (Returns clean JSON array)
 async function jinaSearch(query: string) {
   try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'X-Timeout': '12' } });
+    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { 
+      headers: { 'Accept': 'application/json', 'X-Timeout': '15' } 
+    });
     if (!res.ok) return [];
     const data = await res.json();
-    const arr = Array.isArray(data?.data) ? data.data : (data?.data?.content ? [data.data] : []);
-    return arr.map((d: any) => ({ title: d.title || '', url: d.url || '', content: (d.content || d.description || '').substring(0, 500) }));
-  } catch (e) { return []; }
+    // Jina Search returns an array of results
+    const arr = Array.isArray(data?.data) ? data.data : [];
+    return arr.map((d: any) => ({ 
+      title: d.title || '', 
+      url: d.url || '', 
+      content: (d.content || d.description || '').substring(0, 600),
+      date: d.published || 'recent'
+    }));
+  } catch (e) { 
+    console.error('Jina Search Error:', e);
+    return []; 
+  }
 }
 
 async function callGroq(messages: any[], maxTokens = 3000) {
@@ -58,43 +62,13 @@ async function resolveNiche(userId: string, manualNiche?: string): Promise<strin
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
   if (!onboarding?.product_url) return 'SaaS startup';
 
-  const site = await readText(onboarding.product_url);
   const brand = onboarding.product_url.replace(/^https?:\/\//, '').split('/')[0];
-  const prompt = site
-    ? `Based on this product website content, what is the 2-4 word market niche/category? Return ONLY the phrase.\n\n${site.substring(0, 1500)}`
-    : `The product domain is "${brand}". Infer its most likely market niche in 2-4 words. Return ONLY the phrase.`;
+  const prompt = `The product domain is "${brand}". Infer its most likely market niche in 2-4 words. Return ONLY the phrase.`;
   let niche = (await callGroq([{ role: 'user', content: prompt }], 100)).trim().replace(/^["']|["']$/g, '');
   if (!niche || niche.length > 40) niche = 'SaaS startup';
 
   await supabaseAdmin.from('market_intel_cache').upsert({ user_id: userId, niche, updated_at: new Date().toISOString() }, { onConflict: 'user_id' });
   return niche;
-}
-
-// 🔥 FIX: Use searchQuery (keywords) instead of the full niche phrase
-async function liveNews(searchQuery: string) {
-  const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(searchQuery)}+when:14d&hl=en-US&gl=US&ceid=US:en`;
-  const raw = await readText(rss);
-  const items: any[] = [];
-  const re = /<item>[\s\S]*?<title>([\s\S]*?)<\/title>[\s\S]*?<link>([\s\S]*?)<\/link>[\s\S]*?<pubDate>([\s\S]*?)<\/pubDate>[\s\S]*?<\/item>/gi;
-  let m;
-  while ((m = re.exec(raw)) && items.length < 20) {
-    const title = m[1].replace(/&amp;/g, '&').replace(/<!\[CDATA\[|\]\]>/g, '').trim();
-    const url = m[2].trim();
-    const date = m[3].trim();
-    if (title && url) items.push({ title, url, date, source_type: 'News' });
-  }
-  return items;
-}
-
-async function liveReddit(searchQuery: string) {
-  const raw = await readText(`https://www.reddit.com/search/?q=${encodeURIComponent(searchQuery)}&sort=new`);
-  const items: any[] = [];
-  const re = /\[([^\]]{10,120})\]\((https:\/\/www\.reddit\.com\/r\/[^)]+)\)/g;
-  let m;
-  while ((m = re.exec(raw)) && items.length < 10) {
-    items.push({ title: m[1], url: m[2], date: 'recent', source_type: 'Reddit' });
-  }
-  return items;
 }
 
 export async function GET(request: NextRequest) {
@@ -112,48 +86,45 @@ export async function POST(request: NextRequest) {
   const { niche: manualNiche } = await request.json();
   const niche = await resolveNiche(userId, manualNiche);
 
-  // 🔥 FIX: Extract broad keywords so we don't fail on long phrases
+  // 🔥 FIX: Extract 2 broad keywords to cast a wider net
   const keywordPrompt = `Extract 2 short, broad search keywords (1-2 words max each) from this niche: "${niche}". Return ONLY a JSON array of strings. Example: ["marketplace", "P2P trends"]`;
-  let keywords = ["marketplace", "trends"]; 
+  let keywords = [niche.split(' ')[0], niche.split(' ')[1] || 'trends']; 
   try {
     const kwRaw = await callGroq([{ role: 'user', content: keywordPrompt }], 100);
     const kwMatch = kwRaw.match(/\[[\s\S]*\]/);
     if (kwMatch) keywords = JSON.parse(kwMatch[0]);
   } catch (e) {}
   
-  const searchQuery = keywords.join(' OR ');
-
-  const [news, reddit, search] = await Promise.all([
-    liveNews(searchQuery),
-    liveReddit(searchQuery),
-    jinaSearch(`${niche} trends opportunities 2026`),
+  // 🔥 FIX: Run 3 parallel searches to GUARANTEE live results
+  const [search1, search2, search3] = await Promise.all([
+    jinaSearch(niche),
+    jinaSearch(`${keywords[0]} news`),
+    jinaSearch(`${keywords[1] || 'industry'} trends 2026`)
   ]);
-  const searchItems = (search || []).map((s: any) => ({ ...s, source_type: 'Web' }));
 
-  const all = [...news, ...reddit, ...searchItems].filter(r => r.url);
-  
-  // 🔥 FIX: If live scan fails, use a fallback generic query so the user always gets results
+  // Merge and remove duplicates
+  const allMap = new Map<string, any>();
+  [...search1, ...search2, ...search3].forEach(item => {
+    if (item.url && item.title) allMap.set(item.url, { ...item, source_type: 'Web' });
+  });
+  const all = Array.from(allMap.values());
+
   if (all.length === 0) {
-    const fallbackSearch = await jinaSearch(`${keywords[0]} industry news`);
-    const fallbackItems = (fallbackSearch || []).map((s: any) => ({ ...s, source_type: 'Web' }));
-    if (fallbackItems.length === 0) {
-       return NextResponse.json({ error: `Live scan found nothing. Try a broader niche.` }, { status: 400 });
-    }
-    all.push(...fallbackItems);
+    return NextResponse.json({ error: `Live scan found nothing for "${niche}". Try a broader niche.` }, { status: 400 });
   }
 
-  const prompt = `You are a Market Intelligence Analyst. Below are LIVE, dated web results about the "${niche}" space.
+  const prompt = `You are a Market Intelligence Analyst. Below are LIVE web results about the "${niche}" space.
 
-${all.slice(0, 30).map(r => `- [${r.source_type}] ${r.title}\n  URL: ${r.url}\n  Date: ${r.date}`).join('\n\n')}
+${all.slice(0, 25).map(r => `- [${r.source_type}] ${r.title}\n  URL: ${r.url}\n  Date: ${r.date}`).join('\n\n')}
 
 Identify the 5 most actionable market shifts RIGHT NOW. Rules:
 - "evidence_url" MUST be copied exactly from a URL above. Never invent a URL.
 - threat_level 1-10 (how much it could hurt the business). opportunity_score 1-10 (how fast they can capitalize).
 - counter_move = the specific action to take THIS WEEK.
-- freshness_days = how recent based on the date above.
+- freshness_days = how recent based on the date above (estimate 1-30).
 
 Output ONLY valid JSON:
-{"signals":[{"title":"...","source_type":"News|Reddit|Web","summary":"...","threat_level":<1-10>,"opportunity_score":<1-10>,"counter_move":"...","evidence_url":"...","freshness_days":<int>}],"summary":"one sentence on overall market state"}`;
+{"signals":[{"title":"...","source_type":"Web","summary":"...","threat_level":<1-10>,"opportunity_score":<1-10>,"counter_move":"...","evidence_url":"...","freshness_days":<int>}],"summary":"one sentence on overall market state"}`;
 
   const raw = await callGroq([{ role: 'user', content: prompt }], 3000);
   if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider failed.' }, { status: 502 });
@@ -161,11 +132,16 @@ Output ONLY valid JSON:
   const result = extractObject(raw);
   if (!result || !Array.isArray(result.signals)) return NextResponse.json({ error: 'Failed to parse live signals.' }, { status: 500 });
 
+  // Hard guard: drop any signal whose evidence_url wasn't in our live set
   const validUrls = new Set(all.map(a => a.url));
   result.signals = result.signals.filter((s: any) => validUrls.has(s.evidence_url));
 
   const { data: saved, error } = await supabaseAdmin.from('market_radar').insert({
-    user_id: userId, niche, signals: result.signals, sources_scanned: [news.length ? 'News' : '', reddit.length ? 'Reddit' : '', searchItems.length ? 'Web' : ''].filter(Boolean), last_scanned_at: new Date().toISOString()
+    user_id: userId, 
+    niche, 
+    signals: result.signals, 
+    sources_scanned: ['Web Search'], 
+    last_scanned_at: new Date().toISOString()
   }).select().single();
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
 
