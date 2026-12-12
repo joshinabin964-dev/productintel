@@ -17,7 +17,14 @@ export default function CompetitorSpy() {
     if (!user) return;
     const res = await fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } });
     const data = await res.json();
-    if (Array.isArray(data)) setCompetitors(data);
+    if (Array.isArray(data)) {
+      setCompetitors(data);
+      // 🔥 Auto-open the first completed rival's saved report so page isn't empty
+      const firstCompleted = data.find((c: any) => c.status === 'completed' && c.analysis);
+      if (firstCompleted && !activeReport) {
+        setActiveReport({ url: firstCompleted.url, ...(firstCompleted.analysis || {}) });
+      }
+    }
   };
 
   const handleDiscover = async () => {
@@ -48,8 +55,35 @@ export default function CompetitorSpy() {
     else { const d = await res.json(); setNotice('⚠️ ' + (d.error || 'Add failed.')); }
   };
 
+  // 🔥 VIEW SAVED REPORT — zero API cost, instant
+  const handleViewSaved = (comp: any) => {
+    if (comp.analysis) {
+      setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
+    }
+  };
+
+  // 🔥 FORCE RE-SCAN — only when user explicitly clicks refresh
+  const handleForceRescan = async (url: string) => {
+    setAnalyzingUrl(url);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const res = await fetch('/api/competitor-spy', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
+      body: JSON.stringify({ action: 'analyze', url, force: true })
+    });
+    const data = await res.json();
+    if (res.ok && data.analysis) {
+      setActiveReport({ url, ...data.analysis });
+      await loadCompetitors();
+    } else {
+      setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
+    }
+    setAnalyzingUrl(null);
+  };
+
+  // 🔥 FIRST-TIME SPY — only for pending rivals
   const handleSpy = async (url: string) => {
-    setAnalyzingUrl(url); setActiveReport(null);
+    setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const res = await fetch('/api/competitor-spy', {
@@ -57,8 +91,12 @@ export default function CompetitorSpy() {
       body: JSON.stringify({ action: 'analyze', url })
     });
     const data = await res.json();
-    if (res.ok && data.analysis) { setActiveReport({ url, ...data.analysis }); await loadCompetitors(); }
-    else { setNotice('⚠️ ' + (data.error || 'Analysis failed.')); }
+    if (res.ok && data.analysis) {
+      setActiveReport({ url, ...data.analysis });
+      await loadCompetitors();
+    } else {
+      setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
+    }
     setAnalyzingUrl(null);
   };
 
@@ -91,20 +129,37 @@ export default function CompetitorSpy() {
       ) : (
         <div className="space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {competitors.map((comp, i) => (
-              <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
-                  <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
-                  <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${comp.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                    {comp.status === 'completed' ? '✅ Spied' : '⏳ Pending'}
+            {competitors.map((comp, i) => {
+              const isCompleted = comp.status === 'completed' && comp.analysis;
+              const isAnalyzing = analyzingUrl === comp.url;
+              return (
+                <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+                  <div>
+                    <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
+                    <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
+                    <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                      {isCompleted ? '✅ Spied' : '⏳ Pending'}
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-2">
+                    {isCompleted ? (
+                      <>
+                        <button onClick={() => handleViewSaved(comp)} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2">
+                          📂 View Saved Report
+                        </button>
+                        <button onClick={() => handleForceRescan(comp.url)} disabled={isAnalyzing} className="w-full py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                          {isAnalyzing ? <div className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin"></div> : '🔄 Refresh (re-scan)'}
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => handleSpy(comp.url)} disabled={isAnalyzing} className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                        {isAnalyzing ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '🕵️ Spy Now'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <button onClick={() => handleSpy(comp.url)} disabled={analyzingUrl === comp.url} className="mt-4 w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
-                  {analyzingUrl === comp.url ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '🕵️ Spy Now'}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {activeReport && (
