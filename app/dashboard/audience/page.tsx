@@ -17,8 +17,10 @@ interface Message {
 }
 interface Session { id: string; title: string; updated_at: string; }
 interface SimResult {
+  id?: string;
   validation_score: number; buy_percentage: number; pass_percentage: number;
   maybe_percentage: number; segment_results: any[]; final_report: string; status: string; progress: number;
+  product_description?: string; created_at?: string;
 }
 
 export default function AIMarketStrategist() {
@@ -297,21 +299,56 @@ export default function AIMarketStrategist() {
     <div className="flex h-[calc(100vh-80px)] bg-white relative">
       <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
-      {/* Sidebar */}
-      <div className="w-72 border-r border-slate-200 bg-slate-50 flex flex-col shrink-0">
+      {/* 🔥 SMART SIDEBAR — Changes based on active tab */}
+      <div className={`border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 transition-all duration-300 ${activeTab === 'simulator' ? 'w-64' : 'w-72'}`}>
         <div className="p-4 border-b border-slate-200 bg-white">
-          <button onClick={startNewSession} className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm">
-            <span className="text-lg leading-none">+</span> New Session
+          <button 
+            onClick={activeTab === 'chat' ? startNewSession : () => setSimResult(null)} 
+            className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm"
+          >
+            <span className="text-lg leading-none">+</span> {activeTab === 'chat' ? 'New Session' : 'New Simulation'}
           </button>
         </div>
+        
         <div className="flex-1 overflow-y-auto p-3 space-y-1">
-          <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 py-2 mt-2">Recent Sessions</div>
-          {sessions.map(session => (
-            <button key={session.id} onClick={() => loadSession(session.id)} className={`w-full text-left px-3 py-3 rounded-lg text-sm transition border ${sessionId === session.id ? 'bg-white border-indigo-200 text-indigo-700 shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}>
-              <div className="truncate font-medium">{session.title}</div>
-              <div className="text-[10px] text-slate-400 mt-1">{new Date(session.updated_at).toLocaleDateString()}</div>
-            </button>
-          ))}
+          {activeTab === 'chat' ? (
+            <>
+              <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 py-2 mt-2">Recent Chat Sessions</div>
+              {sessions.length === 0 ? (
+                <div className="px-3 py-4 text-xs text-slate-400 text-center">No chat sessions yet.</div>
+              ) : (
+                sessions.map(session => (
+                  <button key={session.id} onClick={() => loadSession(session.id)} className={`w-full text-left px-3 py-3 rounded-lg text-sm transition border ${sessionId === session.id ? 'bg-white border-indigo-200 text-indigo-700 shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}>
+                    <div className="truncate font-medium">{session.title}</div>
+                    <div className="text-[10px] text-slate-400 mt-1">{new Date(session.updated_at).toLocaleDateString()}</div>
+                  </button>
+                ))
+              )}
+            </>
+          ) : (
+            <>
+              <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider px-3 py-2 mt-2">Recent Simulations</div>
+              {pastSimulations.length === 0 ? (
+                <div className="px-3 py-4 text-xs text-slate-400 text-center">No simulations yet.</div>
+              ) : (
+                pastSimulations.map((sim) => (
+                  <button 
+                    key={sim.id} 
+                    onClick={() => loadSingleSimulation(sim.id)} 
+                    className={`w-full text-left px-3 py-3 rounded-lg text-sm transition border ${simResult?.id === sim.id ? 'bg-white border-indigo-200 text-indigo-700 shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}
+                  >
+                    <div className="flex justify-between items-center mb-1">
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded ${sim.validation_score > 70 ? 'bg-emerald-100 text-emerald-700' : sim.validation_score > 40 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+                        {sim.validation_score}
+                      </span>
+                      <span className="text-[10px] text-slate-400">{new Date(sim.created_at).toLocaleDateString()}</span>
+                    </div>
+                    <div className="truncate font-medium text-xs">{sim.product_description || 'Untitled Simulation'}</div>
+                  </button>
+                ))
+              )}
+            </>
+          )}
         </div>
       </div>
 
@@ -419,7 +456,7 @@ export default function AIMarketStrategist() {
                 </div>
               )}
 
-              {/* 🔥 TIME MACHINE: RECENT SIMULATIONS HISTORY */}
+              {/* 🔥 TIME MACHINE: RECENT SIMULATIONS HISTORY (only shows when no result is active) */}
               {pastSimulations.length > 0 && !simLoading && !simResult && (
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                   <h3 className="text-lg font-bold text-slate-900 mb-4">🕒 Recent Simulations</h3>
