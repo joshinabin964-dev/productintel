@@ -30,7 +30,7 @@ export default function CompetitorSpy() {
     });
     const data = await res.json();
     if (res.ok) {
-      if (data.found === 0) setNotice('⚠️ Auto-discovery found 0 rivals. Your connected site may be too generic or blank — add a rival URL manually below.');
+      if (data.found === 0) setNotice('⚠️ AI could not map your connected page to a niche. Make sure your connected product URL is a real, live product page — then hit Discover again.');
       await loadCompetitors();
     } else { setNotice('⚠️ ' + (data.error || 'Discovery failed.')); }
     setLoadingDiscovery(false);
@@ -74,7 +74,7 @@ export default function CompetitorSpy() {
         </button>
       </div>
 
-      {/* Manual add (always available, 0 AI cost) */}
+      {/* Manual add (last-resort, 0 AI cost) */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 mb-6 flex flex-col sm:flex-row gap-3">
         <input type="text" value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleManualAdd()} placeholder="Paste a rival's URL (e.g. competitor.com)" className="flex-1 px-4 py-2.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
         <button onClick={handleManualAdd} disabled={!manualUrl.trim()} className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-40">+ Add Rival</button>
