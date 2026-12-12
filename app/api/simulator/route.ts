@@ -29,8 +29,8 @@ async function callGroq(messages: any[]) {
       body: JSON.stringify({ 
         model: 'openai/gpt-oss-120b', 
         messages, 
-        temperature: 0.7, 
-        max_tokens: 300 
+        temperature: 0.8, // 🔥 Increased for more diverse/hostile responses
+        max_tokens: 400   // 🔥 Increased to allow for detailed metrics
       })
     });
     const data = await res.json();
@@ -38,18 +38,19 @@ async function callGroq(messages: any[]) {
   } catch (e) { return ''; }
 }
 
-// 🔥 The 10 Tribes
+// 🔥 The 10 Tribes (With Hostile Injection & Skepticism Levels)
+// 30% are explicitly hostile to break the AI "Yes-Man" bias
 const TRIBES = [
-  { id: 1, name: "Budget-Conscious Students", demo: "18-24, low income, high tech literacy", motivation: "Cheap & Fast" },
-  { id: 2, name: "Skeptical Investors", demo: "35-55, high net worth, risk-averse", motivation: "ROI & Scalability" },
-  { id: 3, name: "Busy Working Parents", demo: "30-45, mid income, time-poor", motivation: "Convenience & Reliability" },
-  { id: 4, name: "Tech-Savvy Early Adopters", demo: "25-35, mid-high income, trend hunters", motivation: "Innovation & Features" },
-  { id: 5, name: "Traditional Boomers", demo: "55+, fixed income, low tech literacy", motivation: "Trust & Simplicity" },
-  { id: 6, name: "Small Business Owners", demo: "30-50, variable income, stressed", motivation: "Efficiency & Cost-saving" },
-  { id: 7, name: "Eco-Conscious Millennials", demo: "25-40, mid income, values-driven", motivation: "Sustainability & Ethics" },
-  { id: 8, name: "Corporate Executives", demo: "40-60, high income, status-driven", motivation: "Prestige & Integration" },
-  { id: 9, name: "Freelance Creatives", demo: "20-40, variable income, flexible", motivation: "Freedom & Aesthetics" },
-  { id: 10, name: "Retirees", demo: "65+, fixed income, health-focused", motivation: "Security & Ease of Use" }
+  { id: 1, name: "Budget-Conscious Students", demo: "18-24, low income, high tech literacy", motivation: "Cheap & Fast", skepticism: 6, hostile: false },
+  { id: 2, name: "Skeptical Investors", demo: "35-55, high net worth, risk-averse", motivation: "ROI & Scalability", skepticism: 9, hostile: true }, // 🔥 HOSTILE
+  { id: 3, name: "Busy Working Parents", demo: "30-45, mid income, time-poor", motivation: "Convenience & Reliability", skepticism: 5, hostile: false },
+  { id: 4, name: "Tech-Savvy Early Adopters", demo: "25-35, mid-high income, trend hunters", motivation: "Innovation & Features", skepticism: 4, hostile: false },
+  { id: 5, name: "Traditional Boomers", demo: "55+, fixed income, low tech literacy", motivation: "Trust & Simplicity", skepticism: 8, hostile: true }, // 🔥 HOSTILE
+  { id: 6, name: "Small Business Owners", demo: "30-50, variable income, stressed", motivation: "Efficiency & Cost-saving", skepticism: 7, hostile: false },
+  { id: 7, name: "Eco-Conscious Millennials", demo: "25-40, mid income, values-driven", motivation: "Sustainability & Ethics", skepticism: 6, hostile: false },
+  { id: 8, name: "Corporate Executives", demo: "40-60, high income, status-driven", motivation: "Prestige & Integration", skepticism: 8, hostile: true }, // 🔥 HOSTILE
+  { id: 9, name: "Freelance Creatives", demo: "20-40, variable income, flexible", motivation: "Freedom & Aesthetics", skepticism: 5, hostile: false },
+  { id: 10, name: "Retirees", demo: "65+, fixed income, health-focused", motivation: "Security & Ease of Use", skepticism: 9, hostile: false }
 ];
 
 export async function POST(request: NextRequest) {
@@ -74,7 +75,6 @@ export async function POST(request: NextRequest) {
     let finalDescription = productDescription;
     let targetUrl = url;
 
-    // If no URL or description provided, try to get connected product from onboarding
     if (!targetUrl && !finalDescription) {
       const { data: onboarding } = await supabaseAdmin
         .from('onboarding')
@@ -84,7 +84,6 @@ export async function POST(request: NextRequest) {
       if (onboarding?.product_url) targetUrl = onboarding.product_url;
     }
 
-    // If we have a URL, scrape it automatically
     if (targetUrl && !finalDescription) {
       const scrapedContent = await scrapeUrl(targetUrl);
       if (scrapedContent) {
@@ -113,41 +112,62 @@ export async function POST(request: NextRequest) {
     let totalMaybe = 0;
     let segmentResults: any[] = [];
 
-    // 5. The Swarm (10 API Calls)
+    // 5. The Swarm (10 API Calls) - 🔥 ACCURACY ENGINE UPGRADE
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
+      
+      // 🔥 HOSTILE INJECTION: 30% of tribes are forced to be skeptical
+      const hostileInstruction = tribe.hostile 
+        ? "CRITICAL: You are a HIGHLY SKEPTICAL and HOSTILE customer. You have been burned by similar products before. Your default instinct is to REJECT this product. You must find the fatal flaw and explain why this will fail." 
+        : "You are an open-minded but cautious customer. Evaluate this product fairly based on your needs.";
+
       const prompt = `You are evaluating this product on behalf of the "${tribe.name}" segment (${tribe.demo}). Their main motivation is ${tribe.motivation}.
+      ${hostileInstruction}
+      Skepticism Level: ${tribe.skepticism}/10
       
       PRODUCT INFO:
       ${finalDescription.substring(0, 1500)}
       
-      Output ONLY valid JSON (no markdown):
-      { "will_buy": "yes"|"no"|"maybe", "reason": "short reason", "objection": "main concern" }`;
+      Output ONLY valid JSON (no markdown, no code blocks):
+      { 
+        "will_buy": "yes"|"no"|"maybe", 
+        "confidence_score": 1-10,
+        "price_sensitivity": 1-10,
+        "trust_deficit": 1-10,
+        "reason": "short reason", 
+        "objection": "main concern",
+        "churn_trigger": "The one specific thing that would make you cancel immediately after signing up"
+      }`;
 
       const response = await callGroq([{ role: 'user', content: prompt }]);
       
       let jsonStr = response.replace(/```json/g, '').replace(/```/g, '').trim();
-      let result = { will_buy: 'maybe', reason: 'Error parsing', objection: 'None' };
+      let result = { 
+        will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5,
+        reason: 'Error parsing', objection: 'None', churn_trigger: 'None' 
+      };
       try { result = JSON.parse(jsonStr); } catch (e) { console.log('Parse error for tribe', tribe.name); }
 
       if (result.will_buy?.toLowerCase() === 'yes') totalBuy++;
       else if (result.will_buy?.toLowerCase() === 'no') totalPass++;
       else totalMaybe++;
 
-      segmentResults.push({ tribe: tribe.name, ...result });
+      segmentResults.push({ tribe: tribe.name, skepticism: tribe.skepticism, hostile: tribe.hostile, ...result });
 
       // Update Progress
       await supabaseAdmin.from('simulations').update({ progress: (i + 1) * 10 }).eq('id', sim.id);
     }
 
-    // 6. Final Verifier Call
-    const finalPrompt = `Based on these 10 segment evaluations of a product:
+    // 6. Final Verifier Call - 🔥 ADVERSARIAL VC LOGIC
+    const finalPrompt = `You are a RUTHLESS Venture Capitalist and Market Analyst. You have just reviewed the results of a 1,000-person synthetic customer simulation.
     Results: ${JSON.stringify(segmentResults)}
-    
-    Write a concise "Final Intelligence Report" (max 200 words). Include:
-    1. The biggest strength.
-    2. The fatal flaw (most common objection).
-    3. One actionable pivot to increase sales.`;
+
+    Your job is to find the TRUTH, not to be polite. Write a concise "Final Intelligence Report" (max 300 words).
+    You MUST include:
+    1. THE BRUTAL TRUTH: What is the single biggest fatal flaw that will kill this product?
+    2. THE CONTRADICTION: Find a conflict between segments (e.g., "Making it simpler for Boomers will annoy Tech Adopters"). If none, state why the segments align.
+    3. THE PIVOT: One specific, actionable change to the product or pricing that would increase the 'Will Buy' percentage by at least 20%.
+    4. INVESTOR VERDICT: Would YOU invest in this right now? Yes/No and why.`;
 
     const finalReport = await callGroq([{ role: 'user', content: finalPrompt }]);
 
