@@ -37,6 +37,9 @@ export default function AIMarketStrategist() {
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
+  
+  // 🔥 HISTORY STATE
+  const [pastSimulations, setPastSimulations] = useState<any[]>([]);
 
   // 🔥 CREDIT & MODAL STATES
   const [credits, setCredits] = useState(0);
@@ -52,6 +55,7 @@ export default function AIMarketStrategist() {
     loadSessions(); 
     loadCredits(); 
     loadConnectedProduct();
+    loadPastSimulations(); // 🔥 Load history on mount
   }, []);
 
   const loadConnectedProduct = async () => {
@@ -85,6 +89,32 @@ export default function AIMarketStrategist() {
       const res = await fetch(`/api/ai-strategist?sessionId=${id}`, { headers: { 'x-user-id': user.id } });
       const data = await res.json();
       if (data.messages) { setMessages(data.messages); setSessionId(id); }
+    } catch (e) { console.error(e); }
+  };
+
+  // 🔥 LOAD SIMULATION HISTORY
+  const loadPastSimulations = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    try {
+      const res = await fetch('/api/simulator', { headers: { 'x-user-id': user.id } });
+      const data = await res.json();
+      if (Array.isArray(data)) setPastSimulations(data);
+    } catch (e) { console.error(e); }
+  };
+
+  // 🔥 LOAD SINGLE PAST SIMULATION
+  const loadSingleSimulation = async (id: string) => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    try {
+      const res = await fetch(`/api/simulator?id=${id}`, { headers: { 'x-user-id': user.id } });
+      const data = await res.json();
+      if (data && data.status === 'completed') {
+        setSimResult(data);
+        setActiveTab('simulator'); // Auto-switch to simulator tab to view it
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     } catch (e) { console.error(e); }
   };
 
@@ -191,13 +221,17 @@ export default function AIMarketStrategist() {
         const pollData = await pollRes.json();
         setSimProgress(pollData.progress);
         if (pollData.status === 'completed') {
-          clearInterval(poll); setSimResult(pollData); setSimLoading(false); loadCredits();
+          clearInterval(poll); 
+          setSimResult(pollData); 
+          setSimLoading(false); 
+          loadCredits();
+          loadPastSimulations(); // 🔥 Refresh history list
         }
       }, 2000);
     } catch (err: any) { alert(err.message); setSimLoading(false); }
   };
 
-  // 🔥 HELPER: Compute average psychological metrics safely (handles old sims without these fields)
+  // 🔥 HELPER: Compute average psychological metrics safely
   const getAvgMetrics = () => {
     if (!simResult?.segment_results?.length) return { price: 0, trust: 0, confidence: 0 };
     const segments = simResult.segment_results;
@@ -218,7 +252,6 @@ export default function AIMarketStrategist() {
   };
 
   const getMetricColor = (value: number, invert = false) => {
-    // For price_sensitivity & trust_deficit: high = bad (red). For confidence: high = good (green).
     if (invert) {
       if (value >= 7) return 'bg-emerald-500';
       if (value >= 4) return 'bg-amber-500';
@@ -349,37 +382,19 @@ export default function AIMarketStrategist() {
                 </div>
 
                 {simMode === 'url' && (
-                  <input 
-                    type="text" 
-                    value={simUrl} 
-                    onChange={(e) => setSimUrl(e.target.value)} 
-                    placeholder="https://your-landing-page.com" 
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
-                  />
+                  <input type="text" value={simUrl} onChange={(e) => setSimUrl(e.target.value)} placeholder="https://your-landing-page.com" className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm" />
                 )}
-                
                 {simMode === 'connected' && (
                   <div className="p-4 bg-slate-50 border border-slate-200 rounded-xl">
                     <div className="text-xs font-bold text-slate-500 uppercase mb-1">Connected Product URL</div>
                     <div className="text-sm text-slate-800 font-medium break-all">{connectedUrl || 'No product connected. Go to Overview to connect one.'}</div>
                   </div>
                 )}
-
                 {simMode === 'manual' && (
-                  <textarea 
-                    value={simInput} 
-                    onChange={(e) => setSimInput(e.target.value)} 
-                    placeholder="Describe your product manually..." 
-                    className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
-                    style={{ minHeight: '120px', height: '120px', resize: 'vertical' }}
-                  />
+                  <textarea value={simInput} onChange={(e) => setSimInput(e.target.value)} placeholder="Describe your product manually..." className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm" style={{ minHeight: '120px', height: '120px', resize: 'vertical' }} />
                 )}
 
-                <button 
-                  onClick={runSimulation} 
-                  disabled={simLoading || (simMode === 'url' && !simUrl) || (simMode === 'connected' && !connectedUrl) || (simMode === 'manual' && !simInput) || credits < 10} 
-                  className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2"
-                >
+                <button onClick={runSimulation} disabled={simLoading || (simMode === 'url' && !simUrl) || (simMode === 'connected' && !connectedUrl) || (simMode === 'manual' && !simInput) || credits < 10} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2">
                   {simLoading ? `Simulating... ${simProgress}%` : '🚀 Launch Simulation'}
                 </button>
               </div>
@@ -391,10 +406,33 @@ export default function AIMarketStrategist() {
                 </div>
               )}
 
+              {/* 🔥 TIME MACHINE: RECENT SIMULATIONS HISTORY */}
+              {pastSimulations.length > 0 && !simLoading && !simResult && (
+                <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                  <h3 className="text-lg font-bold text-slate-900 mb-4">🕒 Recent Simulations</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {pastSimulations.map((sim) => (
+                      <button
+                        key={sim.id}
+                        onClick={() => loadSingleSimulation(sim.id)}
+                        className="text-left p-4 bg-slate-50 hover:bg-indigo-50 border border-slate-200 hover:border-indigo-300 rounded-xl transition group"
+                      >
+                        <div className="flex justify-between items-start mb-2">
+                          <span className={`text-xs font-bold px-2 py-1 rounded-full ${sim.validation_score > 70 ? 'bg-emerald-100 text-emerald-700' : sim.validation_score > 40 ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700'}`}>
+                            {sim.validation_score}/100
+                          </span>
+                          <span className="text-[10px] text-slate-400">{new Date(sim.created_at).toLocaleDateString()}</span>
+                        </div>
+                        <div className="text-sm font-bold text-slate-800 truncate mb-1">{sim.product_description || 'Untitled Simulation'}</div>
+                        <div className="text-xs text-slate-500">Buy: {sim.buy_percentage}% • Pass: {sim.pass_percentage}%</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  
-                  {/* 🔥 1. TOP-LEVEL VALIDATION SCORES */}
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
@@ -414,7 +452,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 2. PSYCHOLOGICAL FRICTION HEATMAP */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
@@ -429,7 +466,6 @@ export default function AIMarketStrategist() {
                         <div className="w-full bg-slate-100 rounded-full h-2.5">
                           <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.price)}`} style={{ width: `${avgMetrics.price * 10}%` }}></div>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">How much the price hurts buying decisions</p>
                       </div>
                       <div>
                         <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1.5">
@@ -439,7 +475,6 @@ export default function AIMarketStrategist() {
                         <div className="w-full bg-slate-100 rounded-full h-2.5">
                           <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.trust)}`} style={{ width: `${avgMetrics.trust * 10}%` }}></div>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">Skepticism about your claims & credibility</p>
                       </div>
                       <div>
                         <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1.5">
@@ -449,12 +484,10 @@ export default function AIMarketStrategist() {
                         <div className="w-full bg-slate-100 rounded-full h-2.5">
                           <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.confidence, true)}`} style={{ width: `${avgMetrics.confidence * 10}%` }}></div>
                         </div>
-                        <p className="text-[11px] text-slate-500 mt-1">How sure customers are they'll actually buy</p>
                       </div>
                     </div>
                   </div>
 
-                  {/* 🔥 3. CHURN TRIGGERS (The Killer Insight) */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
@@ -470,14 +503,11 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 4. HOSTILE VS FRIENDLY SEGMENTS */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
                       <h3 className="text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
                       <p className="text-xs text-red-600 mb-4">Actively skeptical — looking for reasons to say NO</p>
-                      {hostileSegments.length === 0 ? (
-                        <p className="text-xs text-slate-500">No hostile segments in this run.</p>
-                      ) : (
+                      {hostileSegments.length === 0 ? <p className="text-xs text-slate-500">No hostile segments in this run.</p> : (
                         <div className="space-y-3">
                           {hostileSegments.map((seg, i) => (
                             <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg">
@@ -497,9 +527,7 @@ export default function AIMarketStrategist() {
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-200">
                       <h3 className="text-lg font-bold text-emerald-900 mb-1">🟢 Friendly Segments</h3>
                       <p className="text-xs text-emerald-600 mb-4">Open-minded — evaluating fairly</p>
-                      {friendlySegments.length === 0 ? (
-                        <p className="text-xs text-slate-500">No friendly segments in this run.</p>
-                      ) : (
+                      {friendlySegments.length === 0 ? <p className="text-xs text-slate-500">No friendly segments in this run.</p> : (
                         <div className="space-y-3">
                           {friendlySegments.map((seg, i) => (
                             <div key={i} className="p-3 bg-emerald-50 border border-emerald-100 rounded-lg">
@@ -516,7 +544,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 5. FINAL VC INTELLIGENCE REPORT */}
                   <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center gap-2 mb-4">
                       <h3 className="text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
@@ -525,6 +552,12 @@ export default function AIMarketStrategist() {
                     <div className="prose prose-slate max-w-none"><ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown></div>
                   </div>
 
+                  {/* 🔥 CLEAR BUTTON TO SEE HISTORY AGAIN */}
+                  <div className="flex justify-center pt-4">
+                    <button onClick={() => setSimResult(null)} className="px-6 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                      ← Back to History
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
@@ -559,7 +592,6 @@ export default function AIMarketStrategist() {
             <button onClick={() => setShowCreditsModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
-            
             <div className="text-center mb-6">
               <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
                 <span className="text-3xl">⚡</span>
@@ -567,15 +599,11 @@ export default function AIMarketStrategist() {
               <h2 className="text-2xl font-bold text-slate-900">Your Credits</h2>
               <p className="text-slate-500 text-sm">Manage your intelligence budget</p>
             </div>
-
             <div className="bg-slate-50 rounded-xl p-4 mb-6 text-center border border-slate-100">
               <div className="text-xs font-bold text-slate-400 uppercase mb-1">Available Balance</div>
               <div className={`text-4xl font-black ${credits > 10 ? 'text-emerald-600' : 'text-red-600'}`}>{credits}</div>
-              <div className="text-xs text-slate-500 mt-1">
-                {credits > 10 ? 'You have plenty of credits!' : 'Running low. Top up soon.'}
-              </div>
+              <div className="text-xs text-slate-500 mt-1">{credits > 10 ? 'You have plenty of credits!' : 'Running low. Top up soon.'}</div>
             </div>
-
             <div className="space-y-3 mb-6">
               <div className="flex items-center justify-between text-sm p-3 bg-white border border-slate-200 rounded-lg">
                 <span className="text-slate-700">💬 AI Chat Message</span>
@@ -586,13 +614,8 @@ export default function AIMarketStrategist() {
                 <span className="font-bold text-slate-900">10 Credits</span>
               </div>
             </div>
-
-            <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200 mb-3">
-              Upgrade to Pro ($19/mo) - Get 100 Credits
-            </button>
-            <button onClick={() => setShowCreditsModal(false)} className="w-full py-2 text-sm text-slate-500 hover:text-slate-700 transition">
-              Close
-            </button>
+            <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200 mb-3">Upgrade to Pro ($19/mo) - Get 100 Credits</button>
+            <button onClick={() => setShowCreditsModal(false)} className="w-full py-2 text-sm text-slate-500 hover:text-slate-700 transition">Close</button>
           </div>
         </div>
       )}
@@ -613,7 +636,6 @@ export default function AIMarketStrategist() {
               </button>
             </div>
           </div>
-
           <div id="printable-report" className="max-w-4xl mx-auto bg-white min-h-[297mm] my-8 p-12 shadow-lg print:shadow-none print:my-0 print:p-8">
             <div className="border-b-2 border-indigo-600 pb-6 mb-10">
               <div className="flex items-center justify-between mb-4">
@@ -630,13 +652,10 @@ export default function AIMarketStrategist() {
                 </div>
               </div>
               <div className="mt-6">
-                <h2 className="text-3xl font-bold text-slate-900 mb-2">
-                  {sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session'}
-                </h2>
+                <h2 className="text-3xl font-bold text-slate-900 mb-2">{sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session'}</h2>
                 <p className="text-sm text-slate-600">Comprehensive analysis covering market research, competitor intelligence, and strategic recommendations.</p>
               </div>
             </div>
-
             <div className="space-y-8">
               {messages.map((msg, i) => (
                 <div key={i} className="break-inside-avoid">
@@ -653,19 +672,14 @@ export default function AIMarketStrategist() {
                       <div className="flex items-center gap-2 mb-4">
                         <div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div>
                         <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">Strategic Analysis</h3>
-                        {msg.metadata?.isLive && (
-                          <span className="ml-2 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full border border-emerald-200">Live Data Included</span>
-                        )}
+                        {msg.metadata?.isLive && (<span className="ml-2 px-2 py-0.5 bg-emerald-100 text-emerald-700 text-[10px] font-bold uppercase rounded-full border border-emerald-200">Live Data Included</span>)}
                       </div>
-                      <div className="pl-8">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content}</ReactMarkdown>
-                      </div>
+                      <div className="pl-8"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content}</ReactMarkdown></div>
                     </div>
                   )}
                 </div>
               ))}
             </div>
-
             <div className="mt-16 pt-6 border-t border-slate-200 text-center">
               <p className="text-xs text-slate-400">© {new Date().getFullYear()} ProductIntel. Confidential Business Intelligence.</p>
               <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>

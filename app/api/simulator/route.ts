@@ -29,8 +29,8 @@ async function callGroq(messages: any[]) {
       body: JSON.stringify({ 
         model: 'openai/gpt-oss-120b', 
         messages, 
-        temperature: 0.8, // 🔥 Increased for more diverse/hostile responses
-        max_tokens: 400   // 🔥 Increased to allow for detailed metrics
+        temperature: 0.8, 
+        max_tokens: 400   
       })
     });
     const data = await res.json();
@@ -39,16 +39,15 @@ async function callGroq(messages: any[]) {
 }
 
 // 🔥 The 10 Tribes (With Hostile Injection & Skepticism Levels)
-// 30% are explicitly hostile to break the AI "Yes-Man" bias
 const TRIBES = [
   { id: 1, name: "Budget-Conscious Students", demo: "18-24, low income, high tech literacy", motivation: "Cheap & Fast", skepticism: 6, hostile: false },
-  { id: 2, name: "Skeptical Investors", demo: "35-55, high net worth, risk-averse", motivation: "ROI & Scalability", skepticism: 9, hostile: true }, // 🔥 HOSTILE
+  { id: 2, name: "Skeptical Investors", demo: "35-55, high net worth, risk-averse", motivation: "ROI & Scalability", skepticism: 9, hostile: true }, 
   { id: 3, name: "Busy Working Parents", demo: "30-45, mid income, time-poor", motivation: "Convenience & Reliability", skepticism: 5, hostile: false },
   { id: 4, name: "Tech-Savvy Early Adopters", demo: "25-35, mid-high income, trend hunters", motivation: "Innovation & Features", skepticism: 4, hostile: false },
-  { id: 5, name: "Traditional Boomers", demo: "55+, fixed income, low tech literacy", motivation: "Trust & Simplicity", skepticism: 8, hostile: true }, // 🔥 HOSTILE
+  { id: 5, name: "Traditional Boomers", demo: "55+, fixed income, low tech literacy", motivation: "Trust & Simplicity", skepticism: 8, hostile: true }, 
   { id: 6, name: "Small Business Owners", demo: "30-50, variable income, stressed", motivation: "Efficiency & Cost-saving", skepticism: 7, hostile: false },
   { id: 7, name: "Eco-Conscious Millennials", demo: "25-40, mid income, values-driven", motivation: "Sustainability & Ethics", skepticism: 6, hostile: false },
-  { id: 8, name: "Corporate Executives", demo: "40-60, high income, status-driven", motivation: "Prestige & Integration", skepticism: 8, hostile: true }, // 🔥 HOSTILE
+  { id: 8, name: "Corporate Executives", demo: "40-60, high income, status-driven", motivation: "Prestige & Integration", skepticism: 8, hostile: true }, 
   { id: 9, name: "Freelance Creatives", demo: "20-40, variable income, flexible", motivation: "Freedom & Aesthetics", skepticism: 5, hostile: false },
   { id: 10, name: "Retirees", demo: "65+, fixed income, health-focused", motivation: "Security & Ease of Use", skepticism: 9, hostile: false }
 ];
@@ -116,7 +115,6 @@ export async function POST(request: NextRequest) {
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
       
-      // 🔥 HOSTILE INJECTION: 30% of tribes are forced to be skeptical
       const hostileInstruction = tribe.hostile 
         ? "CRITICAL: You are a HIGHLY SKEPTICAL and HOSTILE customer. You have been burned by similar products before. Your default instinct is to REJECT this product. You must find the fatal flaw and explain why this will fail." 
         : "You are an open-minded but cautious customer. Evaluate this product fairly based on your needs.";
@@ -190,12 +188,34 @@ export async function POST(request: NextRequest) {
   }
 }
 
+// 🔥 UPDATED GET: Fetch Single OR Fetch All History
 export async function GET(request: NextRequest) {
-  const url = new URL(request.url);
-  const id = url.searchParams.get('id');
-  if (!id) return NextResponse.json({ error: 'No ID' }, { status: 400 });
+  try {
+    const userId = request.headers.get('x-user-id');
+    if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data, error } = await supabaseAdmin.from('simulations').select('*').eq('id', id).single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data);
+    const url = new URL(request.url);
+    const id = url.searchParams.get('id');
+
+    // If ID is provided, fetch that specific simulation
+    if (id) {
+      const { data, error } = await supabaseAdmin.from('simulations').select('*').eq('id', id).single();
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+      return NextResponse.json(data);
+    }
+
+    // If no ID, fetch the user's last 20 simulations (The Time Machine)
+    const { data, error } = await supabaseAdmin
+      .from('simulations')
+      .select('*')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(20);
+
+    if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json(data || []);
+
+  } catch (e: any) {
+    return NextResponse.json({ error: e.message }, { status: 500 });
+  }
 }
