@@ -17,8 +17,8 @@ async function scrapeUrl(url: string) {
   }
 }
 
-// 🔥 Groq Call (Using the big model)
-async function callGroq(messages: any[]) {
+// 🔥 Groq Call — reasoning model needs HIGH token ceiling
+async function callGroq(messages: any[], maxTokens = 2048) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -30,12 +30,31 @@ async function callGroq(messages: any[]) {
         model: 'openai/gpt-oss-120b', 
         messages, 
         temperature: 0.8, 
-        max_tokens: 400   
+        max_tokens: maxTokens   
       })
     });
     const data = await res.json();
+    if (data.error) return `__ERR__${data.error.message}`;
     return data.choices?.[0]?.message?.content || '';
-  } catch (e) { return ''; }
+  } catch (e) { 
+    console.error('Groq network error:', e);
+    return '__ERR__network'; 
+  }
+}
+
+// 🔥 ROBUST: pull the first JSON object out of messy reasoning-model output
+function extractObject(text: string): any {
+  if (!text) return null;
+  const t = text.replace(/```json/gi, '').replace(/```/g, '');
+  const first = t.indexOf('{');
+  const last = t.lastIndexOf('}');
+  if (first !== -1 && last > first) {
+    const slice = t.slice(first, last + 1);
+    try { return JSON.parse(slice); } catch (e) {}
+    // Try fixing trailing-comma issues common in reasoning models
+    try { return JSON.parse(slice.replace(/,\s*([}\]])/g, '$1')); } catch (e) {}
+  }
+  return null;
 }
 
 // 🔥 The 10 Tribes (With Hostile Injection & Skepticism Levels)
@@ -139,12 +158,25 @@ export async function POST(request: NextRequest) {
 
       const response = await callGroq([{ role: 'user', content: prompt }]);
       
-      let jsonStr = response.replace(/```json/g, '').replace(/```/g, '').trim();
-      let result = { 
-        will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5,
-        reason: 'Error parsing', objection: 'None', churn_trigger: 'None' 
-      };
-      try { result = JSON.parse(jsonStr); } catch (e) { console.log('Parse error for tribe', tribe.name); }
+      // 🔥 Detect AI provider failure
+      let result: any = null;
+      if (response.startsWith('__ERR__')) {
+        console.error(`Groq failed for tribe ${tribe.name}:`, response);
+        result = { 
+          will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5,
+          reason: `AI provider error: ${response.replace('__ERR__', '')}`, 
+          objection: 'None', churn_trigger: 'None' 
+        };
+      } else {
+        result = extractObject(response);
+        if (!result || !result.will_buy) {
+          console.error(`Parse failed for tribe ${tribe.name}. Raw output (first 200):`, response.substring(0, 200));
+          result = { 
+            will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5,
+            reason: 'Error parsing AI response', objection: 'None', churn_trigger: 'None' 
+          };
+        }
+      }
 
       if (result.will_buy?.toLowerCase() === 'yes') totalBuy++;
       else if (result.will_buy?.toLowerCase() === 'no') totalPass++;
@@ -178,17 +210,18 @@ export async function POST(request: NextRequest) {
       pass_percentage: Math.round((totalPass / 10) * 100),
       maybe_percentage: Math.round((totalMaybe / 10) * 100),
       segment_results: segmentResults,
-      final_report: finalReport
+      final_report: finalReport.startsWith('__ERR__') ? 'AI provider failed during final report generation.' : finalReport
     }).eq('id', sim.id);
 
     return NextResponse.json({ success: true, simulationId: sim.id });
 
   } catch (e: any) {
+    console.error('CRITICAL SIMULATOR ERROR:', e);
     return NextResponse.json({ error: e.message }, { status: 500 });
   }
 }
 
-// 🔥 UPDATED GET: Fetch Single OR Fetch All History
+// 🔥 GET: Fetch Single OR Fetch All History
 export async function GET(request: NextRequest) {
   try {
     const userId = request.headers.get('x-user-id');
