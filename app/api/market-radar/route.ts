@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-// 🔥 RELIABLE reader (this is what made the Spy work)
 async function readText(url: string) {
   try {
     const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '12' } });
@@ -10,7 +9,6 @@ async function readText(url: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 best-effort search (bonus breadth; we don't depend on it)
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: { 'Accept': 'application/json', 'X-Timeout': '12' } });
@@ -46,8 +44,18 @@ function extractObject(text: string): any {
   return null;
 }
 
-// 🔥 FIX 1: derive a REAL niche from the product — never the subdomain
-async function resolveNiche(userId: string): Promise<string> {
+async function resolveNiche(userId: string, manualNiche?: string): Promise<string> {
+  // If user provided a manual niche, use it
+  if (manualNiche && manualNiche.trim().length > 3) {
+    await supabaseAdmin.from('market_intel_cache').upsert({ 
+      user_id: userId, 
+      niche: manualNiche.trim(), 
+      updated_at: new Date().toISOString() 
+    }, { onConflict: 'user_id' });
+    return manualNiche.trim();
+  }
+
+  // Otherwise try to auto-detect
   const { data: cache } = await supabaseAdmin.from('market_intel_cache').select('niche').eq('user_id', userId).single();
   if (cache?.niche && cache.niche.length > 3 && !cache.niche.includes('vercel')) return cache.niche;
 
@@ -66,7 +74,6 @@ async function resolveNiche(userId: string): Promise<string> {
   return niche;
 }
 
-// 🔥 FIX 2: genuinely live, dated signals via the reliable Reader
 async function liveNews(niche: string) {
   const rss = `https://news.google.com/rss/search?q=${encodeURIComponent(niche)}+when:14d&hl=en-US&gl=US&ceid=US:en`;
   const raw = await readText(rss);
@@ -84,7 +91,6 @@ async function liveNews(niche: string) {
 
 async function liveReddit(niche: string) {
   const raw = await readText(`https://www.reddit.com/search/?q=${encodeURIComponent(niche)}&sort=new`);
-  // crude: pull post titles + links from the reader text
   const items: any[] = [];
   const re = /\[([^\]]{10,120})\]\((https:\/\/www\.reddit\.com\/r\/[^)]+)\)/g;
   let m;
@@ -106,9 +112,9 @@ export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const niche = await resolveNiche(userId);
+  const { niche: manualNiche } = await request.json();
+  const niche = await resolveNiche(userId, manualNiche);
 
-  // parallel LIVE pulls — news is the reliable backbone, others are bonus
   const [news, reddit, search] = await Promise.all([
     liveNews(niche),
     liveReddit(niche),
@@ -118,7 +124,7 @@ export async function POST(request: NextRequest) {
 
   const all = [...news, ...reddit, ...searchItems].filter(r => r.url);
   if (all.length === 0) {
-    return NextResponse.json({ error: `Live scan found nothing for niche "${niche}". Try a more specific product URL in onboarding.` }, { status: 400 });
+    return NextResponse.json({ error: `Live scan found nothing for niche "${niche}". Try a more specific niche.` }, { status: 400 });
   }
 
   const prompt = `You are a Market Intelligence Analyst. Below are LIVE, dated web results about the "${niche}" space.
@@ -140,7 +146,6 @@ Output ONLY valid JSON:
   const result = extractObject(raw);
   if (!result || !Array.isArray(result.signals)) return NextResponse.json({ error: 'Failed to parse live signals.' }, { status: 500 });
 
-  // hard guard: drop any signal whose evidence_url wasn't in our live set
   const validUrls = new Set(all.map(a => a.url));
   result.signals = result.signals.filter((s: any) => validUrls.has(s.evidence_url));
 

@@ -15,6 +15,7 @@ export default function MarketRadar() {
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
   const [sort, setSort] = useState<'threat' | 'opportunity'>('opportunity');
+  const [manualNiche, setManualNiche] = useState('');
 
   useEffect(() => { loadRadar(); }, []);
 
@@ -34,7 +35,7 @@ export default function MarketRadar() {
     const res = await fetch('/api/market-radar', { 
       method: 'POST', 
       headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, 
-      body: JSON.stringify({}) 
+      body: JSON.stringify({ niche: manualNiche }) 
     });
     const d = await res.json();
     if (res.ok) setRadar(d); 
@@ -60,6 +61,21 @@ export default function MarketRadar() {
         <button onClick={handleScan} disabled={scanning} className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow flex items-center gap-2">
           {scanning ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Scanning live...</> : '📡 Scan Live Now'}
         </button>
+      </div>
+
+      {/* Manual Niche Input */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 mb-6">
+        <label className="text-sm font-medium text-slate-700 mb-2 block">Your Market Niche (be specific for better results):</label>
+        <div className="flex gap-3">
+          <input 
+            type="text" 
+            value={manualNiche} 
+            onChange={(e) => setManualNiche(e.target.value)} 
+            placeholder="e.g., project management for freelancers, e-commerce for pet supplies, SaaS for small gyms"
+            className="flex-1 px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
+          />
+        </div>
+        <p className="text-xs text-slate-500 mt-2">Leave blank to auto-detect from your connected product URL.</p>
       </div>
 
       {!radar ? (
