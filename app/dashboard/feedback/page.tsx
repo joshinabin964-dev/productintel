@@ -1,179 +1,120 @@
 'use client';
-
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
-const SENTIMENT_COLORS: Record<string, string> = {
-  Angry: 'bg-red-100 text-red-700 border-red-200',
-  Happy: 'bg-emerald-100 text-emerald-700 border-emerald-200',
-  Neutral: 'bg-slate-100 text-slate-700 border-slate-200',
-  Confused: 'bg-amber-100 text-amber-700 border-amber-200',
-};
+export default function ReviewAnalyzer() {
+  const [competitors, setCompetitors] = useState<any[]>([]);
+  const [analyzingUrl, setAnalyzingUrl] = useState<string | null>(null);
+  const [activeAnalysis, setActiveAnalysis] = useState<any>(null);
+  const [notice, setNotice] = useState('');
 
-const CATEGORY_ICONS: Record<string, string> = {
-  Bug: '🐛',
-  'Feature Request': '💡',
-  Pricing: '💸',
-  'UI/UX': '🎨',
-  Other: '📝',
-};
+  useEffect(() => { loadCompetitors(); }, []);
 
-export default function FeedbackPage() {
-  const [feedbacks, setFeedbacks] = useState<any[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [isSimulating, setIsSimulating] = useState(false);
-  const [productUrl, setProductUrl] = useState<string | null>(null);
-  const [errorMsg, setErrorMsg] = useState('');
-  
-  // 🔥 NEW: Manual Input State
-  const [manualMessage, setManualMessage] = useState('');
-  const [manualEmail, setManualEmail] = useState('');
+  const loadCompetitors = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const res = await fetch('/api/review-analyzer', { headers: { 'x-user-id': user.id } });
+    const data = await res.json();
+    if (Array.isArray(data)) setCompetitors(data);
+  };
 
-  useEffect(() => {
-    const fetchData = async () => {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (!user) return;
-      
-      const { data: onboarding } = await supabase.from('onboarding').select('product_url').eq('user_id', user.id).single();
-      if (onboarding?.product_url) setProductUrl(onboarding.product_url);
-
-      const res = await fetch('/api/feedback', { headers: { 'x-user-id': user.id } });
-      const data = await res.json();
-      if (res.ok) setFeedbacks(data.feedback);
-      setLoading(false);
-    };
-    fetchData();
-  }, []);
-
-  const submitFeedback = async (msg: string, email: string) => {
-    setIsSimulating(true);
-    setErrorMsg('');
+  const handleAnalyze = async (url: string, name: string) => {
+    setAnalyzingUrl(url);
+    setActiveAnalysis(null);
+    setNotice('');
+    
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
-    try {
-      const res = await fetch('/api/feedback', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          token: user.id,
-          productUrl,
-          visitorEmail: email || `user-${Math.floor(Math.random() * 1000)}@example.com`,
-          message: msg
-        })
-      });
-      
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Failed to save feedback');
-      if (data.data) setFeedbacks(prev => [data.data, ...prev]);
-    } catch (err: any) {
-      setErrorMsg(err.message || 'Unknown error occurred');
-    } finally {
-      setIsSimulating(false);
+    const res = await fetch('/api/review-analyzer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
+      body: JSON.stringify({ url, name })
+    });
+
+    const data = await res.json();
+    if (res.ok && data.analysis) {
+      setActiveAnalysis({ url, name, ...data.analysis });
+      await loadCompetitors();
+    } else {
+      setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
+    setAnalyzingUrl(null);
   };
-
-  const handleManualSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!manualMessage.trim()) return;
-    submitFeedback(manualMessage, manualEmail);
-    setManualMessage('');
-    setManualEmail('');
-  };
-
-  const simulateFeedback = () => {
-    const fakeMessages = [
-      "I can't find the export button anywhere!",
-      "Your pricing is a bit high compared to competitors.",
-      "Love the new dark mode, looks great!",
-      "The checkout page keeps crashing on mobile.",
-      "Can you add a Slack integration?"
-    ];
-    const randomMsg = fakeMessages[Math.floor(Math.random() * fakeMessages.length)];
-    submitFeedback(randomMsg, '');
-  };
-
-  if (loading) return <div className="p-8 text-center text-slate-500">Loading feedback...</div>;
 
   return (
-    <div className="p-6 md:p-8 max-w-5xl mx-auto">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900">Feedback Hub</h1>
-          <p className="text-slate-600 mt-1">AI-powered insights from your real users.</p>
-        </div>
-        <button 
-          onClick={simulateFeedback}
-          disabled={isSimulating}
-          className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-medium rounded-lg transition disabled:opacity-50 border border-slate-200"
-        >
-          {isSimulating ? 'Analyzing...' : '⚡ Simulate Random Feedback'}
-        </button>
+    <div className="p-6 md:p-8 max-w-6xl mx-auto">
+      <div className="mb-6">
+        <h1 className="text-2xl font-bold text-slate-900">⭐ Review Analyzer</h1>
+        <p className="text-slate-600 mt-1">Find your competitors' bad reviews and steal their customers.</p>
       </div>
 
-      {/* 🔥 MANUAL INPUT BOX */}
-      <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm mb-8">
-        <h3 className="text-sm font-bold text-slate-900 uppercase tracking-wider mb-4">Test the AI Brain</h3>
-        <form onSubmit={handleManualSubmit} className="space-y-4">
-          <input 
-            type="email" 
-            value={manualEmail} 
-            onChange={(e) => setManualEmail(e.target.value)} 
-            placeholder="User email (optional)"
-            className="w-full px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm"
-          />
-          <textarea 
-            value={manualMessage} 
-            onChange={(e) => setManualMessage(e.target.value)} 
-            placeholder="Type a real user complaint here (e.g., 'I hate the new navigation, it's too confusing!')..."
-            className="w-full h-24 px-4 py-2 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm resize-none"
-            required
-          />
-          <button 
-            type="submit" 
-            disabled={isSimulating || !manualMessage.trim()}
-            className="px-6 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-medium rounded-lg transition disabled:opacity-50 shadow-md"
-          >
-            {isSimulating ? '⚡ AI is analyzing...' : '🧠 Analyze this Feedback'}
-          </button>
-        </form>
-      </div>
+      {notice && <div className="mb-6 p-3 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-sm font-medium">{notice}</div>}
 
-      {errorMsg && (
-        <div className="mb-4 p-3 bg-red-50 border border-red-200 text-red-700 rounded-lg text-sm font-medium">
-          ⚠️ Error: {errorMsg}
-        </div>
-      )}
-
-      {feedbacks.length === 0 ? (
-        <div className="bg-white border border-slate-200 rounded-xl p-8 text-center shadow-sm">
-          <p className="text-slate-500">No feedback yet. Use the box above to test the AI.</p>
+      {competitors.length === 0 ? (
+        <div className="bg-white border border-slate-200 rounded-xl p-12 text-center">
+          <div className="text-6xl mb-4">🕵️</div>
+          <h3 className="text-xl font-bold text-slate-900 mb-2">No rivals tracked yet</h3>
+          <p className="text-slate-600 max-w-md mx-auto">
+            Go to <strong>Competitor Spy</strong> first to discover your rivals. Once they're saved, come back here to analyze their reviews.
+          </p>
         </div>
       ) : (
-        <div className="space-y-4">
-          {feedbacks.map((fb) => (
-            <div key={fb.id} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm hover:shadow-md transition">
-              <div className="flex items-start justify-between mb-3">
-                <div className="flex items-center gap-3">
-                  <div className="text-2xl">{CATEGORY_ICONS[fb.category] || '📝'}</div>
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className={`text-xs font-bold px-2 py-0.5 rounded border ${SENTIMENT_COLORS[fb.sentiment] || SENTIMENT_COLORS.Neutral}`}>
-                        {fb.sentiment}
-                      </span>
-                      <span className="text-xs text-slate-500 font-medium">{fb.category}</span>
-                    </div>
-                    <div className="text-xs text-slate-400 mt-1">{fb.visitor_email || 'Anonymous'} • {new Date(fb.created_at).toLocaleDateString()}</div>
+        <div className="space-y-8">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {competitors.map((comp, i) => (
+              <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+                <div>
+                  <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
+                  <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
+                  <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${comp.review_analysis ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                    {comp.review_analysis ? '✅ Analyzed' : '⏳ Pending'}
                   </div>
                 </div>
+                <button 
+                  onClick={() => handleAnalyze(comp.url, comp.name)} 
+                  disabled={analyzingUrl === comp.url}
+                  className="mt-4 w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  {analyzingUrl === comp.url ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '⭐ Analyze Reviews'}
+                </button>
               </div>
-              <p className="text-slate-800 font-medium mb-4 pl-10 border-l-2 border-slate-100 pl-4">"{fb.message}"</p>
-              <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-3 ml-10">
-                <div className="text-[10px] uppercase tracking-wider font-bold text-emerald-700 mb-1">💡 AI Suggested Fix</div>
-                <div className="text-sm text-emerald-900">{fb.ai_fix}</div>
+            ))}
+          </div>
+
+          {activeAnalysis && (
+            <div className="bg-white border-2 border-indigo-100 rounded-xl p-8 shadow-lg animate-in fade-in slide-in-from-bottom-4">
+              <div className="flex items-center justify-between mb-6 border-b border-slate-100 pb-4">
+                <h2 className="text-xl font-bold text-slate-900">📊 Review Analysis: {activeAnalysis.name || activeAnalysis.url}</h2>
+                <button onClick={() => setActiveAnalysis(null)} className="text-slate-400 hover:text-slate-600 text-sm">Close</button>
+              </div>
+              
+              <div className="space-y-6">
+                <div>
+                  <h3 className="text-sm font-bold text-red-600 uppercase mb-3">😡 What Users Hate</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {activeAnalysis.what_users_hate?.map((h: string, i: number) => (
+                      <div key={i} className="bg-red-50 border border-red-100 p-3 rounded-lg text-sm text-red-800">⚠️ {h}</div>
+                    ))}
+                  </div>
+                </div>
+
+                <div>
+                  <h3 className="text-sm font-bold text-emerald-600 uppercase mb-3">❤️ What Users Love</h3>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {activeAnalysis.what_users_love?.map((l: string, i: number) => (
+                      <div key={i} className="bg-emerald-50 border border-emerald-100 p-3 rounded-lg text-sm text-emerald-800">✅ {l}</div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-indigo-50 border border-indigo-200 p-5 rounded-xl">
+                  <h3 className="text-sm font-bold text-indigo-800 uppercase mb-2">💡 Your Opportunity (How to Steal Their Customers)</h3>
+                  <p className="text-indigo-900 font-medium">{activeAnalysis.opportunity}</p>
+                </div>
               </div>
             </div>
-          ))}
+          )}
         </div>
       )}
     </div>
