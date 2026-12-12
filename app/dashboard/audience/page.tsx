@@ -38,9 +38,10 @@ export default function AIMarketStrategist() {
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
 
-  // 🔥 CREDIT & PAYWALL STATE
+  // 🔥 CREDIT & MODAL STATES
   const [credits, setCredits] = useState(0);
   const [showPaywall, setShowPaywall] = useState(false);
+  const [showCreditsModal, setShowCreditsModal] = useState(false); // 🔥 NEW
   const [isExporting, setIsExporting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -161,7 +162,6 @@ export default function AIMarketStrategist() {
     if (simLoading) return;
     if (credits < 10) { setShowPaywall(true); return; }
     
-    // Validate input based on mode
     if (simMode === 'url' && !simUrl.trim()) return alert('Please enter a URL');
     if (simMode === 'connected' && !connectedUrl) return alert('No connected product found');
     if (simMode === 'manual' && !simInput.trim()) return alert('Please enter a description');
@@ -245,9 +245,13 @@ export default function AIMarketStrategist() {
             </div>
           </div>
           <div className="flex items-center gap-4">
-            <div className={`px-3 py-1.5 rounded-full text-xs font-bold border ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}>
+            {/* 🔥 CLICKABLE CREDIT BADGE */}
+            <button 
+              onClick={() => setShowCreditsModal(true)} 
+              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
+            >
               ⚡ {credits} Credits
-            </div>
+            </button>
             {activeTab === 'chat' && (
               <>
                 <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
@@ -397,6 +401,54 @@ export default function AIMarketStrategist() {
               <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">Upgrade to Pro ($19/mo)</button>
               <button onClick={() => setShowPaywall(false)} className="w-full py-3 bg-white border border-slate-200 text-slate-700 font-medium rounded-xl hover:bg-slate-50 transition">Maybe Later</button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 CREDITS & BILLING MODAL */}
+      {showCreditsModal && (
+        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 relative animate-in zoom-in-95 duration-200">
+            <button onClick={() => setShowCreditsModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
+              <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
+            </button>
+            
+            <div className="text-center mb-6">
+              <div className="w-16 h-16 bg-indigo-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                <span className="text-3xl">⚡</span>
+              </div>
+              <h2 className="text-2xl font-bold text-slate-900">Your Credits</h2>
+              <p className="text-slate-500 text-sm">Manage your intelligence budget</p>
+            </div>
+
+            {/* Current Balance */}
+            <div className="bg-slate-50 rounded-xl p-4 mb-6 text-center border border-slate-100">
+              <div className="text-xs font-bold text-slate-400 uppercase mb-1">Available Balance</div>
+              <div className={`text-4xl font-black ${credits > 10 ? 'text-emerald-600' : 'text-red-600'}`}>{credits}</div>
+              <div className="text-xs text-slate-500 mt-1">
+                {credits > 10 ? 'You have plenty of credits!' : 'Running low. Top up soon.'}
+              </div>
+            </div>
+
+            {/* Pricing / Usage Info */}
+            <div className="space-y-3 mb-6">
+              <div className="flex items-center justify-between text-sm p-3 bg-white border border-slate-200 rounded-lg">
+                <span className="text-slate-700">💬 AI Chat Message</span>
+                <span className="font-bold text-slate-900">1 Credit</span>
+              </div>
+              <div className="flex items-center justify-between text-sm p-3 bg-white border border-slate-200 rounded-lg">
+                <span className="text-slate-700">🧪 1,000 AI Customers Sim</span>
+                <span className="font-bold text-slate-900">10 Credits</span>
+              </div>
+            </div>
+
+            {/* Upgrade Button */}
+            <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200 mb-3">
+              Upgrade to Pro ($19/mo) - Get 500 Credits
+            </button>
+            <button onClick={() => setShowCreditsModal(false)} className="w-full py-2 text-sm text-slate-500 hover:text-slate-700 transition">
+              Close
+            </button>
           </div>
         </div>
       )}
