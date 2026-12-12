@@ -41,7 +41,7 @@ export default function AIMarketStrategist() {
   // 🔥 CREDIT & MODAL STATES
   const [credits, setCredits] = useState(0);
   const [showPaywall, setShowPaywall] = useState(false);
-  const [showCreditsModal, setShowCreditsModal] = useState(false); // 🔥 NEW
+  const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -197,6 +197,38 @@ export default function AIMarketStrategist() {
     } catch (err: any) { alert(err.message); setSimLoading(false); }
   };
 
+  // 🔥 HELPER: Compute average psychological metrics safely (handles old sims without these fields)
+  const getAvgMetrics = () => {
+    if (!simResult?.segment_results?.length) return { price: 0, trust: 0, confidence: 0 };
+    const segments = simResult.segment_results;
+    const price = segments.reduce((sum, s) => sum + (Number(s.price_sensitivity) || 5), 0) / segments.length;
+    const trust = segments.reduce((sum, s) => sum + (Number(s.trust_deficit) || 5), 0) / segments.length;
+    const confidence = segments.reduce((sum, s) => sum + (Number(s.confidence_score) || 5), 0) / segments.length;
+    return { price: Math.round(price), trust: Math.round(trust), confidence: Math.round(confidence) };
+  };
+
+  const getHostileSegments = () => {
+    if (!simResult?.segment_results) return [];
+    return simResult.segment_results.filter(s => s.hostile === true);
+  };
+
+  const getFriendlySegments = () => {
+    if (!simResult?.segment_results) return [];
+    return simResult.segment_results.filter(s => s.hostile !== true);
+  };
+
+  const getMetricColor = (value: number, invert = false) => {
+    // For price_sensitivity & trust_deficit: high = bad (red). For confidence: high = good (green).
+    if (invert) {
+      if (value >= 7) return 'bg-emerald-500';
+      if (value >= 4) return 'bg-amber-500';
+      return 'bg-red-500';
+    }
+    if (value >= 7) return 'bg-red-500';
+    if (value >= 4) return 'bg-amber-500';
+    return 'bg-emerald-500';
+  };
+
   const markdownComponents = {
     h2: ({ children }: any) => { const text = String(children); const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌'; const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase(); return (<div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100"><span className="text-lg">{icon}</span><h4 className="font-bold text-slate-800 uppercase tracking-wide text-xs">{title}</h4></div>); },
     table: ({ children }: any) => (<div className="overflow-x-auto my-4 border border-slate-200 rounded-lg"><table className="min-w-full divide-y divide-slate-200 text-sm">{children}</table></div>),
@@ -210,6 +242,10 @@ export default function AIMarketStrategist() {
     strong: ({ children }: any) => <strong className="font-semibold text-slate-900">{children}</strong>,
     code: ({ className, children, ...props }: any) => { const isInline = !className; if (isInline) return <code className="bg-slate-100 text-indigo-600 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>; return (<pre className="bg-slate-900 text-slate-100 p-4 rounded-lg overflow-x-auto my-4 text-sm font-mono"><code {...props}>{children}</code></pre>); },
   };
+
+  const avgMetrics = getAvgMetrics();
+  const hostileSegments = getHostileSegments();
+  const friendlySegments = getFriendlySegments();
 
   return (
     <div className="flex h-[calc(100vh-80px)] bg-white relative">
@@ -245,7 +281,6 @@ export default function AIMarketStrategist() {
             </div>
           </div>
           <div className="flex items-center gap-4">
-            {/* 🔥 CLICKABLE CREDIT BADGE */}
             <button 
               onClick={() => setShowCreditsModal(true)} 
               className={`px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
@@ -302,19 +337,17 @@ export default function AIMarketStrategist() {
         {/* --- SIMULATOR VIEW --- */}
         {activeTab === 'simulator' && (
           <div className="flex-1 overflow-y-auto p-8 bg-slate-50">
-            <div className="max-w-4xl mx-auto space-y-8">
+            <div className="max-w-5xl mx-auto space-y-8">
               <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                 <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
                 <p className="text-sm text-slate-500 mb-6">We automatically extract your product info. No writing required.</p>
                 
-                {/* Mode Tabs */}
                 <div className="flex gap-2 mb-4 bg-slate-100 p-1 rounded-lg w-fit">
                   <button onClick={() => setSimMode('url')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'url' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🌐 Scrape URL</button>
                   <button onClick={() => setSimMode('connected')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'connected' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>⚡ Connected Product</button>
                   <button onClick={() => setSimMode('manual')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'manual' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>📝 Paste Description</button>
                 </div>
 
-                {/* Inputs based on mode */}
                 {simMode === 'url' && (
                   <input 
                     type="text" 
@@ -360,24 +393,138 @@ export default function AIMarketStrategist() {
 
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  
+                  {/* 🔥 1. TOP-LEVEL VALIDATION SCORES */}
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
-                      <div className={`text-4xl font-black ${simResult.validation_score > 70 ? 'text-emerald-500' : simResult.validation_score > 40 ? 'text-amber-500' : 'text-red-500'}`}>{simResult.validation_score}/100</div>
+                      <div className={`text-4xl font-black ${simResult.validation_score > 70 ? 'text-emerald-500' : simResult.validation_score > 40 ? 'text-amber-500' : 'text-red-500'}`}>{simResult.validation_score}<span className="text-lg text-slate-400">/100</span></div>
                     </div>
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Will Buy</div>
-                      <div className="text-4xl font-black text-indigo-600">{simResult.buy_percentage}%</div>
+                      <div className="text-4xl font-black text-emerald-600">{simResult.buy_percentage}%</div>
+                    </div>
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
+                      <div className="text-xs font-bold text-slate-400 uppercase mb-2">Maybe</div>
+                      <div className="text-4xl font-black text-amber-500">{simResult.maybe_percentage}%</div>
                     </div>
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Will Pass</div>
-                      <div className="text-4xl font-black text-slate-400">{simResult.pass_percentage}%</div>
+                      <div className="text-4xl font-black text-red-500">{simResult.pass_percentage}%</div>
                     </div>
                   </div>
+
+                  {/* 🔥 2. PSYCHOLOGICAL FRICTION HEATMAP */}
+                  <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
+                      <span className="text-xs text-slate-500">Across all 10 customer tribes</span>
+                    </div>
+                    <div className="space-y-4">
+                      <div>
+                        <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                          <span>💰 Price Sensitivity</span>
+                          <span className={avgMetrics.price >= 7 ? 'text-red-600' : avgMetrics.price >= 4 ? 'text-amber-600' : 'text-emerald-600'}>{avgMetrics.price}/10 — {avgMetrics.price >= 7 ? 'CRITICAL' : avgMetrics.price >= 4 ? 'MODERATE' : 'LOW'}</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2.5">
+                          <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.price)}`} style={{ width: `${avgMetrics.price * 10}%` }}></div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1">How much the price hurts buying decisions</p>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                          <span>🛡️ Trust Deficit</span>
+                          <span className={avgMetrics.trust >= 7 ? 'text-red-600' : avgMetrics.trust >= 4 ? 'text-amber-600' : 'text-emerald-600'}>{avgMetrics.trust}/10 — {avgMetrics.trust >= 7 ? 'CRITICAL' : avgMetrics.trust >= 4 ? 'MODERATE' : 'LOW'}</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2.5">
+                          <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.trust)}`} style={{ width: `${avgMetrics.trust * 10}%` }}></div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1">Skepticism about your claims & credibility</p>
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-xs font-semibold text-slate-700 mb-1.5">
+                          <span>🎯 Purchase Confidence</span>
+                          <span className={avgMetrics.confidence >= 7 ? 'text-emerald-600' : avgMetrics.confidence >= 4 ? 'text-amber-600' : 'text-red-600'}>{avgMetrics.confidence}/10 — {avgMetrics.confidence >= 7 ? 'STRONG' : avgMetrics.confidence >= 4 ? 'UNCERTAIN' : 'WEAK'}</span>
+                        </div>
+                        <div className="w-full bg-slate-100 rounded-full h-2.5">
+                          <div className={`h-2.5 rounded-full transition-all ${getMetricColor(avgMetrics.confidence, true)}`} style={{ width: `${avgMetrics.confidence * 10}%` }}></div>
+                        </div>
+                        <p className="text-[11px] text-slate-500 mt-1">How sure customers are they'll actually buy</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* 🔥 3. CHURN TRIGGERS (The Killer Insight) */}
+                  <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                    <div className="flex items-center justify-between mb-4">
+                      <h3 className="text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
+                      <span className="text-xs text-slate-500">What makes each tribe cancel immediately</span>
+                    </div>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {simResult.segment_results.map((seg, i) => (
+                        <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg">
+                          <div className="text-xs font-bold text-red-900 mb-1">{seg.tribe}</div>
+                          <div className="text-xs text-red-700 leading-snug">{seg.churn_trigger || seg.objection || 'No trigger identified'}</div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* 🔥 4. HOSTILE VS FRIENDLY SEGMENTS */}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
+                      <h3 className="text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
+                      <p className="text-xs text-red-600 mb-4">Actively skeptical — looking for reasons to say NO</p>
+                      {hostileSegments.length === 0 ? (
+                        <p className="text-xs text-slate-500">No hostile segments in this run.</p>
+                      ) : (
+                        <div className="space-y-3">
+                          {hostileSegments.map((seg, i) => (
+                            <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-xs font-bold text-red-900">{seg.tribe}</span>
+                                <span className="text-[10px] font-bold text-red-700 bg-red-200 px-2 py-0.5 rounded-full">Skepticism: {seg.skepticism || 8}/10</span>
+                              </div>
+                              <div className="text-[11px] text-red-800 font-semibold mb-1">Verdict: {seg.will_buy?.toUpperCase()}</div>
+                              <div className="text-xs text-red-700">{seg.reason}</div>
+                              <div className="text-[11px] text-red-600 mt-1.5 italic">⚠️ {seg.objection}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-200">
+                      <h3 className="text-lg font-bold text-emerald-900 mb-1">🟢 Friendly Segments</h3>
+                      <p className="text-xs text-emerald-600 mb-4">Open-minded — evaluating fairly</p>
+                      {friendlySegments.length === 0 ? (
+                        <p className="text-xs text-slate-500">No friendly segments in this run.</p>
+                      ) : (
+                        <div className="space-y-3">
+                          {friendlySegments.map((seg, i) => (
+                            <div key={i} className="p-3 bg-emerald-50 border border-emerald-100 rounded-lg">
+                              <div className="flex items-center justify-between mb-1">
+                                <span className="text-xs font-bold text-emerald-900">{seg.tribe}</span>
+                                <span className="text-[10px] font-bold text-emerald-700 bg-emerald-200 px-2 py-0.5 rounded-full">Skepticism: {seg.skepticism || 5}/10</span>
+                              </div>
+                              <div className="text-[11px] text-emerald-800 font-semibold mb-1">Verdict: {seg.will_buy?.toUpperCase()}</div>
+                              <div className="text-xs text-emerald-700">{seg.reason}</div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* 🔥 5. FINAL VC INTELLIGENCE REPORT */}
                   <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
-                    <h3 className="text-lg font-bold text-slate-900 mb-4">📊 Final Intelligence Report</h3>
+                    <div className="flex items-center gap-2 mb-4">
+                      <h3 className="text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
+                      <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full uppercase">Ruthless Mode</span>
+                    </div>
                     <div className="prose prose-slate max-w-none"><ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown></div>
                   </div>
+
                 </div>
               )}
             </div>
@@ -421,7 +568,6 @@ export default function AIMarketStrategist() {
               <p className="text-slate-500 text-sm">Manage your intelligence budget</p>
             </div>
 
-            {/* Current Balance */}
             <div className="bg-slate-50 rounded-xl p-4 mb-6 text-center border border-slate-100">
               <div className="text-xs font-bold text-slate-400 uppercase mb-1">Available Balance</div>
               <div className={`text-4xl font-black ${credits > 10 ? 'text-emerald-600' : 'text-red-600'}`}>{credits}</div>
@@ -430,7 +576,6 @@ export default function AIMarketStrategist() {
               </div>
             </div>
 
-            {/* Pricing / Usage Info */}
             <div className="space-y-3 mb-6">
               <div className="flex items-center justify-between text-sm p-3 bg-white border border-slate-200 rounded-lg">
                 <span className="text-slate-700">💬 AI Chat Message</span>
@@ -442,9 +587,8 @@ export default function AIMarketStrategist() {
               </div>
             </div>
 
-            {/* Upgrade Button */}
             <button className="w-full py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200 mb-3">
-              Upgrade to Pro ($19/mo) - Get 500 Credits
+              Upgrade to Pro ($19/mo) - Get 100 Credits
             </button>
             <button onClick={() => setShowCreditsModal(false)} className="w-full py-2 text-sm text-slate-500 hover:text-slate-700 transition">
               Close
