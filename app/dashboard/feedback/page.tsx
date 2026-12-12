@@ -15,9 +15,57 @@ export default function ReviewAnalyzer() {
     if (!user) return;
     const res = await fetch('/api/review-analyzer', { headers: { 'x-user-id': user.id } });
     const data = await res.json();
-    if (Array.isArray(data)) setCompetitors(data);
+    if (Array.isArray(data)) {
+      setCompetitors(data);
+      // 🔥 Auto-open the first completed rival's saved review analysis
+      const firstCompleted = data.find((c: any) => c.review_analysis);
+      if (firstCompleted && !activeAnalysis) {
+        setActiveAnalysis({
+          url: firstCompleted.url,
+          name: firstCompleted.name,
+          ...(firstCompleted.review_analysis || {})
+        });
+      }
+    }
   };
 
+  // 🔥 VIEW SAVED REVIEW — zero API cost, instant
+  const handleViewSaved = (comp: any) => {
+    if (comp.review_analysis) {
+      setActiveAnalysis({
+        url: comp.url,
+        name: comp.name,
+        ...(comp.review_analysis || {})
+      });
+    }
+  };
+
+  // 🔥 FORCE RE-ANALYZE — fresh scan, costs API call
+  const handleForceReanalyze = async (url: string, name: string) => {
+    setAnalyzingUrl(url);
+    setActiveAnalysis(null);
+    setNotice('');
+
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+
+    const res = await fetch('/api/review-analyzer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
+      body: JSON.stringify({ url, name, force: true })
+    });
+
+    const data = await res.json();
+    if (res.ok && data.analysis) {
+      setActiveAnalysis({ url, name, ...data.analysis });
+      await loadCompetitors();
+    } else {
+      setNotice('⚠️ ' + (data.error || 'Re-analysis failed.'));
+    }
+    setAnalyzingUrl(null);
+  };
+
+  // 🔥 FIRST-TIME ANALYZE — only for pending rivals
   const handleAnalyze = async (url: string, name: string) => {
     setAnalyzingUrl(url);
     setActiveAnalysis(null);
@@ -62,24 +110,37 @@ export default function ReviewAnalyzer() {
       ) : (
         <div className="space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {competitors.map((comp, i) => (
-              <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
-                <div>
-                  <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
-                  <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
-                  <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${comp.review_analysis ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                    {comp.review_analysis ? '✅ Analyzed' : '⏳ Pending'}
+            {competitors.map((comp, i) => {
+              const isCompleted = !!comp.review_analysis;
+              const isAnalyzing = analyzingUrl === comp.url;
+              return (
+                <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
+                  <div>
+                    <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
+                    <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
+                    <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
+                      {isCompleted ? '✅ Analyzed' : '⏳ Pending'}
+                    </div>
+                  </div>
+                  <div className="mt-4 space-y-2">
+                    {isCompleted ? (
+                      <>
+                        <button onClick={() => handleViewSaved(comp)} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2">
+                          📂 View Saved Review
+                        </button>
+                        <button onClick={() => handleForceReanalyze(comp.url, comp.name)} disabled={isAnalyzing} className="w-full py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                          {isAnalyzing ? <div className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin"></div> : '🔄 Re-analyze (fresh scan)'}
+                        </button>
+                      </>
+                    ) : (
+                      <button onClick={() => handleAnalyze(comp.url, comp.name)} disabled={isAnalyzing} className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
+                        {isAnalyzing ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '⭐ Analyze Reviews'}
+                      </button>
+                    )}
                   </div>
                 </div>
-                <button
-                  onClick={() => handleAnalyze(comp.url, comp.name)}
-                  disabled={analyzingUrl === comp.url}
-                  className="mt-4 w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2"
-                >
-                  {analyzingUrl === comp.url ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '⭐ Analyze Reviews'}
-                </button>
-              </div>
-            ))}
+              );
+            })}
           </div>
 
           {activeAnalysis && (
