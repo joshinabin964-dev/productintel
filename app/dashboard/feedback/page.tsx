@@ -22,7 +22,7 @@ export default function ReviewAnalyzer() {
     setAnalyzingUrl(url);
     setActiveAnalysis(null);
     setNotice('');
-    
+
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
@@ -71,8 +71,8 @@ export default function ReviewAnalyzer() {
                     {comp.review_analysis ? '✅ Analyzed' : '⏳ Pending'}
                   </div>
                 </div>
-                <button 
-                  onClick={() => handleAnalyze(comp.url, comp.name)} 
+                <button
+                  onClick={() => handleAnalyze(comp.url, comp.name)}
                   disabled={analyzingUrl === comp.url}
                   className="mt-4 w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2"
                 >
@@ -88,7 +88,7 @@ export default function ReviewAnalyzer() {
                 <h2 className="text-xl font-bold text-slate-900">📊 Review Analysis: {activeAnalysis.name || activeAnalysis.url}</h2>
                 <button onClick={() => setActiveAnalysis(null)} className="text-slate-400 hover:text-slate-600 text-sm">Close</button>
               </div>
-              
+
               <div className="space-y-6">
                 <div>
                   <h3 className="text-sm font-bold text-red-600 uppercase mb-3">😡 What Users Hate</h3>
