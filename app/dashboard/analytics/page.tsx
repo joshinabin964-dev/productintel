@@ -2,7 +2,13 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
-const SOURCE_ICONS: Record<string, string> = { Reddit: '👽', News: '📰', 'Product Hunt': '🚀', Social: '💬' };
+const SOURCE_ICONS: Record<string, string> = { 
+  Reddit: '👽', 
+  News: '📰', 
+  'Product Hunt': '🚀', 
+  Social: '💬', 
+  Web: '🌐' 
+};
 
 export default function MarketRadar() {
   const [radar, setRadar] = useState<any>(null);
@@ -25,9 +31,14 @@ export default function MarketRadar() {
     setScanning(true);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/market-radar', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({}) });
+    const res = await fetch('/api/market-radar', { 
+      method: 'POST', 
+      headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, 
+      body: JSON.stringify({}) 
+    });
     const d = await res.json();
-    if (res.ok) setRadar(d); else alert(d.error || 'Scan failed.');
+    if (res.ok) setRadar(d); 
+    else alert(d.error || 'Scan failed.');
     setScanning(false);
   };
 
@@ -61,21 +72,36 @@ export default function MarketRadar() {
         <div className="space-y-6">
           {/* Status bar */}
           <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex items-center gap-4 text-sm">
-              <span className="flex items-center gap-2"><span className={`w-3 h-3 rounded-full ${freshDot} animate-pulse`}></span> Last scan: {freshness < 1 ? 'just now' : `${Math.round(freshness)}h ago`}</span>
+            <div className="flex items-center gap-4 text-sm flex-wrap">
+              <span className="flex items-center gap-2">
+                <span className={`w-3 h-3 rounded-full ${freshDot} animate-pulse`}></span> 
+                Last scan: {freshness < 1 ? 'just now' : `${Math.round(freshness)}h ago`}
+              </span>
               <span className="text-slate-400">|</span>
               <span className="text-slate-600">Sources: {radar.sources_scanned?.join(', ') || 'N/A'}</span>
+              <span className="text-slate-400">|</span>
+              <span className="text-slate-600">Niche: <strong className="text-indigo-700">{radar.niche}</strong></span>
             </div>
             <div className="flex items-center gap-2 text-sm">
-              <span className={`font-bold ${highThreat > 0 ? 'text-red-600' : 'text-emerald-600'}`}>{highThreat} high-threat shift{highThreat !== 1 ? 's' : ''}</span>
+              <span className={`font-bold ${highThreat > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                {highThreat} high-threat shift{highThreat !== 1 ? 's' : ''}
+              </span>
               <div className="flex bg-slate-100 rounded-lg p-0.5">
-                <button onClick={() => setSort('opportunity')} className={`px-3 py-1 text-xs font-bold rounded ${sort === 'opportunity' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}`}>By Opportunity</button>
-                <button onClick={() => setSort('threat')} className={`px-3 py-1 text-xs font-bold rounded ${sort === 'threat' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}`}>By Threat</button>
+                <button onClick={() => setSort('opportunity')} className={`px-3 py-1 text-xs font-bold rounded ${sort === 'opportunity' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}`}>
+                  By Opportunity
+                </button>
+                <button onClick={() => setSort('threat')} className={`px-3 py-1 text-xs font-bold rounded ${sort === 'threat' ? 'bg-white text-indigo-600 shadow' : 'text-slate-500'}`}>
+                  By Threat
+                </button>
               </div>
             </div>
           </div>
 
-          {radar.summary && <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-4 text-sm text-indigo-900 font-medium">🧠 {radar.summary}</div>}
+          {radar.summary && (
+            <div className="bg-indigo-50 border border-indigo-100 rounded-xl p-4 text-sm text-indigo-900 font-medium">
+              🧠 {radar.summary}
+            </div>
+          )}
 
           {/* Signal cards */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -88,8 +114,12 @@ export default function MarketRadar() {
                     <span className="text-[10px] text-slate-400">· {s.freshness_days}d ago</span>
                   </div>
                   <div className="flex gap-1">
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${s.threat_level >= 7 ? 'bg-red-100 text-red-700' : s.threat_level >= 4 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>Threat {s.threat_level}</span>
-                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${s.opportunity_score >= 7 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>Opp {s.opportunity_score}</span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${s.threat_level >= 7 ? 'bg-red-100 text-red-700' : s.threat_level >= 4 ? 'bg-amber-100 text-amber-700' : 'bg-slate-100 text-slate-600'}`}>
+                      Threat {s.threat_level}
+                    </span>
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded ${s.opportunity_score >= 7 ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-600'}`}>
+                      Opp {s.opportunity_score}
+                    </span>
                   </div>
                 </div>
                 <h3 className="font-bold text-slate-900 mb-2">{s.title}</h3>
