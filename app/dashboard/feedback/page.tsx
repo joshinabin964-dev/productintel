@@ -85,7 +85,12 @@ export default function ReviewAnalyzer() {
           {activeAnalysis && (
             <div className="bg-white border-2 border-indigo-100 rounded-xl p-8 shadow-lg animate-in fade-in slide-in-from-bottom-4">
               <div className="flex items-center justify-between mb-6 border-b border-slate-100 pb-4">
-                <h2 className="text-xl font-bold text-slate-900">📊 Review Analysis: {activeAnalysis.name || activeAnalysis.url}</h2>
+                <div className="flex items-center gap-3">
+                  <h2 className="text-xl font-bold text-slate-900">📊 Review Analysis: {activeAnalysis.name || activeAnalysis.url}</h2>
+                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full uppercase ${activeAnalysis.source === 'live' ? 'bg-emerald-100 text-emerald-700' : 'bg-indigo-100 text-indigo-700'}`}>
+                    {activeAnalysis.source === 'live' ? '🔴 Live Reviews' : '🧠 AI Synthesis'}
+                  </span>
+                </div>
                 <button onClick={() => setActiveAnalysis(null)} className="text-slate-400 hover:text-slate-600 text-sm">Close</button>
               </div>
 
