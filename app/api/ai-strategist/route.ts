@@ -17,18 +17,19 @@ async function scrapeUrl(url: string) {
   }
 }
 
-// 🔥 FIXED Jina Search — correctly parses the ARRAY response
+// 🔥 FIXED Jina Search — live key + correct ARRAY parse
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
-      headers: { 'Accept': 'application/json', 'X-Timeout': '12' }
+      headers: {
+        'Accept': 'application/json',
+        'X-Timeout': '12',
+        ...(process.env.JINA_API_KEY ? { 'Authorization': `Bearer ${process.env.JINA_API_KEY}` } : {}),
+      }
     });
     if (!res.ok) return '';
     const data = await res.json();
-    // Jina Search returns an ARRAY: { "data": [{ "title": "...", "content": "..." }, ...] }
-    const arr = Array.isArray(data?.data)
-      ? data.data
-      : (data?.data?.content ? [data.data] : []);
+    const arr = Array.isArray(data?.data) ? data.data : (data?.data?.content ? [data.data] : []);
     const text = arr
       .map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim())
       .filter(Boolean)
@@ -187,13 +188,13 @@ export async function POST(request: NextRequest) {
     let recentHistory = history || [];
 
     if (recentHistory.length > 8) {
-      const oldMessages = recentHistory.slice(0, -4); 
-      const messagesToSummarize = oldMessages.slice(-15); 
+      const oldMessages = recentHistory.slice(0, -4);
+      const messagesToSummarize = oldMessages.slice(-15);
       const summaryText = messagesToSummarize.map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n');
       const summaryPrompt = `Summarize this conversation history concisely. Retain ALL key business facts, decisions, user preferences, and data points. Do not include pleasantries. Return ONLY the summary text.\n\n${summaryText}`;
-      
+
       conversationSummary = await callGroq([{ role: 'user', content: summaryPrompt }]);
-      recentHistory = recentHistory.slice(-4); 
+      recentHistory = recentHistory.slice(-4);
     }
 
     const cleanHistory = recentHistory.slice(-6).map((msg: any) => ({
