@@ -1,7 +1,6 @@
 'use client';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
-import html2pdf from 'html2pdf.js';
 
 type ReportType = 'all' | 'audit' | 'sim' | 'spy' | 'review' | 'chat';
 
@@ -25,7 +24,6 @@ export default function ExportVault() {
   const [exportingReport, setExportingReport] = useState<UnifiedReport | null>(null);
   const [isDownloading, setIsDownloading] = useState(false);
   
-  // 🔥 BRANDING & AUDIT STATE
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
   const [clientName, setClientName] = useState('');
@@ -82,10 +80,28 @@ export default function ExportVault() {
       const sims: UnifiedReport[] = (Array.isArray(simData) ? simData : []).map((s: any) => ({ id: `sim-${s.id}`, type: 'sim', title: s.product_description || 'Untitled Sim', subtitle: '1,000 AI Customers', date: s.created_at, metric: `Score: ${s.validation_score || 0}/100`, metricColor: 'text-emerald-600', rawData: s }));
       const spies: UnifiedReport[] = (Array.isArray(spyData) ? spyData : []).map((c: any) => ({ id: `spy-${c.id}`, type: 'spy', title: c.name || c.url, subtitle: 'Competitor Deep Dive', date: c.created_at, metric: c.status === 'completed' ? '✅ Completed' : '⏳ Pending', metricColor: 'text-emerald-600', rawData: c }));
       const reviews: UnifiedReport[] = (Array.isArray(spyData) ? spyData : []).filter((c: any) => c.review_analysis).map((c: any) => ({ id: `review-${c.id}`, type: 'review', title: c.name || c.url, subtitle: 'Review Analysis', date: c.created_at, metric: '🔴 Live Data', metricColor: 'text-indigo-600', rawData: c }));
-      const audits: UnifiedReport[] = (Array.isArray(auditData) ? auditData : []).map((a: any) => ({ 
-        id: `audit-${a.id}`, type: 'audit', title: a.target_url, subtitle: '21-Point Website Audit', date: a.created_at, 
-        metric: `Score: ${a.scores?.total || 0}/100`, metricColor: (a.scores?.total || 0) > 75 ? 'text-emerald-600' : (a.scores?.total || 0) > 50 ? 'text-amber-600' : 'text-red-600', rawData: a 
-      }));
+      
+      // 🔥 FIX: Calculate total score on-the-fly from sub-scores
+      const audits: UnifiedReport[] = (Array.isArray(auditData) ? auditData : []).map((a: any) => {
+        const s = a.scores || {};
+        const weights = { ui: 0.15, typography: 0.10, ux: 0.10, responsive: 0.10, seo: 0.15, performance: 0.15, accessibility: 0.10, security: 0.10, content: 0.05 };
+        let total = 0;
+        for (const [key, weight] of Object.entries(weights)) {
+          total += (s[key] || 50) * weight;
+        }
+        const calculatedTotal = Math.round(total);
+        
+        return { 
+          id: `audit-${a.id}`, 
+          type: 'audit', 
+          title: a.target_url, 
+          subtitle: '21-Point Website Audit', 
+          date: a.created_at, 
+          metric: `Score: ${calculatedTotal}/100`, 
+          metricColor: calculatedTotal > 75 ? 'text-emerald-600' : calculatedTotal > 50 ? 'text-amber-600' : 'text-red-600', 
+          rawData: { ...a, scores: { ...s, total: calculatedTotal } } 
+        };
+      });
 
       setReports([...audits, ...chats, ...sims, ...spies, ...reviews].sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()));
     } catch (error) { console.error('Failed to load reports:', error); }
@@ -108,7 +124,7 @@ export default function ExportVault() {
 
   const filteredReports = filter === 'all' ? reports : reports.filter(r => r.type === filter);
 
-  // 🔥 DIRECT DOWNLOAD FUNCTION
+  // 🔥 FIX: Use browser's native print-to-PDF instead of html2pdf
   const handleDownload = async (report: UnifiedReport) => {
     if (report.type === 'chat') {
       const { data: { user } } = await supabase.auth.getUser();
@@ -120,34 +136,11 @@ export default function ExportVault() {
       setExportingReport(report);
     }
 
-    // Wait for React to render the off-screen PDF div
-    setTimeout(async () => {
-      const element = document.getElementById('pdf-download-container');
-      if (!element) {
-        alert("Error: Could not find report content to download.");
-        return;
-      }
-
-      setIsDownloading(true);
-      const opt = {
-        margin: 0,
-        filename: `${clientName || 'Client'}-${report.type === 'audit' ? 'Website-Audit' : 'Report'}.pdf`,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { scale: 2, useCORS: true, logging: false, allowTaint: true },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { mode: ['avoid-all', 'css', 'legacy'] }
-      };
-
-      try {
-        await html2pdf().set(opt).from(element).save();
-      } catch (e) {
-        console.error('PDF generation failed:', e);
-        alert("PDF generation failed. Please try again.");
-      } finally {
-        setIsDownloading(false);
-        setExportingReport(null); // Clean up
-      }
-    }, 1000); // 1000ms timeout ensures DOM is fully painted
+    setTimeout(() => {
+      window.print();
+      setIsDownloading(false);
+      setExportingReport(null);
+    }, 500);
   };
 
   const getIcon = (type: string) => type === 'chat' ? '💬' : type === 'sim' ? '🧪' : type === 'spy' ? '🕵️' : type === 'review' ? '⭐' : '🌐';
@@ -156,7 +149,6 @@ export default function ExportVault() {
 
   return (
     <div className="p-6 md:p-8 max-w-5xl mx-auto">
-      {/* 🔥 BRANDING & AUDIT BAR */}
       <div className="bg-white border border-slate-200 rounded-xl p-5 mb-8 shadow-sm space-y-4">
         <div className="flex items-center justify-between">
           <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">🏢 Agency Settings</h2>
@@ -230,178 +222,188 @@ export default function ExportVault() {
         </div>
       )}
 
-      {/* 🔥 OFF-SCREEN PDF CONTAINER (For html2pdf to render) */}
+      {/* 🔥 PRINT-ONLY PDF CONTAINER */}
       {exportingReport && (
-        <div id="pdf-download-container" style={{ position: 'absolute', top: 0, left: '-9999px', width: '210mm', background: 'white', color: 'black', fontFamily: 'sans-serif', padding: '15mm' }}>
-          
-          {/* COVER PAGE */}
-          <div style={{ height: '250mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '48px', pageBreakAfter: 'always' }}>
-            <div>
-              {agencyLogo && <img src={agencyLogo} alt="Agency Logo" style={{ height: '64px', marginBottom: '32px', objectFit: 'contain' }} />}
-              <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#4F46E5', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '16px' }}>Comprehensive Strategic Audit</div>
-              <h1 style={{ fontSize: '48px', fontWeight: '900', color: '#0F172A', marginBottom: '24px', lineHeight: 1.1 }}>
-                {exportingReport.type === 'audit' ? 'Website & UX Audit' : 'Market Intelligence Report'}<br/>
-                <span style={{ color: '#4F46E5' }}>for {clientName || 'Your Client'}</span>
-              </h1>
-              <p style={{ fontSize: '18px', color: '#475569', maxWidth: '600px' }}>
-                {exportingReport.type === 'audit' 
-                  ? 'A deep-dive technical, visual, and content analysis based on 21 industry-standard checkpoints.' 
-                  : 'A comprehensive deep-dive into competitive positioning, customer sentiment, and actionable growth levers.'}
-              </p>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '14px', color: '#64748B' }}>
+        <div className="hidden print:block" style={{ position: 'fixed', top: 0, left: 0, width: '100%', background: 'white', zIndex: 9999 }}>
+          <div style={{ maxWidth: '210mm', margin: '0 auto', padding: '15mm', fontFamily: 'sans-serif', color: 'black' }}>
+            
+            {/* COVER PAGE */}
+            <div style={{ height: '250mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '48px', pageBreakAfter: 'always' }}>
               <div>
-                <div style={{ fontWeight: 'bold', color: '#0F172A', marginBottom: '4px' }}>Prepared by:</div>
-                <div>{agencyName || 'ProductIntel AI'}</div>
+                {agencyLogo && <img src={agencyLogo} alt="Agency Logo" style={{ height: '64px', marginBottom: '32px', objectFit: 'contain' }} />}
+                <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#4F46E5', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '16px' }}>Comprehensive Strategic Audit</div>
+                <h1 style={{ fontSize: '48px', fontWeight: '900', color: '#0F172A', marginBottom: '24px', lineHeight: 1.1 }}>
+                  {exportingReport.type === 'audit' ? 'Website & UX Audit' : 'Market Intelligence Report'}<br/>
+                  <span style={{ color: '#4F46E5' }}>for {clientName || 'Your Client'}</span>
+                </h1>
+                <p style={{ fontSize: '18px', color: '#475569', maxWidth: '600px' }}>
+                  {exportingReport.type === 'audit' 
+                    ? 'A deep-dive technical, visual, and content analysis based on 21 industry-standard checkpoints.' 
+                    : 'A comprehensive deep-dive into competitive positioning, customer sentiment, and actionable growth levers.'}
+                </p>
               </div>
-              <div style={{ textAlign: 'right' }}>
-                <div style={{ fontWeight: 'bold', color: '#0F172A', marginBottom: '4px' }}>Date:</div>
-                <div>{new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', fontSize: '14px', color: '#64748B' }}>
+                <div>
+                  <div style={{ fontWeight: 'bold', color: '#0F172A', marginBottom: '4px' }}>Prepared by:</div>
+                  <div>{agencyName || 'ProductIntel AI'}</div>
+                </div>
+                <div style={{ textAlign: 'right' }}>
+                  <div style={{ fontWeight: 'bold', color: '#0F172A', marginBottom: '4px' }}>Date:</div>
+                  <div>{new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' })}</div>
+                </div>
               </div>
             </div>
-          </div>
 
-          {/* ================= WEBSITE AUDIT CONTENT ================= */}
-          {exportingReport.type === 'audit' && exportingReport.rawData?.audit_data && (
-            <>
-              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>1. Executive Summary & Scoring</h2>
-                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '32px' }}>
-                  {Object.entries(exportingReport.rawData.scores || {}).map(([key, val]: [string, any]) => (
-                    <div key={key} style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                      <div style={{ fontSize: '10px', textTransform: 'uppercase', color: '#64748B', fontWeight: 'bold', marginBottom: '8px' }}>{key.replace('_', ' ')}</div>
-                      <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
-                        <span style={{ fontSize: '24px', fontWeight: '900', color: (val as number) > 75 ? '#059669' : (val as number) > 50 ? '#D97706' : '#DC2626' }}>{val}</span>
-                        <span style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '2px' }}>/100</span>
+            {/* WEBSITE AUDIT CONTENT */}
+            {exportingReport.type === 'audit' && exportingReport.rawData?.audit_data && (
+              <>
+                <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                  <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>1. Executive Summary & Scoring</h2>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '16px', marginBottom: '32px' }}>
+                    {Object.entries(exportingReport.rawData.scores || {}).filter(([k]) => k !== 'total').map(([key, val]: [string, any]) => (
+                      <div key={key} style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                        <div style={{ fontSize: '10px', textTransform: 'uppercase', color: '#64748B', fontWeight: 'bold', marginBottom: '8px' }}>{key.replace('_', ' ')}</div>
+                        <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
+                          <span style={{ fontSize: '24px', fontWeight: '900', color: (val as number) > 75 ? '#059669' : (val as number) > 50 ? '#D97706' : '#DC2626' }}>{val}</span>
+                          <span style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '2px' }}>/100</span>
+                        </div>
+                        <div style={{ width: '100%', background: '#E2E8F0', borderRadius: '9999px', height: '6px', marginTop: '8px' }}>
+                          <div style={{ height: '6px', borderRadius: '9999px', background: (val as number) > 75 ? '#10B981' : (val as number) > 50 ? '#F59E0B' : '#EF4444', width: `${val}%` }}></div>
+                        </div>
                       </div>
-                      <div style={{ width: '100%', background: '#E2E8F0', borderRadius: '9999px', height: '6px', marginTop: '8px' }}>
-                        <div style={{ height: '6px', borderRadius: '9999px', background: (val as number) > 75 ? '#10B981' : (val as number) > 50 ? '#F59E0B' : '#EF4444', width: `${val}%` }}></div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>2. Detailed Analysis</h2>
-                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                  {Object.entries(exportingReport.rawData.audit_data.sections || {}).map(([key, val]: [string, any]) => (
-                    <div key={key} style={{ pageBreakInside: 'avoid' }}>
-                      <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>{key.replace(/_/g, ' ').toUpperCase()}</h3>
-                      <p style={{ fontSize: '14px', color: '#334155', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{val}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-
-              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>3. Findings & Recommendations</h2>
-                <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
-                  <thead>
-                    <tr style={{ background: '#F1F5F9', textAlign: 'left' }}>
-                      <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Category</th>
-                      <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Finding</th>
-                      <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Risk</th>
-                      <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Recommendation</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {(exportingReport.rawData.audit_data.findings || []).map((f: any, i: number) => (
-                      <tr key={i} style={{ pageBreakInside: 'avoid' }}>
-                        <td style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: '500' }}>{f.category}</td>
-                        <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>{f.finding}</td>
-                        <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>
-                          <span style={{ 
-                            padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold',
-                            background: f.risk === 'Critical' ? '#FEE2E2' : f.risk === 'High' ? '#FEF3C7' : '#F1F5F9',
-                            color: f.risk === 'Critical' ? '#B91C1C' : f.risk === 'High' ? '#B45309' : '#334155'
-                          }}>
-                            {f.risk}
-                          </span>
-                        </td>
-                        <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>{f.recommendation}</td>
-                      </tr>
                     ))}
-                  </tbody>
-                </table>
-              </div>
+                  </div>
+                </div>
 
+                <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                  <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>2. Detailed Analysis</h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                    {Object.entries(exportingReport.rawData.audit_data.sections || {}).map(([key, val]: [string, any]) => (
+                      <div key={key} style={{ pageBreakInside: 'avoid' }}>
+                        <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>{key.replace(/_/g, ' ').toUpperCase()}</h3>
+                        <p style={{ fontSize: '14px', color: '#334155', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{val}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                  <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>3. Findings & Recommendations</h2>
+                  <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
+                    <thead>
+                      <tr style={{ background: '#F1F5F9', textAlign: 'left' }}>
+                        <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Category</th>
+                        <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Finding</th>
+                        <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Risk</th>
+                        <th style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: 'bold' }}>Recommendation</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {(exportingReport.rawData.audit_data.findings || []).map((f: any, i: number) => (
+                        <tr key={i} style={{ pageBreakInside: 'avoid' }}>
+                          <td style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: '500' }}>{f.category}</td>
+                          <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>{f.finding}</td>
+                          <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>
+                            <span style={{ 
+                              padding: '2px 8px', borderRadius: '4px', fontSize: '10px', fontWeight: 'bold',
+                              background: f.risk === 'Critical' ? '#FEE2E2' : f.risk === 'High' ? '#FEF3C7' : '#F1F5F9',
+                              color: f.risk === 'Critical' ? '#B91C1C' : f.risk === 'High' ? '#B45309' : '#334155'
+                            }}>
+                              {f.risk}
+                            </span>
+                          </td>
+                          <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>{f.recommendation}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                  <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>4. Final Conclusion</h2>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                    <div>
+                      <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#047857', marginBottom: '8px' }}>Key Strengths</h3>
+                      <ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#334155', fontSize: '14px' }}>
+                        {exportingReport.rawData.audit_data.summary?.strengths?.map((s: string, i: number) => <li key={i}>{s}</li>)}
+                      </ul>
+                    </div>
+                    <div>
+                      <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#B91C1C', marginBottom: '8px' }}>Major Weaknesses</h3>
+                      <ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#334155', fontSize: '14px' }}>
+                        {exportingReport.rawData.audit_data.summary?.weaknesses?.map((s: string, i: number) => <li key={i}>{s}</li>)}
+                      </ul>
+                    </div>
+                  </div>
+                </div>
+              </>
+            )}
+
+            {/* MARKET INTEL CONTENT */}
+            {exportingReport.type === 'spy' && exportingReport.rawData?.analysis && (
               <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>4. Final Conclusion</h2>
+                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Competitor Intelligence: {exportingReport.title}</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                  <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>💰 Pricing Model</h3><p style={{ fontSize: '14px', color: '#1E293B', lineHeight: 1.6 }}>{exportingReport.rawData.analysis.pricing_summary}</p></div>
+                  <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>💣 Fatal Flaws</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.analysis.fatal_flaws?.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>
+                  <div style={{ background: '#ECFDF5', padding: '24px', borderRadius: '12px', border: '2px solid #A7F3D0', marginTop: '24px' }}>
+                    <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#065F46', marginBottom: '8px' }}>⚔️ The Kill Shot</h3>
+                    <p style={{ color: '#064E3B', fontWeight: '500', lineHeight: '1.6', fontSize: '14px' }}>{exportingReport.rawData.analysis.kill_shot}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {exportingReport.type === 'review' && exportingReport.rawData?.review_analysis && (
+              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Customer Sentiment: {exportingReport.title}</h2>
+                <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                  <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>😡 What Users Hate</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.review_analysis.what_users_hate?.map((h: string, i: number) => <li key={i}>{h}</li>)}</ul></div>
+                  <div style={{ background: '#EEF2FF', padding: '24px', borderRadius: '12px', border: '2px solid #C7D2FE', marginTop: '24px' }}>
+                    <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#3730A3', marginBottom: '8px' }}>💡 Strategic Recommendation</h3>
+                    <p style={{ color: '#312E81', fontWeight: '500', lineHeight: '1.6', fontSize: '14px' }}>{exportingReport.rawData.review_analysis.opportunity}</p>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {exportingReport.type === 'sim' && exportingReport.rawData && (
+              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Adversarial VC Report</h2>
+                <div style={{ fontSize: '14px', color: '#1E293B', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{exportingReport.rawData.final_report}</div>
+              </div>
+            )}
+
+            {exportingReport.type === 'chat' && (
+              <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
+                <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Strategic Consultation Transcript</h2>
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                  <div>
-                    <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#047857', marginBottom: '8px' }}>Key Strengths</h3>
-                    <ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#334155', fontSize: '14px' }}>
-                      {exportingReport.rawData.audit_data.summary?.strengths?.map((s: string, i: number) => <li key={i}>{s}</li>)}
-                    </ul>
-                  </div>
-                  <div>
-                    <h3 style={{ fontSize: '16px', fontWeight: 'bold', color: '#B91C1C', marginBottom: '8px' }}>Major Weaknesses</h3>
-                    <ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#334155', fontSize: '14px' }}>
-                      {exportingReport.rawData.audit_data.summary?.weaknesses?.map((s: string, i: number) => <li key={i}>{s}</li>)}
-                    </ul>
-                  </div>
+                  {exportingReport.messages?.map((msg: any, i: number) => (
+                    <div key={i} style={{ padding: '16px', borderRadius: '12px', background: msg.role === 'user' ? '#F1F5F9' : '#EEF2FF', border: msg.role === 'assistant' ? '1px solid #C7D2FE' : 'none' }}>
+                      <div style={{ fontSize: '10px', fontWeight: 'bold', textTransform: 'uppercase', marginBottom: '4px', color: '#64748B' }}>{msg.role === 'user' ? 'Client Query' : 'AI Strategist'}</div>
+                      <div style={{ fontSize: '14px', color: '#1E293B', whiteSpace: 'pre-wrap' }}>{msg.content}</div>
+                    </div>
+                  ))}
                 </div>
               </div>
-            </>
-          )}
+            )}
 
-          {/* ================= MARKET INTEL CONTENT ================= */}
-          {exportingReport.type === 'spy' && exportingReport.rawData?.analysis && (
-            <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-              <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Competitor Intelligence: {exportingReport.title}</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>💰 Pricing Model</h3><p style={{ fontSize: '14px', color: '#1E293B', lineHeight: 1.6 }}>{exportingReport.rawData.analysis.pricing_summary}</p></div>
-                <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>💣 Fatal Flaws</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.analysis.fatal_flaws?.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>
-                <div style={{ background: '#ECFDF5', padding: '24px', borderRadius: '12px', border: '2px solid #A7F3D0', marginTop: '24px' }}>
-                  <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#065F46', marginBottom: '8px' }}>⚔️ The Kill Shot</h3>
-                  <p style={{ color: '#064E3B', fontWeight: '500', lineHeight: 1.6, fontSize: '14px' }}>{exportingReport.rawData.analysis.kill_shot}</p>
-                </div>
-              </div>
+            <div style={{ marginTop: '48px', paddingTop: '24px', borderTop: '2px solid #E2E8F0', textAlign: 'center' }}>
+              <p style={{ fontSize: '12px', fontWeight: 'bold', color: '#0F172A' }}>Confidential Strategic Audit</p>
+              <p style={{ fontSize: '10px', color: '#64748B', marginTop: '4px' }}>Prepared by {agencyName || 'ProductIntel AI'} • {new Date().getFullYear()}</p>
             </div>
-          )}
-
-          {exportingReport.type === 'review' && exportingReport.rawData?.review_analysis && (
-            <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-              <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Customer Sentiment: {exportingReport.title}</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>😡 What Users Hate</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', display: 'flex', flexDirection: 'column', gap: '4px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.review_analysis.what_users_hate?.map((h: string, i: number) => <li key={i}>{h}</li>)}</ul></div>
-                <div style={{ background: '#EEF2FF', padding: '24px', borderRadius: '12px', border: '2px solid #C7D2FE', marginTop: '24px' }}>
-                  <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#3730A3', marginBottom: '8px' }}>💡 Strategic Recommendation</h3>
-                  <p style={{ color: '#312E81', fontWeight: '500', lineHeight: 1.6, fontSize: '14px' }}>{exportingReport.rawData.review_analysis.opportunity}</p>
-                </div>
-              </div>
-            </div>
-          )}
-
-          {exportingReport.type === 'sim' && exportingReport.rawData && (
-            <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-              <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Adversarial VC Report</h2>
-              <div style={{ fontSize: '14px', color: '#1E293B', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{exportingReport.rawData.final_report}</div>
-            </div>
-          )}
-
-          {exportingReport.type === 'chat' && (
-            <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
-              <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Strategic Consultation Transcript</h2>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
-                {exportingReport.messages?.map((msg: any, i: number) => (
-                  <div key={i} style={{ padding: '16px', borderRadius: '12px', background: msg.role === 'user' ? '#F1F5F9' : '#EEF2FF', border: msg.role === 'assistant' ? '1px solid #C7D2FE' : 'none' }}>
-                    <div style={{ fontSize: '10px', fontWeight: 'bold', textTransform: 'uppercase', marginBottom: '4px', color: '#64748B' }}>{msg.role === 'user' ? 'Client Query' : 'AI Strategist'}</div>
-                    <div style={{ fontSize: '14px', color: '#1E293B', whiteSpace: 'pre-wrap' }}>{msg.content}</div>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-
-          {/* FOOTER */}
-          <div style={{ marginTop: '48px', paddingTop: '24px', borderTop: '2px solid #E2E8F0', textAlign: 'center' }}>
-            <p style={{ fontSize: '12px', fontWeight: 'bold', color: '#0F172A' }}>Confidential Strategic Audit</p>
-            <p style={{ fontSize: '10px', color: '#64748B', marginTop: '4px' }}>Prepared by {agencyName || 'ProductIntel AI'} • {new Date().getFullYear()}</p>
           </div>
         </div>
       )}
+
+      <style jsx global>{`
+        @media print {
+          body * { visibility: hidden; }
+          .print\\:block, .print\\:block * { visibility: visible; }
+          .print\\:block { position: absolute; left: 0; top: 0; width: 100%; }
+          @page { size: A4; margin: 0; }
+        }
+      `}</style>
     </div>
   );
 }
