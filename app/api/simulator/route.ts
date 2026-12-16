@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
+// 🔥 COST SAFETY: 24-hour cache TTL
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 // 🔥 Jina Reader (Scrapes specific URLs)
 async function scrapeUrl(url: string) {
   try {
@@ -51,7 +54,6 @@ function extractObject(text: string): any {
   if (first !== -1 && last > first) {
     const slice = t.slice(first, last + 1);
     try { return JSON.parse(slice); } catch (e) {}
-    // Try fixing trailing-comma issues common in reasoning models
     try { return JSON.parse(slice.replace(/,\s*([}\]])/g, '$1')); } catch (e) {}
   }
   return null;
@@ -78,18 +80,7 @@ export async function POST(request: NextRequest) {
 
     const { url, productDescription } = await request.json();
 
-    // 🔥 1. CREDIT CHECK
-    const { data: profile, error: profileError } = await supabaseAdmin
-      .from('profiles')
-      .select('credits')
-      .eq('id', userId)
-      .single();
-
-    if (profileError || !profile || profile.credits < 10) {
-      return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
-    }
-
-    // 🔥 2. AUTO-FILL PRODUCT INFO
+    // 🔥 1. AUTO-FILL PRODUCT INFO
     let finalDescription = productDescription;
     let targetUrl = url;
 
@@ -111,18 +102,63 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    if (!finalDescription) {
-      return NextResponse.json({ error: 'No product information provided.' }, { status: 400 });
+    // 🔥 FAIL-FAST: Reject if description is too short (saves API calls)
+    if (!finalDescription || finalDescription.length < 50) {
+      return NextResponse.json({ error: 'Product description is too short. Please provide more details or a valid URL.' }, { status: 400 });
+    }
+
+    // 🔥 COST SAFETY: Check for recent cache (24h)
+    // We check if the user has a completed simulation in the last 24h that matches the start of this description
+    const twentyFourHoursAgo = new Date(Date.now() - CACHE_TTL_MS).toISOString();
+    const { data: recentSims } = await supabaseAdmin
+      .from('simulations')
+      .select('*')
+      .eq('user_id', userId)
+      .eq('status', 'completed')
+      .gte('created_at', twentyFourHoursAgo)
+      .limit(5);
+
+    if (recentSims && recentSims.length > 0) {
+      // Find a match where the stored description matches the start of the current one
+      const cachedSim = recentSims.find((sim: any) => 
+        finalDescription.startsWith(sim.product_description.substring(0, 50))
+      );
+      
+      if (cachedSim) {
+        return NextResponse.json({ 
+          success: true, 
+          simulationId: cachedSim.id, 
+          cached: true,
+          message: 'Loaded from 24h cache (Zero API Cost)',
+          ...cachedSim 
+        });
+      }
+    }
+
+    // 🔥 2. CREDIT CHECK (Only happens if cache miss)
+    const { data: profile, error: profileError } = await supabaseAdmin
+      .from('profiles')
+      .select('credits')
+      .eq('id', userId)
+      .single();
+
+    if (profileError || !profile || profile.credits < 10) {
+      return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
     }
 
     // 3. Create Simulation Record
     const { data: sim, error: simError } = await supabaseAdmin
       .from('simulations')
-      .insert({ user_id: userId, product_description: finalDescription.substring(0, 100), status: 'running' })
+      .insert({ 
+        user_id: userId, 
+        product_description: finalDescription.substring(0, 100), 
+        status: 'running',
+        progress: 0
+      })
       .select().single();
     if (simError) throw simError;
 
-    // 🔥 4. DEDUCT 10 CREDITS
+    // 🔥 4. DEDUCT 10 CREDITS (Now safe because we passed cache check)
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 10 }).eq('id', userId);
 
     let totalBuy = 0;
@@ -130,7 +166,7 @@ export async function POST(request: NextRequest) {
     let totalMaybe = 0;
     let segmentResults: any[] = [];
 
-    // 5. The Swarm (10 API Calls) - 🔥 ACCURACY ENGINE UPGRADE
+    // 5. The Swarm (10 API Calls)
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
       
@@ -158,7 +194,6 @@ export async function POST(request: NextRequest) {
 
       const response = await callGroq([{ role: 'user', content: prompt }]);
       
-      // 🔥 Detect AI provider failure
       let result: any = null;
       if (response.startsWith('__ERR__')) {
         console.error(`Groq failed for tribe ${tribe.name}:`, response);
@@ -188,7 +223,7 @@ export async function POST(request: NextRequest) {
       await supabaseAdmin.from('simulations').update({ progress: (i + 1) * 10 }).eq('id', sim.id);
     }
 
-    // 6. Final Verifier Call - 🔥 ADVERSARIAL VC LOGIC
+    // 6. Final Verifier Call - ADVERSARIAL VC LOGIC
     const finalPrompt = `You are a RUTHLESS Venture Capitalist and Market Analyst. You have just reviewed the results of a 1,000-person synthetic customer simulation.
     Results: ${JSON.stringify(segmentResults)}
 
@@ -197,7 +232,9 @@ export async function POST(request: NextRequest) {
     1. THE BRUTAL TRUTH: What is the single biggest fatal flaw that will kill this product?
     2. THE CONTRADICTION: Find a conflict between segments (e.g., "Making it simpler for Boomers will annoy Tech Adopters"). If none, state why the segments align.
     3. THE PIVOT: One specific, actionable change to the product or pricing that would increase the 'Will Buy' percentage by at least 20%.
-    4. INVESTOR VERDICT: Would YOU invest in this right now? Yes/No and why.`;
+    4. INVESTOR VERDICT: Would YOU invest in this right now? Yes/No and why.
+    
+    IMPORTANT: Start your response with a clear disclaimer: "Disclaimer: This is an AI simulation based on synthetic personas, not real human market data."`;
 
     const finalReport = await callGroq([{ role: 'user', content: finalPrompt }]);
 
