@@ -70,8 +70,9 @@ function hasRealContent(a: any): boolean {
 export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  // 🔥 FIX: select('*') so a missing column (like updated_at) can never error the query
   const { data, error } = await supabaseAdmin
-    .from('competitors').select('url, name, review_analysis, status, updated_at').eq('user_id', userId).order('created_at', { ascending: false });
+    .from('competitors').select('*').eq('user_id', userId).order('created_at', { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json(data || []);
 }
@@ -82,12 +83,13 @@ export async function POST(request: NextRequest) {
   const { url, name } = await request.json();
   if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
 
-  // 🔥 COST SAFETY: Check cache first
+  // 🔥 COST SAFETY: Check cache first (timestamp lives INSIDE the JSONB, no new column needed)
   const { data: existing } = await supabaseAdmin
-    .from('competitors').select('review_analysis, updated_at').eq('url', url).eq('user_id', userId).single();
-  
-  if (existing?.review_analysis && existing?.updated_at) {
-    const isFresh = (Date.now() - new Date(existing.updated_at).getTime()) < CACHE_TTL_MS;
+    .from('competitors').select('review_analysis').eq('url', url).eq('user_id', userId).single();
+
+  if (existing?.review_analysis) {
+    const scannedAt = existing.review_analysis.scanned_at;
+    const isFresh = scannedAt ? (Date.now() - new Date(scannedAt).getTime()) < CACHE_TTL_MS : false;
     if (isFresh && hasRealContent(existing.review_analysis)) {
       return NextResponse.json({ success: true, analysis: existing.review_analysis, cached: true });
     }
@@ -100,7 +102,7 @@ export async function POST(request: NextRequest) {
     `site:reddit.com OR site:trustpilot.com OR site:g2.com "${brandName}" complaints OR sucks OR review`,
     `"${brandName}" customer support issues OR pricing problems OR bugs`
   ];
-  
+
   let reviewData = '';
   for (const q of queries) {
     const r = await jinaSearch(q);
@@ -147,18 +149,20 @@ RULES:
   if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider returned nothing. Check Groq key/rate limit.' }, { status: 502 });
 
   let analysis = extractObject(raw);
-  
+
   // 🔥 FAIL-SAFE: If parsing failed or AI returned garbage, don't save it.
   if (!analysis || !Array.isArray(analysis.what_users_hate)) {
     return NextResponse.json({ error: 'Analysis failed to parse. Try a different rival or retry.' }, { status: 500 });
   }
-  
+
   if (!hasRealContent(analysis)) {
     return NextResponse.json({ error: 'Could not extract real complaints from this site. It may have no public reviews.' }, { status: 422 });
   }
 
   analysis.source = source;
+  if (!analysis.scanned_at) analysis.scanned_at = new Date().toISOString();
 
-  await supabaseAdmin.from('competitors').update({ review_analysis: analysis, updated_at: new Date().toISOString() }).eq('url', url).eq('user_id', userId);
+  // 🔥 FIX: update ONLY review_analysis (no updated_at column dependency)
+  await supabaseAdmin.from('competitors').update({ review_analysis: analysis }).eq('url', url).eq('user_id', userId);
   return NextResponse.json({ success: true, analysis, cached: false });
 }
