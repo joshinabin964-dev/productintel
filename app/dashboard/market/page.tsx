@@ -58,7 +58,16 @@ export default function CompetitorSpy() {
     if (comp.analysis) setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
   };
 
-  // 🔥 DIRECT STATE UPDATE: flip the card immediately when analysis succeeds
+  // 🔥 Only flip a card if the analysis has real substance
+  const flipCard = (url: string, analysis: any) => {
+    const hasData = (analysis?.core_features?.length || 0) + (analysis?.fatal_flaws?.length || 0) > 0 ||
+      (analysis?.pricing_summary && !/not publicly available/i.test(analysis.pricing_summary));
+    if (!hasData) return false;
+    setActiveReport({ url, ...analysis });
+    setCompetitors(prev => prev.map(c => c.url === url ? { ...c, status: 'completed', analysis } : c));
+    return true;
+  };
+
   const handleForceRescan = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -69,17 +78,13 @@ export default function CompetitorSpy() {
     });
     const data = await res.json();
     if (res.ok && data.analysis) {
-      setActiveReport({ url, ...data.analysis });
-      setCompetitors(prev => prev.map(c => 
-        c.url === url ? { ...c, status: 'completed', analysis: data.analysis } : c
-      ));
+      if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.');
     } else {
       setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
     }
     setAnalyzingUrl(null);
   };
 
-  // 🔥 DIRECT STATE UPDATE: flip the card immediately when analysis succeeds
   const handleSpy = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -90,10 +95,7 @@ export default function CompetitorSpy() {
     });
     const data = await res.json();
     if (res.ok && data.analysis) {
-      setActiveReport({ url, ...data.analysis });
-      setCompetitors(prev => prev.map(c => 
-        c.url === url ? { ...c, status: 'completed', analysis: data.analysis } : c
-      ));
+      if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.');
     } else {
       setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
@@ -108,9 +110,7 @@ export default function CompetitorSpy() {
           <p className="text-slate-600 mt-1">Auto-discover rivals and get brutal teardowns of their pricing and weaknesses.</p>
         </div>
         <div className="flex gap-2">
-          <button onClick={loadCompetitors} className="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center gap-2">
-            🔄 Refresh List
-          </button>
+          <button onClick={loadCompetitors} className="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center gap-2">🔄 Refresh List</button>
           <button onClick={handleDiscover} disabled={loadingDiscovery} className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow flex items-center gap-2">
             {loadingDiscovery ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Scanning...</> : '🔍 Discover My Rivals'}
           </button>
@@ -148,9 +148,7 @@ export default function CompetitorSpy() {
                   <div className="mt-4 space-y-2">
                     {isCompleted ? (
                       <>
-                        <button onClick={() => handleViewSaved(comp)} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2">
-                          📂 View Saved Report
-                        </button>
+                        <button onClick={() => handleViewSaved(comp)} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2">📂 View Saved Report</button>
                         <button onClick={() => handleForceRescan(comp.url)} disabled={isAnalyzing} className="w-full py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
                           {isAnalyzing ? <div className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin"></div> : '🔄 Refresh (re-scan)'}
                         </button>
@@ -172,6 +170,9 @@ export default function CompetitorSpy() {
                 <h2 className="text-xl font-bold text-slate-900">📊 Deep Dive: {activeReport.url}</h2>
                 <button onClick={() => setActiveReport(null)} className="text-slate-400 hover:text-slate-600 text-sm">Close</button>
               </div>
+              {activeReport.data_source === 'search-fallback' && (
+                <div className="mb-4 p-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-xs">📡 Direct site access was blocked — this analysis is built from public articles/reviews.</div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                 <div><h3 className="text-sm font-bold text-indigo-600 uppercase mb-2">💰 Pricing Model</h3><p className="text-slate-700 bg-indigo-50 p-3 rounded-lg text-sm">{activeReport.pricing_summary || 'Not publicly available.'}</p></div>
                 <div><h3 className="text-sm font-bold text-indigo-600 uppercase mb-2">🔑 Core Features</h3><ul className="list-disc ml-5 text-slate-700 text-sm space-y-1">{activeReport.core_features?.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>
