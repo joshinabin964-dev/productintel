@@ -17,7 +17,6 @@ export default function ReviewAnalyzer() {
     const data = await res.json();
     if (Array.isArray(data)) {
       setCompetitors(data);
-      // 🔥 Auto-open the first completed rival's saved review analysis
       const firstCompleted = data.find((c: any) => c.review_analysis);
       if (firstCompleted && !activeAnalysis) {
         setActiveAnalysis({
@@ -29,7 +28,6 @@ export default function ReviewAnalyzer() {
     }
   };
 
-  // 🔥 VIEW SAVED REVIEW — zero API cost, instant
   const handleViewSaved = (comp: any) => {
     if (comp.review_analysis) {
       setActiveAnalysis({
@@ -40,7 +38,6 @@ export default function ReviewAnalyzer() {
     }
   };
 
-  // 🔥 FORCE RE-ANALYZE — fresh scan, costs API call
   const handleForceReanalyze = async (url: string, name: string) => {
     setAnalyzingUrl(url);
     setActiveAnalysis(null);
@@ -58,14 +55,15 @@ export default function ReviewAnalyzer() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveAnalysis({ url, name, ...data.analysis });
-      await loadCompetitors();
+      setCompetitors(prev => prev.map(c => 
+        c.url === url ? { ...c, review_analysis: data.analysis } : c
+      ));
     } else {
       setNotice('⚠️ ' + (data.error || 'Re-analysis failed.'));
     }
     setAnalyzingUrl(null);
   };
 
-  // 🔥 FIRST-TIME ANALYZE — only for pending rivals
   const handleAnalyze = async (url: string, name: string) => {
     setAnalyzingUrl(url);
     setActiveAnalysis(null);
@@ -83,11 +81,48 @@ export default function ReviewAnalyzer() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveAnalysis({ url, name, ...data.analysis });
-      await loadCompetitors();
+      setCompetitors(prev => prev.map(c => 
+        c.url === url ? { ...c, review_analysis: data.analysis } : c
+      ));
     } else {
       setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
     setAnalyzingUrl(null);
+  };
+
+  // 🔥 Helper to render complaints (handles both old strings and new objects)
+  const renderComplaint = (h: any, i: number) => {
+    const text = typeof h === 'string' ? h : h?.text || 'No complaint text';
+    const source = typeof h === 'object' ? h?.source : null;
+    const category = typeof h === 'object' ? h?.category : null;
+
+    return (
+      <div key={i} className="bg-red-50 border border-red-100 p-3 rounded-lg text-sm text-red-800">
+        <div className="flex items-start gap-2">
+          <span className="text-red-600 mt-0.5">⚠️</span>
+          <div className="flex-1">
+            <p className="mb-1">{text}</p>
+            <div className="flex flex-wrap gap-2 text-xs">
+              {category && (
+                <span className="px-2 py-0.5 bg-red-100 text-red-700 rounded-full font-medium">
+                  {category}
+                </span>
+              )}
+              {source && source !== 'not stated' && (
+                <a 
+                  href={source} 
+                  target="_blank" 
+                  rel="noopener noreferrer"
+                  className="px-2 py-0.5 bg-white text-red-600 rounded-full font-medium hover:bg-red-100 transition"
+                >
+                  🔗 Source
+                </a>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   };
 
   return (
@@ -159,9 +194,7 @@ export default function ReviewAnalyzer() {
                 <div>
                   <h3 className="text-sm font-bold text-red-600 uppercase mb-3">😡 What Users Hate</h3>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                    {activeAnalysis.what_users_hate?.map((h: string, i: number) => (
-                      <div key={i} className="bg-red-50 border border-red-100 p-3 rounded-lg text-sm text-red-800">⚠️ {h}</div>
-                    ))}
+                    {activeAnalysis.what_users_hate?.map((h: any, i: number) => renderComplaint(h, i))}
                   </div>
                 </div>
 
