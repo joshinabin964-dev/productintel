@@ -1,20 +1,23 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
+// 🔥 COST SAFETY: 24-hour cache TTL
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 const JINA_HEADERS = () => ({
   'Accept': 'application/json',
   'X-Timeout': '12',
   ...(process.env.JINA_API_KEY ? { 'Authorization': `Bearer ${process.env.JINA_API_KEY}` } : {}),
 });
 
-// 🔥 FIXED: array parse + live key
+// 🔥 TARGETED SEARCH: Only 2 searches per scan to keep costs at ~$0.002
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: JINA_HEADERS() });
     if (!res.ok) return '';
     const data = await res.json();
     const arr = Array.isArray(data?.data) ? data.data : (data?.data?.content ? [data.data] : []);
-    const text = arr.map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim()).filter(Boolean).join('\n\n---\n\n');
+    const text = arr.map((d: any) => `${d.title || ''}\n${d.url || ''}\n${d.content || d.description || ''}`.trim()).filter(Boolean).join('\n\n---\n\n');
     return text.substring(0, 4000);
   } catch (e) { console.error('jinaSearch error:', e); return ''; }
 }
@@ -34,7 +37,7 @@ async function callGroq(messages: any[], maxTokens = 2048) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages, temperature: 0.4, max_tokens: maxTokens })
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages, temperature: 0.3, max_tokens: maxTokens })
     });
     const data = await res.json();
     if (data.error) return `__ERR__${data.error.message}`;
@@ -54,11 +57,21 @@ function extractObject(text: string): any {
   return null;
 }
 
+// 🔥 TRUST SWEEP: Ensure we don't save empty/hallucinated analyses
+function hasRealContent(a: any): boolean {
+  if (!a) return false;
+  const hates = Array.isArray(a.what_users_hate) ? a.what_users_hate.filter((h: any) => {
+    const text = typeof h === 'string' ? h : h?.text;
+    return text && !/could not extract|failed to parse/i.test(text);
+  }) : [];
+  return hates.length > 0 || (a.opportunity && !/failed to parse/i.test(a.opportunity));
+}
+
 export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const { data, error } = await supabaseAdmin
-    .from('competitors').select('url, name, review_analysis, status').eq('user_id', userId).order('created_at', { ascending: false });
+    .from('competitors').select('url, name, review_analysis, status, updated_at').eq('user_id', userId).order('created_at', { ascending: false });
   if (error) return NextResponse.json({ error: error.message }, { status: 500 });
   return NextResponse.json(data || []);
 }
@@ -69,12 +82,25 @@ export async function POST(request: NextRequest) {
   const { url, name } = await request.json();
   if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
 
+  // 🔥 COST SAFETY: Check cache first
+  const { data: existing } = await supabaseAdmin
+    .from('competitors').select('review_analysis, updated_at').eq('url', url).eq('user_id', userId).single();
+  
+  if (existing?.review_analysis && existing?.updated_at) {
+    const isFresh = (Date.now() - new Date(existing.updated_at).getTime()) < CACHE_TTL_MS;
+    if (isFresh && hasRealContent(existing.review_analysis)) {
+      return NextResponse.json({ success: true, analysis: existing.review_analysis, cached: true });
+    }
+  }
+
   const brandName = name || url.replace(/^https?:\/\//, '').split('/')[0];
 
+  // 🔥 STUDENT BUDGET STRATEGY: Targeted searches for high-value, free data
   const queries = [
-    `${brandName} negative reviews complaints problems`,
-    `${brandName} user complaints reddit trustpilot g2`
+    `site:reddit.com OR site:trustpilot.com OR site:g2.com "${brandName}" complaints OR sucks OR review`,
+    `"${brandName}" customer support issues OR pricing problems OR bugs`
   ];
+  
   let reviewData = '';
   for (const q of queries) {
     const r = await jinaSearch(q);
@@ -84,34 +110,55 @@ export async function POST(request: NextRequest) {
   let source = 'live';
   let contextBlock = reviewData;
 
+  // 🔥 FAIL-FAST: If no reviews found, try scraping the site once. If that fails, stop.
   if (!contextBlock || contextBlock.length < 120) {
     const site = await scrapeUrl(url);
-    if (!site) return NextResponse.json({ error: 'Could not find reviews and could not read the competitor site. Try a different rival.' }, { status: 400 });
+    if (!site) {
+      return NextResponse.json({ error: 'Could not find reviews and could not read the competitor site. Try a different rival.' }, { status: 400 });
+    }
     source = 'synthesis';
     contextBlock = `SCRAPED COMPETITOR SITE (${url}):\n${site}\n\n(No live review feed was available; use your knowledge of ${brandName}'s public reputation plus the site above.)`;
   }
 
+  // 🔥 TRUST SWEEP PROMPT: Force structured output with source URLs and categories
   const analysisPrompt = `You are a ruthless market analyst studying ${brandName}.
 ${source === 'live' ? 'Below are REAL user reviews/complaints pulled from the web:' : 'Below is the competitor site content plus your knowledge of their public reputation:'}
 
 ${contextBlock.substring(0, 3500)}
 
-Output ONLY valid JSON (no prose):
+Output ONLY valid JSON (no prose, no markdown):
 {
-  "what_users_hate": ["complaint 1", "complaint 2", "complaint 3"],
+  "what_users_hate": [
+    {"text": "complaint 1", "source": "url or 'not stated'", "category": "Support|Pricing|UX|Performance|Other"},
+    {"text": "complaint 2", "source": "url or 'not stated'", "category": "Support|Pricing|UX|Performance|Other"}
+  ],
   "what_users_love": ["positive 1", "positive 2"],
-  "opportunity": "One specific strategy to steal their customers by solving their biggest pain point"
-}`;
+  "opportunity": "One specific strategy to steal their customers by solving their biggest pain point",
+  "scanned_at": "${new Date().toISOString()}"
+}
+
+RULES:
+1. For every complaint in what_users_hate, you MUST include a source URL if it was in the text, or "not stated" if not.
+2. Never invent complaints. Only use what is in the text.
+3. If no complaints are found, return an empty array for what_users_hate.
+4. Return the JSON object and nothing else.`;
 
   const raw = await callGroq([{ role: 'user', content: analysisPrompt }], 2048);
   if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider returned nothing. Check Groq key/rate limit.' }, { status: 502 });
 
   let analysis = extractObject(raw);
+  
+  // 🔥 FAIL-SAFE: If parsing failed or AI returned garbage, don't save it.
   if (!analysis || !Array.isArray(analysis.what_users_hate)) {
-    analysis = { what_users_hate: ['Could not extract structured complaints'], what_users_love: [], opportunity: 'Analysis failed to parse — try a different rival or retry.' };
+    return NextResponse.json({ error: 'Analysis failed to parse. Try a different rival or retry.' }, { status: 500 });
   }
+  
+  if (!hasRealContent(analysis)) {
+    return NextResponse.json({ error: 'Could not extract real complaints from this site. It may have no public reviews.' }, { status: 422 });
+  }
+
   analysis.source = source;
 
-  await supabaseAdmin.from('competitors').update({ review_analysis: analysis }).eq('url', url).eq('user_id', userId);
-  return NextResponse.json({ success: true, analysis });
+  await supabaseAdmin.from('competitors').update({ review_analysis: analysis, updated_at: new Date().toISOString() }).eq('url', url).eq('user_id', userId);
+  return NextResponse.json({ success: true, analysis, cached: false });
 }
