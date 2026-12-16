@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
+// 🔥 COST-SAFE: 24-hour cache TTL. Prevents re-scraping fresh data.
+const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
 async function scrapeUrl(url: string) {
   try {
     const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
@@ -24,7 +27,6 @@ async function callGroq(messages: any[], maxTokens = 1024) {
   } catch (e) { return `__ERR__network`; }
 }
 
-// 🔥 ROBUST: pull the first JSON array out of messy reasoning-model output
 function extractArray(text: string): any[] {
   if (!text) return [];
   const t = text.replace(/```json/gi, '').replace(/```/g, '');
@@ -80,7 +82,6 @@ export async function POST(request: NextRequest) {
     const userSite = await scrapeUrl(onboarding.product_url);
     const brand = onboarding.product_url.replace(/^https?:\/\//, '').split('/')[0];
 
-    // 🔥 Force a non-empty answer even from a blank page: infer category from the domain
     const prompt = `You are a competitive intelligence analyst.
 Product website: ${brand}
 ${userSite ? 'Extracted page content:\n' + userSite.substring(0, 1800) : 'No page content available — infer the product category from the domain name alone.'}
@@ -115,14 +116,41 @@ RULES:
 
   // --- ACTION: analyze (deep dive, HIGH token ceiling) ---
   if (action === 'analyze' && url) {
+    // 🔥 COST-SAFE: Check if we already have a fresh analysis (< 24h old)
+    const { data: existing } = await supabaseAdmin
+      .from('competitors')
+      .select('analysis, updated_at')
+      .eq('url', url)
+      .eq('user_id', userId)
+      .single();
+
+    if (existing?.analysis && existing?.updated_at) {
+      const lastUpdated = new Date(existing.updated_at).getTime();
+      const isFresh = (Date.now() - lastUpdated) < CACHE_TTL_MS;
+      if (isFresh) {
+        // 🔥 CACHE HIT: Return saved data, zero API cost
+        return NextResponse.json({ success: true, analysis: existing.analysis, cached: true });
+      }
+    }
+
+    // 🔥 FAIL-FAST: If scraping fails, return error immediately. No retries.
     const content = await scrapeUrl(url);
-    if (!content) return NextResponse.json({ error: 'Could not scrape this URL.' }, { status: 400 });
+    if (!content) return NextResponse.json({ error: 'Could not scrape this URL. Try a different competitor.' }, { status: 400 });
+
+    // 🔥 TRUST SWEEP: Force AI to include source URLs for every pricing tier and feature
     const analysisPrompt = `You are a ruthless market analyst. Analyze this competitor website: ${url}
 Content:
 ${content.substring(0, 2500)}
 
 Output ONLY valid JSON (no prose):
-{"pricing_summary":"...","core_features":["..."],"fatal_flaws":["..."],"kill_shot":"..."}`;
+{"pricing_summary":"...","core_features":["..."],"fatal_flaws":["..."],"kill_shot":"..."}
+
+🔥 TRUST & VERIFICATION RULES:
+1. For every pricing tier and core feature you extract, you MUST include the exact URL path it was found on. Format: "Feature Name (Source: /pricing-page)".
+2. If you cannot find a source URL for a feature or pricing detail, DO NOT list it.
+3. Include a "scanned_at" field with the current timestamp in ISO format.
+4. Never invent features, pricing, or flaws that are not explicitly mentioned in the content.`;
+
     const raw = await callGroq([{ role: 'user', content: analysisPrompt }], 2048);
     if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider returned nothing.' }, { status: 502 });
 
@@ -130,9 +158,30 @@ Output ONLY valid JSON (no prose):
     const m = raw.replace(/```json/gi, '').replace(/```/g, '');
     const objMatch = m.match(/\{[\s\S]*\}/);
     if (objMatch) { try { analysis = JSON.parse(objMatch[0]); } catch (e) {} }
-    if (!analysis.pricing_summary) analysis = { pricing_summary: 'Not publicly available', core_features: [], fatal_flaws: [], kill_shot: 'Analysis failed to parse.' };
-    await supabaseAdmin.from('competitors').update({ analysis, status: 'completed' }).eq('url', url).eq('user_id', userId);
-    return NextResponse.json({ success: true, analysis });
+    
+    // 🔥 TRUST SWEEP: Add timestamp if AI forgot
+    if (!analysis.scanned_at) {
+      analysis.scanned_at = new Date().toISOString();
+    }
+    
+    // 🔥 FAIL-SAFE: If parsing failed, return graceful error
+    if (!analysis.pricing_summary) {
+      analysis = { 
+        pricing_summary: 'Not publicly available', 
+        core_features: [], 
+        fatal_flaws: [], 
+        kill_shot: 'Analysis failed to parse. Try refreshing.',
+        scanned_at: new Date().toISOString()
+      };
+    }
+
+    await supabaseAdmin.from('competitors').update({ 
+      analysis, 
+      status: 'completed',
+      updated_at: new Date().toISOString()
+    }).eq('url', url).eq('user_id', userId);
+    
+    return NextResponse.json({ success: true, analysis, cached: false });
   }
 
   return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
