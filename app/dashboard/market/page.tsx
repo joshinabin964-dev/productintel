@@ -58,6 +58,7 @@ export default function CompetitorSpy() {
     if (comp.analysis) setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
   };
 
+  // 🔥 DIRECT STATE UPDATE: flip the card immediately when analysis succeeds
   const handleForceRescan = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -69,13 +70,16 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      await loadCompetitors();
+      setCompetitors(prev => prev.map(c => 
+        c.url === url ? { ...c, status: 'completed', analysis: data.analysis } : c
+      ));
     } else {
       setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
     }
     setAnalyzingUrl(null);
   };
 
+  // 🔥 DIRECT STATE UPDATE: flip the card immediately when analysis succeeds
   const handleSpy = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -87,7 +91,9 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      await loadCompetitors();
+      setCompetitors(prev => prev.map(c => 
+        c.url === url ? { ...c, status: 'completed', analysis: data.analysis } : c
+      ));
     } else {
       setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
