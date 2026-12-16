@@ -19,7 +19,7 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (Array.isArray(data)) {
       setCompetitors(data);
-      // 🔥 Auto-open the first completed rival's saved report so page isn't empty
+      // Auto-open the first completed rival's saved report if none is open
       const firstCompleted = data.find((c: any) => c.status === 'completed' && c.analysis);
       if (firstCompleted && !activeReport) {
         setActiveReport({ url: firstCompleted.url, ...(firstCompleted.analysis || {}) });
@@ -55,14 +55,12 @@ export default function CompetitorSpy() {
     else { const d = await res.json(); setNotice('⚠️ ' + (d.error || 'Add failed.')); }
   };
 
-  // 🔥 VIEW SAVED REPORT — zero API cost, instant
   const handleViewSaved = (comp: any) => {
     if (comp.analysis) {
       setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
     }
   };
 
-  // 🔥 FORCE RE-SCAN — only when user explicitly clicks refresh
   const handleForceRescan = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -74,14 +72,14 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      await loadCompetitors();
+      // 🔥 Force refresh after a small delay to ensure DB write completes
+      setTimeout(() => loadCompetitors(), 500);
     } else {
       setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
     }
     setAnalyzingUrl(null);
   };
 
-  // 🔥 FIRST-TIME SPY — only for pending rivals
   const handleSpy = async (url: string) => {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
@@ -93,7 +91,8 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      await loadCompetitors();
+      // 🔥 Force refresh after a small delay to ensure DB write completes
+      setTimeout(() => loadCompetitors(), 500);
     } else {
       setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
@@ -107,9 +106,14 @@ export default function CompetitorSpy() {
           <h1 className="text-2xl font-bold text-slate-900">🕵️ Competitor Spy</h1>
           <p className="text-slate-600 mt-1">Auto-discover rivals and get brutal teardowns of their pricing and weaknesses.</p>
         </div>
-        <button onClick={handleDiscover} disabled={loadingDiscovery} className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow flex items-center gap-2">
-          {loadingDiscovery ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Scanning...</> : '🔍 Discover My Rivals'}
-        </button>
+        <div className="flex gap-2">
+          <button onClick={loadCompetitors} className="px-4 py-2.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center gap-2">
+            🔄 Refresh List
+          </button>
+          <button onClick={handleDiscover} disabled={loadingDiscovery} className="px-5 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow flex items-center gap-2">
+            {loadingDiscovery ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Scanning...</> : '🔍 Discover My Rivals'}
+          </button>
+        </div>
       </div>
 
       {/* Manual add (last-resort, 0 AI cost) */}
