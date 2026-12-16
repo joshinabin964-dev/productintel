@@ -19,7 +19,6 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (Array.isArray(data)) {
       setCompetitors(data);
-      // Auto-open the first completed rival's saved report if none is open
       const firstCompleted = data.find((c: any) => c.status === 'completed' && c.analysis);
       if (firstCompleted && !activeReport) {
         setActiveReport({ url: firstCompleted.url, ...(firstCompleted.analysis || {}) });
@@ -56,9 +55,7 @@ export default function CompetitorSpy() {
   };
 
   const handleViewSaved = (comp: any) => {
-    if (comp.analysis) {
-      setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
-    }
+    if (comp.analysis) setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
   };
 
   const handleForceRescan = async (url: string) => {
@@ -72,8 +69,7 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      // 🔥 Force refresh after a small delay to ensure DB write completes
-      setTimeout(() => loadCompetitors(), 500);
+      await loadCompetitors();
     } else {
       setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
     }
@@ -91,8 +87,7 @@ export default function CompetitorSpy() {
     const data = await res.json();
     if (res.ok && data.analysis) {
       setActiveReport({ url, ...data.analysis });
-      // 🔥 Force refresh after a small delay to ensure DB write completes
-      setTimeout(() => loadCompetitors(), 500);
+      await loadCompetitors();
     } else {
       setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     }
@@ -116,7 +111,6 @@ export default function CompetitorSpy() {
         </div>
       </div>
 
-      {/* Manual add (last-resort, 0 AI cost) */}
       <div className="bg-white border border-slate-200 rounded-xl p-4 mb-6 flex flex-col sm:flex-row gap-3">
         <input type="text" value={manualUrl} onChange={(e) => setManualUrl(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && handleManualAdd()} placeholder="Paste a rival's URL (e.g. competitor.com)" className="flex-1 px-4 py-2.5 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
         <button onClick={handleManualAdd} disabled={!manualUrl.trim()} className="px-5 py-2.5 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-40">+ Add Rival</button>
