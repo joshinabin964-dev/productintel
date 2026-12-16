@@ -2,6 +2,15 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
+const normalizeUrl = (u: string) => (u || '').toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+const hasRealContent = (a: any) => {
+  if (!a) return false;
+  const feats = Array.isArray(a.core_features) ? a.core_features.filter((f: string) => f && !/not stated|not publicly/i.test(f)) : [];
+  const flaws = Array.isArray(a.fatal_flaws) ? a.fatal_flaws.filter((f: string) => f && !/not stated/i.test(f)) : [];
+  const pricing = a.pricing_summary && !/not publicly available/i.test(a.pricing_summary);
+  return (feats.length + flaws.length) > 0 || !!pricing;
+};
+
 export default function CompetitorSpy() {
   const [competitors, setCompetitors] = useState<any[]>([]);
   const [loadingDiscovery, setLoadingDiscovery] = useState(false);
@@ -18,11 +27,19 @@ export default function CompetitorSpy() {
     const res = await fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } });
     const data = await res.json();
     if (Array.isArray(data)) {
-      setCompetitors(data);
-      const firstCompleted = data.find((c: any) => c.status === 'completed' && c.analysis);
-      if (firstCompleted && !activeReport) {
-        setActiveReport({ url: firstCompleted.url, ...(firstCompleted.analysis || {}) });
+      // 🔥 DEDUP by normalized url; keep the row that has real content / is completed
+      const map = new Map<string, any>();
+      for (const c of data) {
+        const key = normalizeUrl(c.url);
+        const prev = map.get(key);
+        const curBetter = (c.status === 'completed' || hasRealContent(c.analysis));
+        const prevBetter = prev && (prev.status === 'completed' || hasRealContent(prev.analysis));
+        if (!prev || (curBetter && !prevBetter)) map.set(key, c);
       }
+      const deduped = Array.from(map.values());
+      setCompetitors(deduped);
+      const firstCompleted = deduped.find((c: any) => (c.status === 'completed' || hasRealContent(c.analysis)) && c.analysis);
+      if (firstCompleted && !activeReport) setActiveReport({ url: firstCompleted.url, ...firstCompleted.analysis });
     }
   };
 
@@ -30,15 +47,10 @@ export default function CompetitorSpy() {
     setLoadingDiscovery(true); setNotice('');
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/competitor-spy', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({ action: 'discover' })
-    });
+    const res = await fetch('/api/competitor-spy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ action: 'discover' }) });
     const data = await res.json();
-    if (res.ok) {
-      if (data.found === 0) setNotice('⚠️ AI could not map your connected page to a niche. Make sure your connected product URL is a real, live product page — then hit Discover again.');
-      await loadCompetitors();
-    } else { setNotice('⚠️ ' + (data.error || 'Discovery failed.')); }
+    if (res.ok) { if (data.found === 0) setNotice('⚠️ AI could not map your connected page to a niche. Make sure your connected product URL is a real, live product page — then hit Discover again.'); await loadCompetitors(); }
+    else setNotice('⚠️ ' + (data.error || 'Discovery failed.'));
     setLoadingDiscovery(false);
   };
 
@@ -46,25 +58,18 @@ export default function CompetitorSpy() {
     if (!manualUrl.trim()) return;
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/competitor-spy', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({ action: 'add', url: manualUrl })
-    });
+    const res = await fetch('/api/competitor-spy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ action: 'add', url: manualUrl }) });
     if (res.ok) { setManualUrl(''); setNotice(''); await loadCompetitors(); }
     else { const d = await res.json(); setNotice('⚠️ ' + (d.error || 'Add failed.')); }
   };
 
-  const handleViewSaved = (comp: any) => {
-    if (comp.analysis) setActiveReport({ url: comp.url, ...(comp.analysis || {}) });
-  };
+  const handleViewSaved = (comp: any) => { if (comp.analysis) setActiveReport({ url: comp.url, ...comp.analysis }); };
 
-  // 🔥 Only flip a card if the analysis has real substance
   const flipCard = (url: string, analysis: any) => {
-    const hasData = (analysis?.core_features?.length || 0) + (analysis?.fatal_flaws?.length || 0) > 0 ||
-      (analysis?.pricing_summary && !/not publicly available/i.test(analysis.pricing_summary));
-    if (!hasData) return false;
+    if (!hasRealContent(analysis)) return false;
     setActiveReport({ url, ...analysis });
-    setCompetitors(prev => prev.map(c => c.url === url ? { ...c, status: 'completed', analysis } : c));
+    const norm = normalizeUrl(url);
+    setCompetitors(prev => prev.map(c => normalizeUrl(c.url) === norm ? { ...c, status: 'completed', analysis } : c));
     return true;
   };
 
@@ -72,16 +77,10 @@ export default function CompetitorSpy() {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/competitor-spy', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({ action: 'analyze', url, force: true })
-    });
+    const res = await fetch('/api/competitor-spy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ action: 'analyze', url, force: true }) });
     const data = await res.json();
-    if (res.ok && data.analysis) {
-      if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.');
-    } else {
-      setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
-    }
+    if (res.ok && data.analysis) { if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.'); }
+    else setNotice('⚠️ ' + (data.error || 'Re-scan failed.'));
     setAnalyzingUrl(null);
   };
 
@@ -89,16 +88,10 @@ export default function CompetitorSpy() {
     setAnalyzingUrl(url);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/competitor-spy', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({ action: 'analyze', url })
-    });
+    const res = await fetch('/api/competitor-spy', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ action: 'analyze', url }) });
     const data = await res.json();
-    if (res.ok && data.analysis) {
-      if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.');
-    } else {
-      setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
-    }
+    if (res.ok && data.analysis) { if (!flipCard(url, data.analysis)) setNotice('⚠️ Site returned no usable data. It may block automated access — try a public pricing/review page instead.'); }
+    else setNotice('⚠️ ' + (data.error || 'Analysis failed.'));
     setAnalyzingUrl(null);
   };
 
@@ -134,29 +127,23 @@ export default function CompetitorSpy() {
         <div className="space-y-8">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {competitors.map((comp, i) => {
-              const isCompleted = comp.status === 'completed' && comp.analysis;
+              const isCompleted = (comp.status === 'completed' || hasRealContent(comp.analysis)) && comp.analysis;
               const isAnalyzing = analyzingUrl === comp.url;
               return (
                 <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col justify-between">
                   <div>
                     <div className="text-xs font-bold text-slate-400 uppercase mb-1">Rival #{i + 1}</div>
                     <div className="font-semibold text-slate-900 truncate mb-2" title={comp.url}>{comp.name || comp.url}</div>
-                    <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                      {isCompleted ? '✅ Spied' : '⏳ Pending'}
-                    </div>
+                    <div className={`text-xs font-bold px-2 py-1 rounded-full w-fit ${isCompleted ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>{isCompleted ? '✅ Spied' : '⏳ Pending'}</div>
                   </div>
                   <div className="mt-4 space-y-2">
                     {isCompleted ? (
                       <>
                         <button onClick={() => handleViewSaved(comp)} className="w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold rounded-lg transition flex items-center justify-center gap-2">📂 View Saved Report</button>
-                        <button onClick={() => handleForceRescan(comp.url)} disabled={isAnalyzing} className="w-full py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
-                          {isAnalyzing ? <div className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin"></div> : '🔄 Refresh (re-scan)'}
-                        </button>
+                        <button onClick={() => handleForceRescan(comp.url)} disabled={isAnalyzing} className="w-full py-1.5 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-medium rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">{isAnalyzing ? <div className="w-3 h-3 border-2 border-slate-400 border-t-transparent rounded-full animate-spin"></div> : '🔄 Refresh (re-scan)'}</button>
                       </>
                     ) : (
-                      <button onClick={() => handleSpy(comp.url)} disabled={isAnalyzing} className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">
-                        {isAnalyzing ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '🕵️ Spy Now'}
-                      </button>
+                      <button onClick={() => handleSpy(comp.url)} disabled={isAnalyzing} className="w-full py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center justify-center gap-2">{isAnalyzing ? <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div> : '🕵️ Spy Now'}</button>
                     )}
                   </div>
                 </div>

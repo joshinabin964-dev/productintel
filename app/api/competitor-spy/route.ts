@@ -9,33 +9,35 @@ const JINA_HEADERS = () => ({
   ...(process.env.JINA_API_KEY ? { 'Authorization': `Bearer ${process.env.JINA_API_KEY}` } : {}),
 });
 
-// 🔥 Block/error-page detector: a scrape that returns a 403/CAPTCHA/empty page is NOT success
+// 🔥 SINGLE SOURCE OF TRUTH for URL identity — used on insert, update, and compare
+function normalizeUrl(u: string): string {
+  let s = (u || '').trim().toLowerCase();
+  s = s.replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/+$/, '');
+  return s;
+}
+function displayUrl(u: string): string {
+  let s = (u || '').trim().replace(/[)\]'"`.,]+$/g, '');
+  if (!/^https?:\/\//i.test(s)) s = 'https://' + s.replace(/^\/+/, '');
+  return s;
+}
+
 function looksBlocked(text: string): boolean {
   if (!text || text.trim().length < 300) return true;
-  const t = text.toLowerCase();
-  const blockPhrases = [
-    'just a moment', 'access denied', 'are you a robot', 'cloudflare',
-    'captcha', 'enable cookies', 'enable javascript', '403 forbidden',
-    '404 not found', 'error 403', 'error 404', 'blocked', 'forbidden',
-    'request blocked', 'too many requests', 'rate limit'
-  ];
-  // Strong phrase match near the top of the page = blocked
-  const head = t.slice(0, 600);
+  const head = text.toLowerCase().slice(0, 600);
+  const blockPhrases = ['just a moment','access denied','are you a robot','cloudflare','captcha','enable cookies','enable javascript','403 forbidden','404 not found','error 403','error 404','request blocked','too many requests','rate limit'];
   return blockPhrases.some(p => head.includes(p));
 }
 
 async function scrapeUrl(url: string) {
   try {
-    const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
-    const res = await fetch(`https://r.jina.ai/${cleanUrl}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } });
+    const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } });
     if (!res.ok) return null;
     const text = await res.text();
-    if (looksBlocked(text)) return null; // 🔥 treat block pages as failure
+    if (looksBlocked(text)) return null;
     return text.substring(0, 2500);
   } catch (e) { return null; }
 }
 
-// 🔥 Fallback: when direct scrape is blocked, pull intel from public articles via Jina Search
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: JINA_HEADERS() });
@@ -87,13 +89,6 @@ function extractObject(text: string): any {
   return null;
 }
 
-function cleanUrl(u: string) {
-  let s = (u || '').trim().replace(/[)\]'"`.,]+$/g, '');
-  if (!/^https?:\/\//i.test(s)) s = 'https://' + s.replace(/^\/+/, '');
-  return s;
-}
-
-// 🔥 A "real" analysis must contain actual substance, not just a "I got blocked" note
 function hasRealContent(a: any): boolean {
   if (!a) return false;
   const feats = Array.isArray(a.core_features) ? a.core_features.filter((f: string) => f && !/not stated|not publicly/i.test(f)) : [];
@@ -117,10 +112,11 @@ export async function POST(request: NextRequest) {
 
   if (action === 'add') {
     if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
-    const clean = cleanUrl(url);
+    const disp = displayUrl(url);
+    const norm = normalizeUrl(url);
     const { data: existing } = await supabaseAdmin.from('competitors').select('url').eq('user_id', userId);
-    if (existing?.some(e => e.url === clean)) return NextResponse.json({ success: true, message: 'Already tracked' });
-    const { error } = await supabaseAdmin.from('competitors').insert({ user_id: userId, url: clean, status: 'pending' });
+    if (existing?.some(e => normalizeUrl(e.url) === norm)) return NextResponse.json({ success: true, message: 'Already tracked' });
+    const { error } = await supabaseAdmin.from('competitors').insert({ user_id: userId, url: disp, status: 'pending' });
     if (error) return NextResponse.json({ error: error.message }, { status: 500 });
     return NextResponse.json({ success: true });
   }
@@ -131,14 +127,14 @@ export async function POST(request: NextRequest) {
     const userSite = await scrapeUrl(onboarding.product_url);
     const brand = onboarding.product_url.replace(/^https?:\/\//, '').split('/')[0];
     const { data: existing } = await supabaseAdmin.from('competitors').select('url').eq('user_id', userId);
-    const existingUrls = new Set((existing || []).map((e: any) => e.url));
+    const existingNorm = new Set((existing || []).map((e: any) => normalizeUrl(e.url)));
     const prompt = `You are a competitive intelligence analyst.
 Product website: ${brand}
 ${userSite ? 'Extracted page content:\n' + userSite.substring(0, 1800) : 'No page content available — infer the product category from the domain name alone.'}
 
-Task: Identify the 3 most direct REAL competitor companies (existing, well-known businesses) and their official website domains.
+Task: Identify the 3 most direct REAL competitor companies and their official website domains.
 RULES:
-- Even if the page is blank, make your best educated guess about the product category from the domain name and return real competitors for that category.
+- Even if the page is blank, make your best educated guess from the domain and return real competitors.
 - NEVER return an empty list. Always return exactly 3 real companies.
 - Output ONLY a JSON array, no prose, no markdown:
 [{"name":"Company","url":"https://domain.com"}]`;
@@ -146,10 +142,12 @@ RULES:
     if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider returned nothing. Check Groq key/rate limit.' }, { status: 502 });
     const candidates = extractArray(raw);
     const toSave: any[] = [];
+    const seen = new Set<string>();
     for (const c of candidates) {
-      const cu = cleanUrl(c.url || '');
-      if (!cu || cu.includes(brand) || existingUrls.has(cu) || toSave.some(t => t.url === cu)) continue;
-      toSave.push({ user_id: userId, url: cu, name: c.name || null, status: 'pending' });
+      const norm = normalizeUrl(c.url || '');
+      if (!norm || norm.includes(normalizeUrl(brand)) || existingNorm.has(norm) || seen.has(norm)) continue;
+      seen.add(norm);
+      toSave.push({ user_id: userId, url: displayUrl(c.url || ''), name: c.name || null, status: 'pending' });
       if (toSave.length >= 3) break;
     }
     if (toSave.length > 0) {
@@ -160,58 +158,53 @@ RULES:
   }
 
   if (action === 'analyze' && url) {
-    const { data: existing } = await supabaseAdmin.from('competitors').select('analysis, updated_at').eq('url', url).eq('user_id', userId).single();
-    if (existing?.analysis && existing?.updated_at) {
-      const isFresh = (Date.now() - new Date(existing.updated_at).getTime()) < CACHE_TTL_MS;
-      if (isFresh && hasRealContent(existing.analysis)) return NextResponse.json({ success: true, analysis: existing.analysis, cached: true });
+    const norm = normalizeUrl(url);
+    // 🔥 find the row by NORMALIZED url (handles www/https/trailing-slash dupes)
+    const { data: allRows } = await supabaseAdmin.from('competitors').select('id, url, analysis, updated_at').eq('user_id', userId);
+    const row = (allRows || []).find(r => normalizeUrl(r.url) === norm);
+
+    if (row?.analysis && row?.updated_at) {
+      const isFresh = (Date.now() - new Date(row.updated_at).getTime()) < CACHE_TTL_MS;
+      if (isFresh && hasRealContent(row.analysis)) return NextResponse.json({ success: true, analysis: row.analysis, cached: true });
     }
 
-    const brand = url.replace(/^https?:\/\//, '').split('/')[0];
+    const brand = norm.split('/')[0];
     let content = await scrapeUrl(url);
     let source = 'direct';
-
-    // 🔥 FALLBACK: direct scrape blocked → gather from public articles via search
     if (!content) {
       const search = await jinaSearch(`${brand} pricing features plans reviews`);
       if (search && search.length > 200) { content = search; source = 'search-fallback'; }
     }
-
-    if (!content) {
-      // 🔥 Honest failure: do NOT mark completed. Card stays Pending.
-      return NextResponse.json({ error: 'This site blocks automated access (403/CAPTCHA) and no public intel was found. Try a different competitor, or paste a public review/pricing page URL.' }, { status: 422 });
-    }
+    if (!content) return NextResponse.json({ error: 'This site blocks automated access (403/CAPTCHA) and no public intel was found. Try a different competitor, or paste a public review/pricing page URL.' }, { status: 422 });
 
     const analysisPrompt = `You are a ruthless market analyst. Analyze this competitor: ${url}
-${source === 'search-fallback' ? '(NOTE: Direct site access was blocked. The data below is from public articles/reviews. Only state what the data supports; mark unsupported items as "(Source: not stated)".)' : ''}
+${source === 'search-fallback' ? '(NOTE: Direct site access was blocked. Data below is from public articles/reviews. Only state what the data supports; mark unsupported items as "(Source: not stated)".)' : ''}
 Content:
 ${content.substring(0, 2500)}
 
-Output ONLY valid JSON, no prose, no markdown, matching EXACTLY this shape:
-{
-  "pricing_summary": "string",
-  "core_features": ["Feature (Source: /path)", "Feature (Source: not stated)"],
-  "fatal_flaws": ["Flaw (Source: /path)", "Flaw (Source: not stated)"],
-  "kill_shot": "string",
-  "scanned_at": "${new Date().toISOString()}",
-  "data_source": "${source}"
-}
-
+Output ONLY valid JSON, no prose, no markdown, matching EXACTLY:
+{"pricing_summary":"string","core_features":["Feature (Source: /path)"],"fatal_flaws":["Flaw (Source: /path)"],"kill_shot":"string","scanned_at":"${new Date().toISOString()}","data_source":"${source}"}
 RULES:
-- For every item in core_features and fatal_flaws, append "(Source: /path)" when the content shows it, or "(Source: not stated)" when it does NOT. NEVER omit an item just because a source is missing.
-- Only state facts supported by the content above. If pricing is not shown, write "Not publicly available on homepage".
+- Append "(Source: /path)" when shown, else "(Source: not stated)". NEVER omit an item for missing source.
+- Only state facts supported by the content. If pricing not shown, write "Not publicly available on homepage".
 - Return the JSON object and nothing else.`;
 
     const raw = await callGroq([{ role: 'user', content: analysisPrompt }], 2048);
     if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider returned nothing.' }, { status: 502 });
     const analysis = extractObject(raw);
-
-    // 🔥 Only save as completed if we got REAL content. Otherwise fail honestly.
-    if (!analysis || !hasRealContent(analysis)) {
-      return NextResponse.json({ error: 'Could not extract usable competitor data from this site. It may be blocked or too thin. Try a different URL or paste a public pricing/review page.' }, { status: 422 });
-    }
+    if (!analysis || !hasRealContent(analysis)) return NextResponse.json({ error: 'Could not extract usable competitor data. It may be blocked or too thin. Try a different URL or paste a public pricing/review page.' }, { status: 422 });
     if (!analysis.scanned_at) analysis.scanned_at = new Date().toISOString();
 
-    await supabaseAdmin.from('competitors').update({ analysis, status: 'completed', updated_at: new Date().toISOString() }).eq('url', url).eq('user_id', userId);
+    // 🔥 update by the row's REAL id (not the url string) → guaranteed to hit the displayed card
+    const targetId = row?.id;
+    if (targetId) {
+      const { error } = await supabaseAdmin.from('competitors').update({ analysis, status: 'completed', updated_at: new Date().toISOString() }).eq('id', targetId);
+      if (error) return NextResponse.json({ error: 'Saved but failed: ' + error.message }, { status: 500 });
+    } else {
+      // row didn't exist (edge) → insert completed
+      const { error } = await supabaseAdmin.from('competitors').insert({ user_id: userId, url: displayUrl(url), status: 'completed', analysis });
+      if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+    }
     return NextResponse.json({ success: true, analysis, cached: false });
   }
 
