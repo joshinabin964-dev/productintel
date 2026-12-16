@@ -52,20 +52,18 @@ const TRIBES = [
   { id: 10, name: "Retirees", demo: "65+, fixed income, health-focused", motivation: "Security & Ease of Use", skepticism: 9, hostile: false }
 ];
 
-// 🔥 DETERMINISTIC FALLBACK: compute the VC report from data we ALREADY have.
-// Guarantees the user never sees "AI provider failed" and costs ZERO extra API calls.
-function buildFallbackReport(segs: any[], buy: number, maybe: number, pass: number): string {
+function buildFallbackReport(segs: any[], buy: number, maybe: number, pass: number, relevant: number): string {
   const objections = segs.map(s => s.objection).filter(Boolean).slice(0, 3);
   const churns = segs.map(s => s.churn_trigger).filter(Boolean).slice(0, 3);
-  const hostile = segs.filter(s => s.hostile);
-  const friendly = segs.filter(s => !s.hostile);
+  const hostile = segs.filter(s => s.hostile && s.relevance !== 'not_applicable');
+  const friendly = segs.filter(s => !s.hostile && s.relevance !== 'not_applicable');
   const hostileYes = hostile.filter(s => (s.will_buy || '').toLowerCase() === 'yes').length;
   const friendlyYes = friendly.filter(s => (s.will_buy || '').toLowerCase() === 'yes').length;
   const contradiction = (hostileYes === 0 && friendlyYes > 0)
     ? "Hostile segments rejected the product while open-minded segments showed interest — the value prop resonates, but proof and trust are missing."
-    : "Segments are broadly aligned; the gap is execution and credibility, not positioning.";
-  const verdict = buy >= 4 ? 'YES' : buy >= 2 ? 'MAYBE' : 'NO';
-  return `## 🧠 The Brutal Truth\nThe single biggest risk is ${objections[0] || 'lack of verifiable trust signals'}. Secondary blockers: ${objections.slice(1).join(' | ') || 'none recorded'}. Top churn triggers: ${churns.join(' | ') || 'none recorded'}.\n\n## 📊 The Contradiction\n${contradiction}\n\n## 🚀 The Pivot\nLead with proof: publish pricing, show real transaction outcomes, and add a money-back guarantee. This directly attacks the #1 blocker (${objections[0] || 'trust'}) and is the fastest way to convert the ${maybe} "maybe" segments.\n\n## 🎯 Investor Verdict\n${verdict}. ${buy}/10 tribes would buy now, ${maybe} are on the fence pending proof, ${pass} reject outright.`;
+    : "Relevant segments are broadly aligned; the gap is execution and credibility, not positioning.";
+  const verdict = buy >= Math.ceil(relevant * 0.4) ? 'YES' : buy >= Math.ceil(relevant * 0.2) ? 'MAYBE' : 'NO';
+  return `## 🧠 The Brutal Truth\nBiggest risk: ${objections[0] || 'lack of verifiable trust signals'}. Secondary blockers: ${objections.slice(1).join(' | ') || 'none recorded'}. Top churn triggers: ${churns.join(' | ') || 'none recorded'}.\n\n## 📊 The Contradiction\n${contradiction}\n\n## 🚀 The Pivot\nLead with proof: publish pricing, show real transaction outcomes, add a money-back guarantee. This attacks the #1 blocker (${objections[0] || 'trust'}) and is the fastest way to convert the ${maybe} "maybe" segments.\n\n## 🎯 Investor Verdict\n${verdict}. ${buy}/${relevant} relevant tribes would buy now, ${maybe} on the fence pending proof, ${pass} reject outright.`;
 }
 
 export async function POST(request: NextRequest) {
@@ -90,7 +88,7 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Product description is too short. Provide more details or a valid URL.' }, { status: 400 });
     }
 
-    // 🔥 CACHE CHECK FIRST (zero credits on hit)
+    // 🔥 CACHE FIRST (zero credits on hit)
     const twentyFourHoursAgo = new Date(Date.now() - CACHE_TTL_MS).toISOString();
     const { data: recentSims } = await supabaseAdmin
       .from('simulations').select('*').eq('user_id', userId).eq('status', 'completed')
@@ -100,7 +98,6 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ success: true, simulationId: cachedSim.id, cached: true, message: 'Loaded from 24h cache — 0 credits used.', ...cachedSim });
     }
 
-    // 🔥 CREDIT CHECK (only on cache miss)
     const { data: profile, error: profileError } = await supabaseAdmin.from('profiles').select('credits').eq('id', userId).single();
     if (profileError || !profile || profile.credits < 10) {
       return NextResponse.json({ error: 'Insufficient credits', requiresUpgrade: true }, { status: 402 });
@@ -110,51 +107,66 @@ export async function POST(request: NextRequest) {
       .from('simulations').insert({ user_id: userId, product_description: finalDescription.substring(0, 100), status: 'running', progress: 0 })
       .select().single();
     if (simError) throw simError;
-
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 10 }).eq('id', userId);
 
-    let totalBuy = 0, totalPass = 0, totalMaybe = 0;
+    let relevantBuy = 0, relevantPass = 0, relevantMaybe = 0, relevantTotal = 0;
     const segmentResults: any[] = [];
 
     for (let i = 0; i < TRIBES.length; i++) {
       const tribe = TRIBES[i];
-      const hostileInstruction = tribe.hostile
-        ? "CRITICAL: You are a HIGHLY SKEPTICAL and HOSTILE customer. You have been burned by similar products before. Your default instinct is to REJECT this product. You must find the fatal flaw and explain why this will fail."
+      // 🔥 SOFTENED HOSTILITY: skeptical but fair, not forced-to-reject
+      const stance = tribe.hostile
+        ? "You are a SKEPTICAL, hard-to-impress customer. Demand proof before you believe claims. But if the product genuinely solves your problem, you CAN say yes — judge fairly, don't reject reflexively."
         : "You are an open-minded but cautious customer. Evaluate this product fairly based on your needs.";
-      const prompt = `You are evaluating this product on behalf of the "${tribe.name}" segment (${tribe.demo}). Their main motivation is ${tribe.motivation}.
-${hostileInstruction}
-Skepticism Level: ${tribe.skepticism}/10
+
+      const prompt = `You are "${tribe.name}" (${tribe.demo}). Your main motivation is ${tribe.motivation}. Skepticism: ${tribe.skepticism}/10.
+${stance}
 
 PRODUCT INFO:
 ${finalDescription.substring(0, 1500)}
 
-Output ONLY valid JSON (no markdown, no code blocks):
-{ "will_buy": "yes"|"no"|"maybe", "confidence_score": 1-10, "price_sensitivity": 1-10, "trust_deficit": 1-10, "reason": "short reason", "objection": "main concern", "churn_trigger": "the one thing that makes you cancel immediately" }`;
+STEP 1 — RELEVANCE: Is this product plausibly something ${tribe.name} would actually use or buy? If NO (e.g. a developer CLI for a retiree, or a baby product for a corporate exec), set relevance to "not_applicable" and stop judging — do NOT vote no, just abstain.
+STEP 2 — VERDICT: If relevant, decide will_buy.
+
+Output ONLY valid JSON (no markdown):
+{ "relevance": "high"|"low"|"not_applicable", "will_buy": "yes"|"no"|"maybe", "confidence_score": 1-10, "price_sensitivity": 1-10, "trust_deficit": 1-10, "reason": "short reason", "objection": "main concern", "churn_trigger": "the one thing that makes you cancel immediately" }`;
 
       const response = await callGroq([{ role: 'user', content: prompt }]);
       let result: any;
       if (response.startsWith('__ERR__')) {
-        result = { will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5, reason: `AI provider error: ${response.replace('__ERR__','')}`, objection: 'None', churn_trigger: 'None' };
+        result = { relevance: 'low', will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5, reason: `AI provider error: ${response.replace('__ERR__','')}`, objection: 'None', churn_trigger: 'None' };
       } else {
         result = extractObject(response);
         if (!result || !result.will_buy) {
-          result = { will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5, reason: 'Error parsing AI response', objection: 'None', churn_trigger: 'None' };
+          result = { relevance: 'low', will_buy: 'maybe', confidence_score: 5, price_sensitivity: 5, trust_deficit: 5, reason: 'Error parsing AI response', objection: 'None', churn_trigger: 'None' };
         }
       }
+
+      const isRelevant = (result.relevance || 'low') !== 'not_applicable';
       const vb = (result.will_buy || '').toLowerCase();
-      if (vb === 'yes') totalBuy++; else if (vb === 'no') totalPass++; else totalMaybe++;
-      segmentResults.push({ tribe: tribe.name, skepticism: tribe.skepticism, hostile: tribe.hostile, ...result });
+
+      if (isRelevant) {
+        relevantTotal++;
+        if (vb === 'yes') relevantBuy++; else if (vb === 'no') relevantPass++; else relevantMaybe++;
+      } else {
+        // abstain: neutral placeholders so charts don't show false signal
+        result.will_buy = 'n/a'; result.confidence_score = 0; result.price_sensitivity = 0; result.trust_deficit = 0;
+        result.reason = 'Not relevant to this segment — abstained.'; result.objection = 'None'; result.churn_trigger = 'None';
+      }
+
+      segmentResults.push({ tribe: tribe.name, skepticism: tribe.skepticism, hostile: tribe.hostile, relevance: result.relevance || 'low', ...result });
       await supabaseAdmin.from('simulations').update({ progress: (i + 1) * 10 }).eq('id', sim.id);
     }
 
-    // 🔥 FIX #1: compact the segment data so the reasoning model isn't drowning in a huge JSON blob
-    const compact = segmentResults.map(s => ({
-      tribe: s.tribe, verdict: s.will_buy, conf: s.confidence_score,
-      price: s.price_sensitivity, trust: s.trust_deficit, objection: s.objection, churn: s.churn_trigger
+    // 🔥 If literally every tribe abstained (weird product), fall back to all 10 so we never divide by zero
+    const denom = relevantTotal || 10;
+    const b = relevantTotal ? relevantBuy : 0, m = relevantTotal ? relevantMaybe : 0, p = relevantTotal ? relevantPass : 0;
+
+    const compact = segmentResults.filter(s => s.relevance !== 'not_applicable').map(s => ({
+      tribe: s.tribe, verdict: s.will_buy, conf: s.confidence_score, price: s.price_sensitivity, trust: s.trust_deficit, objection: s.objection, churn: s.churn_trigger
     }));
 
-    // 🔥 FIX #2: bigger token ceiling for the synthesis call
-    const finalPrompt = `You are a RUTHLESS Venture Capitalist and Market Analyst reviewing a 1,000-person synthetic customer simulation.
+    const finalPrompt = `You are a RUTHLESS Venture Capitalist reviewing a synthetic customer simulation of ${denom} RELEVANT segments (irrelevant segments abstained).
 Results: ${JSON.stringify(compact).substring(0, 2500)}
 
 Write a concise "Final Intelligence Report" (max 300 words) in Markdown with EXACTLY these 4 sections:
@@ -162,25 +174,23 @@ Write a concise "Final Intelligence Report" (max 300 words) in Markdown with EXA
 ## 📊 The Contradiction
 ## 🚀 The Pivot
 ## 🎯 Investor Verdict
-Be specific and tie every claim to the data. Do not be polite.`;
+Be specific, tie every claim to the data, do not be polite.`;
 
     let finalReport = await callGroq([{ role: 'user', content: finalPrompt }], 4096);
-
-    // 🔥 FIX #3: deterministic fallback — NEVER store "AI provider failed"
     if (finalReport.startsWith('__ERR__') || !finalReport.trim()) {
-      console.error('Final report Groq failed, using deterministic fallback:', finalReport);
-      finalReport = buildFallbackReport(segmentResults, totalBuy, totalMaybe, totalPass);
+      console.error('Final report Groq failed, deterministic fallback:', finalReport);
+      finalReport = buildFallbackReport(segmentResults, b, m, p, denom);
     }
 
-    // 🔥 FIX #4: weighted validation score so a high-"maybe" product isn't shown as 0/100
-    const weightedScore = Math.round(((totalBuy + totalMaybe * 0.5) / 10) * 100);
+    // 🔥 WEIGHTED SCORE over relevant segments only
+    const weightedScore = Math.round(((b + m * 0.5) / denom) * 100);
 
     await supabaseAdmin.from('simulations').update({
       status: 'completed', progress: 100,
       validation_score: weightedScore,
-      buy_percentage: Math.round((totalBuy / 10) * 100),
-      pass_percentage: Math.round((totalPass / 10) * 100),
-      maybe_percentage: Math.round((totalMaybe / 10) * 100),
+      buy_percentage: Math.round((b / denom) * 100),
+      pass_percentage: Math.round((p / denom) * 100),
+      maybe_percentage: Math.round((m / denom) * 100),
       segment_results: segmentResults,
       final_report: finalReport
     }).eq('id', sim.id);
