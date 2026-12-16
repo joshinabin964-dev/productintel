@@ -3,7 +3,6 @@ import { useState, useRef, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
-// 🔥 NEW: Import Recharts
 import { PieChart, Pie, Cell, ResponsiveContainer, BarChart, Bar, XAxis, YAxis, Tooltip, Legend } from 'recharts';
 
 const SUGGESTED_ACTIONS = [
@@ -24,7 +23,6 @@ interface SimResult {
 }
 
 export default function AIMarketStrategist() {
-  // --- CHAT STATE ---
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -32,7 +30,6 @@ export default function AIMarketStrategist() {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
   
-  // --- SIMULATOR STATE ---
   const [activeTab, setActiveTab] = useState<'chat' | 'simulator'>('chat');
   const [simMode, setSimMode] = useState<'url' | 'connected' | 'manual'>('url');
   const [simUrl, setSimUrl] = useState('');
@@ -42,10 +39,11 @@ export default function AIMarketStrategist() {
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
   
-  // 🔥 HISTORY STATE
+  // 🔥 NEW: Cache + disclaimer state
+  const [isCached, setIsCached] = useState(false);
+  const [cachedMessage, setCachedMessage] = useState('');
+  
   const [pastSimulations, setPastSimulations] = useState<any[]>([]);
-
-  // 🔥 CREDIT & MODAL STATES
   const [credits, setCredits] = useState(0);
   const [showPaywall, setShowPaywall] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
@@ -114,6 +112,8 @@ export default function AIMarketStrategist() {
       const data = await res.json();
       if (data && data.status === 'completed') {
         setSimResult(data);
+        setIsCached(false);
+        setCachedMessage('');
         setActiveTab('simulator');
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
@@ -190,6 +190,7 @@ export default function AIMarketStrategist() {
     finally { setLoading(false); }
   };
 
+  // 🔥 UPDATED: handles cached responses + sets disclaimer state
   const runSimulation = async () => {
     if (simLoading) return;
     if (credits < 10) { setShowPaywall(true); return; }
@@ -199,6 +200,7 @@ export default function AIMarketStrategist() {
     if (simMode === 'manual' && !simInput.trim()) return alert('Please enter a description');
 
     setSimLoading(true); setSimResult(null); setSimProgress(0);
+    setIsCached(false); setCachedMessage('');
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
 
@@ -217,6 +219,15 @@ export default function AIMarketStrategist() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       
+      // 🔥 CACHE HIT: skip polling, show cached banner, don't deduct credits
+      if (data.cached) {
+        setIsCached(true);
+        setCachedMessage(data.message || 'Loaded from 24h cache — 0 credits used.');
+        setSimResult(data);
+        setSimLoading(false);
+        return;
+      }
+      
       const simId = data.simulationId;
       const poll = setInterval(async () => {
         const pollRes = await fetch(`/api/simulator?id=${simId}`, { headers: { 'x-user-id': user.id } });
@@ -225,6 +236,8 @@ export default function AIMarketStrategist() {
         if (pollData.status === 'completed') {
           clearInterval(poll); 
           setSimResult(pollData); 
+          setIsCached(false);
+          setCachedMessage('');
           setSimLoading(false); 
           loadCredits();
           loadPastSimulations();
@@ -233,7 +246,6 @@ export default function AIMarketStrategist() {
     } catch (err: any) { alert(err.message); setSimLoading(false); }
   };
 
-  // 🔥 HELPER: Compute average psychological metrics safely
   const getAvgMetrics = () => {
     if (!simResult?.segment_results?.length) return { price: 0, trust: 0, confidence: 0 };
     const segments = simResult.segment_results;
@@ -264,7 +276,6 @@ export default function AIMarketStrategist() {
     return 'bg-emerald-500';
   };
 
-  // 🔥 CHART DATA PREPARATION
   const pieData = simResult ? [
     { name: 'Will Buy', value: simResult.buy_percentage, color: '#10b981' },
     { name: 'Maybe', value: simResult.maybe_percentage, color: '#f59e0b' },
@@ -272,7 +283,7 @@ export default function AIMarketStrategist() {
   ] : [];
 
   const barData = simResult?.segment_results.map(seg => ({
-    name: seg.tribe.split(' ').slice(0, 2).join(' '), // Shorten name for X-axis
+    name: seg.tribe.split(' ').slice(0, 2).join(' '),
     confidence: Number(seg.confidence_score) || 5,
     price_sensitivity: Number(seg.price_sensitivity) || 5
   })) || [];
@@ -299,11 +310,10 @@ export default function AIMarketStrategist() {
     <div className="flex h-[calc(100vh-80px)] bg-white relative">
       <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
-      {/* 🔥 SMART SIDEBAR — Changes based on active tab */}
       <div className={`border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 transition-all duration-300 ${activeTab === 'simulator' ? 'w-64' : 'w-72'}`}>
         <div className="p-4 border-b border-slate-200 bg-white">
           <button 
-            onClick={activeTab === 'chat' ? startNewSession : () => setSimResult(null)} 
+            onClick={activeTab === 'chat' ? startNewSession : () => { setSimResult(null); setIsCached(false); setCachedMessage(''); }} 
             className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm"
           >
             <span className="text-lg leading-none">+</span> {activeTab === 'chat' ? 'New Session' : 'New Simulation'}
@@ -352,9 +362,7 @@ export default function AIMarketStrategist() {
         </div>
       </div>
 
-      {/* Main Area */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* Header with Toggle & Credits */}
         <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
           <div className="flex items-center gap-4">
             <h1 className="text-lg font-bold text-slate-900">ProductIntel</h1>
@@ -379,7 +387,6 @@ export default function AIMarketStrategist() {
           </div>
         </div>
 
-        {/* --- CHAT VIEW --- */}
         {activeTab === 'chat' && (
           <div className="flex-1 flex flex-col overflow-hidden">
             <div className="flex-1 overflow-y-auto p-6 space-y-6">
@@ -417,7 +424,6 @@ export default function AIMarketStrategist() {
           </div>
         )}
 
-        {/* --- SIMULATOR VIEW --- */}
         {activeTab === 'simulator' && (
           <div className="flex-1 overflow-y-auto p-8 bg-slate-50">
             <div className="max-w-6xl mx-auto space-y-8">
@@ -456,7 +462,6 @@ export default function AIMarketStrategist() {
                 </div>
               )}
 
-              {/* 🔥 TIME MACHINE: RECENT SIMULATIONS HISTORY (only shows when no result is active) */}
               {pastSimulations.length > 0 && !simLoading && !simResult && (
                 <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                   <h3 className="text-lg font-bold text-slate-900 mb-4">🕒 Recent Simulations</h3>
@@ -484,7 +489,17 @@ export default function AIMarketStrategist() {
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                   
-                  {/* 🔥 1. TOP-LEVEL VALIDATION SCORES */}
+                  {/* 🔥 CACHED BANNER */}
+                  {isCached && cachedMessage && (
+                    <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3">
+                      <span className="text-2xl">⚡</span>
+                      <div>
+                        <div className="text-sm font-bold text-emerald-900">Zero-Cost Cache Hit</div>
+                        <div className="text-xs text-emerald-700">{cachedMessage}</div>
+                      </div>
+                    </div>
+                  )}
+                  
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
@@ -504,9 +519,7 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 2. VISUAL CHARTS (THE ENTERPRISE LOOK) */}
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    {/* Pie Chart: Market Sentiment */}
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                       <h3 className="text-lg font-bold text-slate-900 mb-4">🥧 Market Sentiment</h3>
                       <div className="h-64">
@@ -524,7 +537,6 @@ export default function AIMarketStrategist() {
                       </div>
                     </div>
 
-                    {/* Bar Chart: Tribe Confidence */}
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                       <h3 className="text-lg font-bold text-slate-900 mb-4">📊 Purchase Confidence by Tribe</h3>
                       <div className="h-64">
@@ -540,7 +552,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 3. PSYCHOLOGICAL FRICTION HEATMAP */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
@@ -577,7 +588,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 4. CHURN TRIGGERS */}
                   <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
                       <h3 className="text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
@@ -593,7 +603,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 5. HOSTILE VS FRIENDLY SEGMENTS */}
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
                       <h3 className="text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
@@ -635,7 +644,17 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 6. FINAL VC INTELLIGENCE REPORT */}
+                  {/* 🔥 LEGAL DISCLAIMER BANNER (Trust Sweep for Simulator) */}
+                  <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
+                    <span className="text-2xl">⚠️</span>
+                    <div>
+                      <div className="text-xs font-bold text-amber-900 uppercase tracking-wider mb-1">AI Simulation Notice</div>
+                      <div className="text-xs text-amber-800 leading-relaxed">
+                        The validation scores, buy/pass percentages, and persona insights above are generated by <strong>synthetic AI personas</strong> based on psychological modeling. They represent projected behavioral trends and friction points — <strong>not actual human market demand, verified sales data, or financial guarantees.</strong> Use these results as directional signals, not as proof of product-market fit.
+                      </div>
+                    </div>
+                  </div>
+
                   <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center gap-2 mb-4">
                       <h3 className="text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
@@ -644,9 +663,8 @@ export default function AIMarketStrategist() {
                     <div className="prose prose-slate max-w-none"><ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown></div>
                   </div>
 
-                  {/* 🔥 CLEAR BUTTON TO SEE HISTORY AGAIN */}
                   <div className="flex justify-center pt-4">
-                    <button onClick={() => setSimResult(null)} className="px-6 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
+                    <button onClick={() => { setSimResult(null); setIsCached(false); setCachedMessage(''); }} className="px-6 py-2 text-sm font-medium text-slate-600 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">
                       ← Back to History
                     </button>
                   </div>
@@ -657,7 +675,6 @@ export default function AIMarketStrategist() {
         )}
       </div>
 
-      {/* 🔥 PAYWALL MODAL */}
       {showPaywall && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 text-center relative animate-in zoom-in-95 duration-200">
@@ -677,7 +694,6 @@ export default function AIMarketStrategist() {
         </div>
       )}
 
-      {/* 🔥 CREDITS & BILLING MODAL */}
       {showCreditsModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 relative animate-in zoom-in-95 duration-200">
@@ -712,7 +728,6 @@ export default function AIMarketStrategist() {
         </div>
       )}
 
-      {/* 🔥 EXPORT OVERLAY */}
       {isExporting && (
         <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
           <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between shadow-sm no-print">
@@ -780,7 +795,6 @@ export default function AIMarketStrategist() {
         </div>
       )}
 
-      {/* 🔥 PRINT STYLES */}
       <style jsx global>{`
         @media print {
           body * { visibility: hidden; }
