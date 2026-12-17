@@ -39,7 +39,6 @@ export default function AIMarketStrategist() {
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
   
-  // 🔥 NEW: Cache + disclaimer state
   const [isCached, setIsCached] = useState(false);
   const [cachedMessage, setCachedMessage] = useState('');
   
@@ -48,6 +47,9 @@ export default function AIMarketStrategist() {
   const [showPaywall, setShowPaywall] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
+
+  // 🔥 NEW: Live AI status indicator
+  const [aiStatus, setAiStatus] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -153,6 +155,7 @@ export default function AIMarketStrategist() {
     const userMsg: Message = { role: 'user', content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText, metadata: { fileName: attachedFile?.name } };
     setMessages(prev => [...prev, userMsg]);
     setInput(''); setLoading(true); setAttachedFile(null);
+    setAiStatus(''); // 🔥 Clear any previous status
     const streamingMsgId = `streaming-${Date.now()}`;
     setMessages(prev => [...prev, { id: streamingMsgId, role: 'assistant', content: '', metadata: {} }]);
     const { data: { user } } = await supabase.auth.getUser();
@@ -163,7 +166,7 @@ export default function AIMarketStrategist() {
         body: JSON.stringify({ message: msgText, history: messages, sessionId, fileContent: attachedFile?.content, fileName: attachedFile?.name })
       });
       
-      if (res.status === 402) { setShowPaywall(true); setLoading(false); return; }
+      if (res.status === 402) { setShowPaywall(true); setLoading(false); setAiStatus(''); return; }
       if (!res.ok) throw new Error('Failed');
 
       const reader = res.body?.getReader(); const decoder = new TextDecoder(); let accumulatedContent = '';
@@ -176,8 +179,17 @@ export default function AIMarketStrategist() {
             const dataStr = line.replace('data: ', '');
             try {
               const parsed = JSON.parse(dataStr);
-              if (parsed.token) { accumulatedContent += parsed.token; setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg)); }
+              // 🔥 Handle live status events from backend
+              if (parsed.status && parsed.message) {
+                setAiStatus(parsed.message);
+              }
+              else if (parsed.token) { 
+                accumulatedContent += parsed.token; 
+                setAiStatus(''); // 🔥 Clear status once text starts flowing
+                setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg)); 
+              }
               else if (parsed.done) {
+                setAiStatus(''); // 🔥 Clear status when done
                 setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent, metadata: { isLive: parsed.usedLiveScan, intent: parsed.intent } } : msg));
                 setSessionId(parsed.sessionId); if (!sessionId) loadSessions();
                 loadCredits();
@@ -186,11 +198,10 @@ export default function AIMarketStrategist() {
           }
         }
       }
-    } catch (err: any) { setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: `⚠️ Error: ${err.message}` } : msg)); }
+    } catch (err: any) { setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: `⚠️ Error: ${err.message}` } : msg)); setAiStatus(''); }
     finally { setLoading(false); }
   };
 
-  // 🔥 UPDATED: handles cached responses + sets disclaimer state
   const runSimulation = async () => {
     if (simLoading) return;
     if (credits < 10) { setShowPaywall(true); return; }
@@ -219,7 +230,6 @@ export default function AIMarketStrategist() {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       
-      // 🔥 CACHE HIT: skip polling, show cached banner, don't deduct credits
       if (data.cached) {
         setIsCached(true);
         setCachedMessage(data.message || 'Loaded from 24h cache — 0 credits used.');
@@ -417,6 +427,15 @@ export default function AIMarketStrategist() {
             </div>
             <div className="p-6 border-t border-slate-200 bg-white">
               <div className="max-w-4xl mx-auto relative bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition-shadow shadow-sm">
+                {/* 🔥 LIVE AI STATUS INDICATOR */}
+                {aiStatus && (
+                  <div className="absolute -top-10 left-0 right-0 flex justify-center pointer-events-none">
+                    <div className="bg-indigo-50 text-indigo-700 text-xs font-medium px-4 py-1.5 rounded-full border border-indigo-200 flex items-center gap-2 shadow-sm">
+                      <div className="w-2 h-2 bg-indigo-500 rounded-full animate-pulse"></div>
+                      <span>{aiStatus}</span>
+                    </div>
+                  </div>
+                )}
                 <textarea value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendMessage(); }}} placeholder="Ask about markets, competitors, websites..." disabled={loading} rows={1} className="w-full pl-4 pr-14 py-3 bg-transparent focus:outline-none resize-none text-sm disabled:opacity-50 text-slate-900 placeholder-slate-400" style={{ minHeight: '52px', maxHeight: '150px' }} />
                 <button onClick={() => sendMessage()} disabled={loading || !input.trim()} className="absolute right-3 bottom-3 p-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition disabled:opacity-50"><svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" /></svg></button>
               </div>
@@ -489,7 +508,6 @@ export default function AIMarketStrategist() {
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
                   
-                  {/* 🔥 CACHED BANNER */}
                   {isCached && cachedMessage && (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3">
                       <span className="text-2xl">⚡</span>
@@ -644,7 +662,6 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  {/* 🔥 LEGAL DISCLAIMER BANNER (Trust Sweep for Simulator) */}
                   <div className="bg-amber-50 border border-amber-200 rounded-xl p-4 flex items-start gap-3">
                     <span className="text-2xl">⚠️</span>
                     <div>
