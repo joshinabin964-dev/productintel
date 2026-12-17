@@ -1,28 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-async function callGroq(messages: any[], maxTokens = 3000) {
+async function callGroq(messages: any[]) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages, temperature: 0.4, max_tokens: maxTokens })
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages, temperature: 0.3, max_tokens: 3000 })
     });
     const data = await res.json();
-    if (data.error) return `__ERR__${data.error.message}`;
     return data.choices?.[0]?.message?.content || '';
-  } catch (e) { return `__ERR__network`; }
+  } catch (e) { return ''; }
 }
 
 function extractObject(text: string): any {
   if (!text) return null;
   const t = text.replace(/```json/gi, '').replace(/```/g, '');
-  const first = t.indexOf('{');
-  const last = t.lastIndexOf('}');
-  if (first !== -1 && last > first) {
-    const slice = t.slice(first, last + 1);
-    try { return JSON.parse(slice); } catch (e) {}
-    try { return JSON.parse(slice.replace(/,\s*([}\]])/g, '$1')); } catch (e) {}
+  const f = t.indexOf('{'); const l = t.lastIndexOf('}');
+  if (f !== -1 && l > f) {
+    const s = t.slice(f, l + 1);
+    try { return JSON.parse(s); } catch (e) {}
   }
   return null;
 }
@@ -31,92 +28,65 @@ export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   
-  const { data, error } = await supabaseAdmin
-    .from('growth_strategies')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .single();
-    
-  if (error && error.code !== 'PGRST116') return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(data || null);
+  const { data } = await supabaseAdmin.from('growth_plans').select('plan_data, created_at').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
+  if (data) return NextResponse.json(data.plan_data);
+  return NextResponse.json(null);
 }
 
 export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  // 1. Gather all existing intelligence
-  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('*').eq('user_id', userId).single();
-  const { data: competitors } = await supabaseAdmin.from('competitors').select('*').eq('user_id', userId);
-  const { data: simulations } = await supabaseAdmin.from('simulations').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1);
-  
-  const latestSim = simulations?.[0];
-  const rivals = competitors || [];
+  // 1. Fetch all existing intelligence for this user
+  const { data: simData } = await supabaseAdmin.from('simulations').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
+  const { data: spyData } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
+  const { data: reviewData } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
+  const { data: auditData } = await supabaseAdmin.from('website_audits').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
 
-  // 2. Build the Master Orchestrator Prompt
-  const context = `
-    USER PRODUCT: ${onboarding?.product_url || 'Unknown'} | ${onboarding?.objectives || 'No objectives set'}
-    
-    COMPETITOR INTELLIGENCE:
-    ${rivals.map(r => `- ${r.name || r.url}: Flaws: ${JSON.stringify(r.analysis?.fatal_flaws || [])} | Reviews Hate: ${JSON.stringify(r.review_analysis?.what_users_hate || [])}`).join('\n')}
-    
-    SIMULATOR DATA (1000 AI Customers):
-    Validation Score: ${latestSim?.validation_score || 'N/A'}
-    Buy/Pass/Maybe: ${latestSim?.buy_percentage || 0}% / ${latestSim?.pass_percentage || 0}% / ${latestSim?.maybe_percentage || 0}%
-    Top Churn Triggers: ${JSON.stringify(latestSim?.segment_results?.slice(0, 3).map(s => s.churn_trigger) || [])}
-    Price Sensitivity: ${latestSim?.segment_results?.reduce((sum, s) => sum + (s.price_sensitivity || 5), 0) / 10 || 'N/A'}/10
-  `;
-
-  const prompt = `You are the Chief Growth Officer. Analyze the following business intelligence and generate a strict JSON growth strategy.
-  
-  CONTEXT:
-  ${context}
-
-  RULES:
-  1. NEVER invent data. If data is missing, state "Requires more data collection".
-  2. Cite specific evidence in every recommendation (e.g., "Because Simulator Tribe 8 had Trust Deficit 8/10...").
-  3. Calculate Opportunity Score (OS) as: (Impact * Confidence) / (Effort * Cost). Use 1-10 scales.
-  
-  OUTPUT ONLY VALID JSON (no markdown):
-  {
-    "growth_health_score": <number 0-100>,
-    "top_opportunities": [
-      { "title": "...", "impact": <1-10>, "confidence": <1-10>, "effort": <1-10>, "cost": <1-10>, "os_score": <calculated>, "evidence": "..." }
-    ],
-    "roadmap_30_days": {
-      "week_1": { "focus": "...", "actions": ["...", "..."] },
-      "week_2": { "focus": "...", "actions": ["...", "..."] },
-      "week_3": { "focus": "...", "actions": ["...", "..."] },
-      "week_4": { "focus": "...", "actions": ["...", "..."] }
-    },
-    "experiments": [
-      { "hypothesis": "...", "metric": "...", "baseline": "...", "target": "...", "audience": "..." }
-    ]
-  }`;
-
-  const raw = await callGroq([{ role: 'user', content: prompt }], 3000);
-  if (raw.startsWith('__ERR__')) return NextResponse.json({ error: 'AI provider failed.' }, { status: 502 });
-
-  const strategy = extractObject(raw);
-  if (!strategy || !strategy.growth_health_score) {
-    return NextResponse.json({ error: 'Failed to generate valid strategy structure.' }, { status: 500 });
+  if (!simData && !spyData && !reviewData && !auditData) {
+    return NextResponse.json({ error: 'No intelligence data found. Run a Simulator, Spy, Review, or Audit first.' }, { status: 400 });
   }
 
-  // 3. Save to DB
-  const { data: saved, error } = await supabaseAdmin
-    .from('growth_strategies')
-    .insert({
-      user_id: userId,
-      health_score: strategy.growth_health_score,
-      opportunities: strategy.top_opportunities,
-      roadmap: strategy.roadmap_30_days,
-      experiments: strategy.experiments
-    })
-    .select()
-    .single();
+  // 2. Construct the evidence-based prompt
+  const prompt = `You are a Senior Growth Strategist. Synthesize the following REAL intelligence data into a focused growth plan. 
+  RULES: 
+  1. Cite the source module for every opportunity (Simulator, Spy, Review, Audit).
+  2. Do NOT invent metrics. If a module has no data, ignore it.
+  3. Output ONLY valid JSON.
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
-  return NextResponse.json(saved);
+  DATA:
+  - SIMULATOR: Validation Score: ${simData?.validation_score || 'N/A'}. Buy: ${simData?.buy_percentage}%. Hostile Segments: ${JSON.stringify(simData?.segment_results?.filter((s: any) => s.hostile).map((s: any) => s.tribe)) || 'None'}.
+  - SPY: Kill Shot: ${spyData?.analysis?.kill_shot || 'N/A'}. Fatal Flaws: ${JSON.stringify(spyData?.analysis?.fatal_flaws) || 'None'}.
+  - REVIEW: Users Hate: ${JSON.stringify(reviewData?.review_analysis?.what_users_hate) || 'N/A'}.
+  - AUDIT: Total Score: ${auditData?.scores?.total || 'N/A'}. Top Findings: ${JSON.stringify(auditData?.audit_data?.findings?.slice(0, 5)) || 'None'}.
+
+  JSON SCHEMA:
+  {
+    "health_score": <0-100 integer based on audit/sim scores>,
+    "diagnosis": "<1 sentence brutal truth>",
+    "opportunities": [
+      { "title": "<actionable title>", "evidence": "<quote from data>", "source_module": "<Simulator|Spy|Review|Audit>", "impact": "<High|Medium|Low>", "effort": "<High|Medium|Low>" }
+    ],
+    "roadmap": {
+      "week_1": { "focus": "<theme>", "actions": ["<task 1>", "<task 2>"] },
+      "week_2": { "focus": "<theme>", "actions": ["<task 1>", "<task 2>"] },
+      "week_3": { "focus": "<theme>", "actions": ["<task 1>", "<task 2>"] },
+      "week_4": { "focus": "<theme>", "actions": ["<task 1>", "<task 2>"] }
+    },
+    "assets": {
+      "meta_titles": ["<title 1>", "<title 2>", "<title 3>"],
+      "meta_descriptions": ["<desc 1>", "<desc 2>", "<desc 3>"],
+      "cta_rewrites": ["<cta 1>", "<cta 2>"],
+      "blog_topics": ["<topic 1>", "<topic 2>", "<topic 3>"]
+    }
+  }`;
+
+  const response = await callGroq([{ role: 'user', content: prompt }]);
+  const plan = extractObject(response);
+
+  if (!plan) return NextResponse.json({ error: 'AI generation failed.' }, { status: 500 });
+
+  // 3. Save and return
+  await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+  return NextResponse.json(plan);
 }

@@ -6,7 +6,7 @@ export default function GrowthEngine() {
   const [strategy, setStrategy] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
-  const [activeTab, setActiveTab] = useState<'overview' | 'roadmap' | 'experiments'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'roadmap' | 'assets'>('overview');
 
   useEffect(() => { loadStrategy(); }, []);
 
@@ -30,7 +30,7 @@ export default function GrowthEngine() {
     });
     const data = await res.json();
     if (res.ok) { setStrategy(data); } 
-    else { alert(data.error || 'Generation failed. Ensure you have run a Simulator or Competitor Spy first.'); }
+    else { alert(data.error || 'Generation failed.'); }
     setGenerating(false);
   };
 
@@ -44,10 +44,10 @@ export default function GrowthEngine() {
           <h1 className="text-2xl font-bold text-slate-900 mb-2">AI Growth Engine</h1>
           <p className="text-slate-600 max-w-lg mx-auto mb-8">
             Transform your market intelligence into a measurable 30-day execution plan. 
-            <br/><span className="text-xs text-slate-400 mt-2 block">Requires data from Simulator, Competitor Spy, or Review Analyzer.</span>
+            <br/><span className="text-xs text-slate-400 mt-2 block">Requires data from Simulator, Competitor Spy, Review Analyzer, or Website Audit.</span>
           </p>
           <button onClick={handleGenerate} disabled={generating} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center gap-2 mx-auto">
-            {generating ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Orchestrating 12 Departments...</> : '🧠 Generate Growth Strategy'}
+            {generating ? <><div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>Synthesizing Intelligence...</> : '🧠 Generate Growth Strategy'}
           </button>
         </div>
       </div>
@@ -59,7 +59,7 @@ export default function GrowthEngine() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">🚀 AI Growth Engine</h1>
-          <p className="text-slate-600 mt-1">Your integrated growth intelligence department.</p>
+          <p className="text-slate-600 mt-1">Evidence-based growth plan synthesized from your intelligence modules.</p>
         </div>
         <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50 flex items-center gap-2">
           {generating ? 'Regenerating...' : '🔄 Regenerate Strategy'}
@@ -68,9 +68,9 @@ export default function GrowthEngine() {
 
       {/* Tabs */}
       <div className="flex gap-2 mb-6 border-b border-slate-200">
-        {(['overview', 'roadmap', 'experiments'] as const).map(tab => (
+        {(['overview', 'roadmap', 'assets'] as const).map(tab => (
           <button key={tab} onClick={() => setActiveTab(tab)} className={`px-4 py-2 text-sm font-medium transition border-b-2 ${activeTab === tab ? 'border-indigo-600 text-indigo-600' : 'border-transparent text-slate-500 hover:text-slate-700'}`}>
-            {tab === 'overview' ? '📊 Overview & Opportunities' : tab === 'roadmap' ? '📅 30-Day Roadmap' : '🧪 Experiment Lab'}
+            {tab === 'overview' ? '📊 Diagnosis & Opportunities' : tab === 'roadmap' ? '📅 30-Day Roadmap' : '🛠️ Execution Assets'}
           </button>
         ))}
       </div>
@@ -81,28 +81,25 @@ export default function GrowthEngine() {
           <div className="bg-gradient-to-br from-indigo-600 to-indigo-800 rounded-2xl p-8 text-white shadow-lg">
             <div className="text-indigo-200 text-sm font-bold uppercase tracking-wider mb-2">Growth Health Score</div>
             <div className="text-6xl font-black mb-4">{strategy.health_score}<span className="text-2xl text-indigo-300">/100</span></div>
-            <p className="text-indigo-100 max-w-2xl">
-              {strategy.health_score > 70 ? 'Strong foundation. Focus on scaling acquisition and retention.' : 
-               strategy.health_score > 40 ? 'Moderate friction detected. Prioritize conversion and positioning fixes.' : 
-               'Critical bottlenecks identified. Immediate action required on product-market fit.'}
-            </p>
+            <p className="text-indigo-100 max-w-2xl italic">"{strategy.diagnosis}"</p>
           </div>
 
           <div>
-            <h2 className="text-lg font-bold text-slate-900 mb-4">🎯 Top Growth Opportunities (Ranked by OS Score)</h2>
+            <h2 className="text-lg font-bold text-slate-900 mb-4">🎯 Top Growth Opportunities (Evidence-Based)</h2>
             <div className="space-y-3">
               {strategy.opportunities?.map((opp: any, i: number) => (
                 <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm hover:shadow-md transition">
                   <div className="flex items-start justify-between mb-2">
                     <h3 className="font-bold text-slate-900">{opp.title}</h3>
-                    <div className="text-xs font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full">OS: {opp.os_score?.toFixed(2)}</div>
+                    <div className="flex gap-2">
+                      <span className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">{opp.source_module}</span>
+                      <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${opp.impact === 'High' ? 'bg-emerald-100 text-emerald-700' : 'bg-slate-100 text-slate-700'}`}>{opp.impact} Impact</span>
+                    </div>
                   </div>
-                  <p className="text-sm text-slate-600 italic mb-3">"{opp.evidence}"</p>
-                  <div className="grid grid-cols-4 gap-2 text-center text-xs">
+                  <p className="text-sm text-slate-600 italic mb-3">Evidence: "{opp.evidence}"</p>
+                  <div className="grid grid-cols-2 gap-2 text-center text-xs">
                     <div className="bg-slate-50 p-2 rounded"><div className="font-bold text-slate-900">{opp.impact}</div><div className="text-slate-500">Impact</div></div>
-                    <div className="bg-slate-50 p-2 rounded"><div className="font-bold text-slate-900">{opp.confidence}</div><div className="text-slate-500">Confidence</div></div>
                     <div className="bg-slate-50 p-2 rounded"><div className="font-bold text-slate-900">{opp.effort}</div><div className="text-slate-500">Effort</div></div>
-                    <div className="bg-slate-50 p-2 rounded"><div className="font-bold text-slate-900">{opp.cost}</div><div className="text-slate-500">Cost</div></div>
                   </div>
                 </div>
               ))}
@@ -132,21 +129,41 @@ export default function GrowthEngine() {
         </div>
       )}
 
-      {/* EXPERIMENTS TAB */}
-      {activeTab === 'experiments' && (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {strategy.experiments?.map((exp: any, i: number) => (
-            <div key={i} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex flex-col">
-              <div className="text-xs font-bold text-indigo-600 uppercase mb-2">Experiment #{i + 1}</div>
-              <h3 className="font-bold text-slate-900 mb-3 text-sm">{exp.hypothesis}</h3>
-              <div className="space-y-2 text-xs flex-1">
-                <div><span className="font-semibold text-slate-500">Metric:</span> <span className="text-slate-800">{exp.metric}</span></div>
-                <div><span className="font-semibold text-slate-500">Baseline:</span> <span className="text-slate-800">{exp.baseline}</span></div>
-                <div><span className="font-semibold text-slate-500">Target:</span> <span className="text-emerald-700 font-bold">{exp.target}</span></div>
-                <div><span className="font-semibold text-slate-500">Audience:</span> <span className="text-slate-800">{exp.audience}</span></div>
+      {/* ASSETS TAB */}
+      {activeTab === 'assets' && (
+        <div className="space-y-6">
+          <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+            <h3 className="text-lg font-bold text-slate-900 mb-4">🔍 SEO Meta Tags (Ready to Copy)</h3>
+            <div className="space-y-4">
+              {strategy.assets?.meta_titles?.map((title: string, i: number) => (
+                <div key={i} className="p-3 bg-slate-50 rounded-lg border border-slate-200">
+                  <div className="text-xs font-bold text-slate-500 mb-1">Title {i + 1}</div>
+                  <div className="text-sm font-medium text-slate-900">{title}</div>
+                  <div className="text-xs text-slate-600 mt-2">{strategy.assets?.meta_descriptions?.[i]}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+              <h3 className="text-lg font-bold text-slate-900 mb-4">🎯 CTA Rewrites</h3>
+              <div className="space-y-3">
+                {strategy.assets?.cta_rewrites?.map((cta: string, i: number) => (
+                  <div key={i} className="p-3 bg-indigo-50 rounded-lg border border-indigo-100 text-sm font-medium text-indigo-900">"{cta}"</div>
+                ))}
               </div>
             </div>
-          ))}
+
+            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+              <h3 className="text-lg font-bold text-slate-900 mb-4">📝 Blog Content Topics</h3>
+              <ul className="space-y-2">
+                {strategy.assets?.blog_topics?.map((topic: string, i: number) => (
+                  <li key={i} className="text-sm text-slate-700 flex gap-2"><span className="text-indigo-500">•</span> {topic}</li>
+                ))}
+              </ul>
+            </div>
+          </div>
         </div>
       )}
     </div>
