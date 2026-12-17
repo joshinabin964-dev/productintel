@@ -27,7 +27,7 @@ const SECTION_LABELS: Record<string, string> = {
 };
 
 // 🔥 HONEST "missing" detector — never invent, but don't spam N/A either
-const isMissing = (v: any) => !v || /data unavailable|n\/a|not captured/i.test(String(v).trim());
+const isMissing = (v: any) => !v || /data unavailable|n\/a|not captured|not measured/i.test(String(v).trim());
 
 export default function ExportVault() {
   const [reports, setReports] = useState<UnifiedReport[]>([]);
@@ -241,7 +241,8 @@ export default function ExportVault() {
         <div id="print-report" className="hidden print:block">
           <div style={{ maxWidth: '210mm', margin: '0 auto', padding: '10mm', fontFamily: 'sans-serif', color: 'black' }}>
 
-            <div style={{ minHeight: '240mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '48px', pageBreakAfter: 'always' }}>
+            {/* 🔥 FIX: tightened cover page spacing (240mm → 200mm, marginBottom 48px → 0) */}
+            <div style={{ minHeight: '200mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '0', pageBreakAfter: 'always' }}>
               <div>
                 {agencyLogo && <img src={agencyLogo} alt="Agency Logo" style={{ height: '64px', marginBottom: '32px', objectFit: 'contain' }} />}
                 <div style={{ fontSize: '14px', fontWeight: 'bold', color: '#4F46E5', textTransform: 'uppercase', letterSpacing: '0.1em', marginBottom: '16px' }}>Comprehensive Strategic Audit</div>
@@ -268,11 +269,12 @@ export default function ExportVault() {
                       <div key={key} style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                         <div style={{ fontSize: '10px', textTransform: 'uppercase', color: '#64748B', fontWeight: 'bold', marginBottom: '8px' }}>{key.replace('_', ' ')}</div>
                         <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
-                          <span style={{ fontSize: '24px', fontWeight: '900', color: (val as number) > 75 ? '#059669' : (val as number) > 50 ? '#D97706' : '#DC2626' }}>{val}</span>
+                          {/* 🔥 FIX: show "—" instead of blank when score is null/undefined */}
+                          <span style={{ fontSize: '24px', fontWeight: '900', color: (val as number) > 75 ? '#059669' : (val as number) > 50 ? '#D97706' : '#DC2626' }}>{val !== null && val !== undefined ? val : '—'}</span>
                           <span style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '2px' }}>/100</span>
                         </div>
                         <div style={{ width: '100%', background: '#E2E8F0', borderRadius: '9999px', height: '6px', marginTop: '8px' }}>
-                          <div style={{ height: '6px', borderRadius: '9999px', background: (val as number) > 75 ? '#10B981' : (val as number) > 50 ? '#F59E0B' : '#EF4444', width: `${val}%` }}></div>
+                          <div style={{ height: '6px', borderRadius: '9999px', background: (val as number) > 75 ? '#10B981' : (val as number) > 50 ? '#F59E0B' : '#EF4444', width: `${val !== null && val !== undefined ? val : 0}%` }}></div>
                         </div>
                       </div>
                     ))}
