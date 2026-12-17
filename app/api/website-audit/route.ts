@@ -7,7 +7,8 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // 🔥 1. GOOGLE PAGESPEED API (Real Technical/SEO Data)
 async function getPageSpeedData(url: string) {
   try {
-    const apiKey = process.env.GOOGLE_PAGESPEED_API_KEY || '';
+    // 🔥 FIX: Match your Vercel env var name (PAGESPEED_API_KEY, not GOOGLE_PAGESPEED_API_KEY)
+    const apiKey = process.env.PAGESPEED_API_KEY || '';
     const res = await fetch(
       `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=accessibility&category=best-practices&category=seo${apiKey ? `&key=${apiKey}` : ''}`
     );
@@ -41,7 +42,8 @@ async function getVisionAudit(url: string) {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        model: 'llama-3.2-90b-vision-preview',
+        // 🔥 FIX: 90b vision was removed by Groq. Switched to the live 11b vision model.
+        model: 'llama-3.2-11b-vision-preview',
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt },
           { type: 'image_url', image_url: { url: imgUrl } }
