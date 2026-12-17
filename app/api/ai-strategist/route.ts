@@ -70,87 +70,98 @@ export async function POST(request: NextRequest) {
     const { data: profile } = await supabaseAdmin.from('profiles').select('credits').eq('id', userId).single();
     if (!profile || profile.credits < 1) return NextResponse.json({ error: 'Insufficient credits' }, { status: 402 });
 
-    // 2. LOAD CONTEXT & SUMMARIZE HISTORY IN PARALLEL (⚡ SPEED HACK #1)
-    let connectedUrl = "";
-    const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
-    if (onboarding?.product_url) connectedUrl = onboarding.product_url;
+    // 🔥 FAST LANE: Detect simple greetings/short messages
+    const simpleGreetings = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'ok', 'yes', 'no', 'good morning', 'good night', 'how are you', 'how do you do', 'what can you do', 'hi there', 'hey there'];
+    const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
-    // 🔥 Run cache check and history summarization at the same time
-    const [cacheResult, summaryResult] = await Promise.all([
-      supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
-      (history && history.length > 8) 
-        ? callGroq([{ role: 'user', content: `Summarize this concisely. Retain ALL key business facts. Return ONLY summary.\n\n${history.slice(0, -4).slice(-15).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
-        : Promise.resolve('')
-    ]);
-
-    const cache = cacheResult.data;
-    const isStale = !cache || (Date.now() - new Date(cache.updated_at).getTime() > 24 * 60 * 60 * 1000);
-    let intelData: any = null;
-    let siteContent: string | null = null;
-
-    if (!isStale) {
-      intelData = { niche: cache.niche, competitors: cache.competitors, weaknesses: cache.weaknesses };
-      siteContent = cache.site_content;
-    } else if (connectedUrl) {
-      // Parallel scrape and intel fetch
-      const [intel, site] = await Promise.all([
-        fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } }).then(r => r.ok ? r.json() : null).catch(() => null),
-        scrapeUrl(connectedUrl).catch(() => null)
-      ]);
-      intelData = intel;
-      siteContent = site;
-      await supabaseAdmin.from('market_intel_cache').upsert({ user_id: userId, niche: intel?.niche || null, competitors: intel?.competitors || [], weaknesses: intel?.weaknesses || [], site_content: site || null, updated_at: new Date().toISOString() });
-    }
-
-    let deepContext = `--- USER'S BUSINESS CONTEXT (SOURCE [[1]]) ---\n`;
-    if (intelData?.niche) deepContext += `NICHE: ${intelData.niche}\n`;
-    if (intelData?.competitors?.length) deepContext += `COMPETITORS: ${intelData.competitors.join(', ')}\n`;
-    if (intelData?.weaknesses?.length) deepContext += `COMPETITOR WEAKNESSES: ${JSON.stringify(intelData.weaknesses)}\n`;
-    if (siteContent) deepContext += `WEBSITE CONTENT:\n${siteContent}\n`;
-    if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
-    deepContext += `--------------------------------------------------`;
-
-    // 3. SMART TRIGGER (⚡ SPEED HACK #2: No LLM router needed)
-    const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
-    const needsSearch = searchTriggers.some(t => message.toLowerCase().includes(t));
-    
+    let deepContext = "";
     let toolData = "";
     let usedLiveScan = false;
-    let searchQuery = message; // Default to user message
+    let conversationSummary = "";
+    let needsSearch = false;
 
-    if (fileContent && fileName) {
-      toolData = `UPLOADED FILE DATA (SOURCE [[3]] - ${fileName}):\n${fileContent.substring(0, 15000)}`;
-    } else if (needsSearch) {
-      // ⚡ SPEED HACK #3: Pass message directly to Jina (it understands natural language)
-      toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(message)}`;
-      usedLiveScan = true;
+    if (!isSimpleChat) {
+      // 2. LOAD CONTEXT (Only for real questions)
+      let connectedUrl = "";
+      const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
+      if (onboarding?.product_url) connectedUrl = onboarding.product_url;
+
+      // 🔥 Parallel execution for speed
+      const [cacheResult, summaryResult] = await Promise.all([
+        supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
+        (history && history.length > 15)
+          ? callGroq([{ role: 'user', content: `Summarize this concisely. Retain ALL key business facts. Return ONLY summary.\n\n${history.slice(0, -4).slice(-15).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
+          : Promise.resolve('')
+      ]);
+
+      const cache = cacheResult.data;
+      const isStale = !cache || (Date.now() - new Date(cache.updated_at).getTime() > 24 * 60 * 60 * 1000);
+      let intelData: any = null;
+      let siteContent: string | null = null;
+
+      if (!isStale) {
+        intelData = { niche: cache.niche, competitors: cache.competitors, weaknesses: cache.weaknesses };
+        siteContent = cache.site_content;
+      } else if (connectedUrl) {
+        const [intel, site] = await Promise.all([
+          fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } }).then(r => r.ok ? r.json() : null).catch(() => null),
+          scrapeUrl(connectedUrl).catch(() => null)
+        ]);
+        intelData = intel;
+        siteContent = site;
+        await supabaseAdmin.from('market_intel_cache').upsert({ user_id: userId, niche: intel?.niche || null, competitors: intel?.competitors || [], weaknesses: intel?.weaknesses || [], site_content: site || null, updated_at: new Date().toISOString() });
+      }
+
+      deepContext = `--- USER'S BUSINESS CONTEXT (SOURCE [[1]]) ---\n`;
+      if (intelData?.niche) deepContext += `NICHE: ${intelData.niche}\n`;
+      if (intelData?.competitors?.length) deepContext += `COMPETITORS: ${intelData.competitors.join(', ')}\n`;
+      if (intelData?.weaknesses?.length) deepContext += `COMPETITOR WEAKNESSES: ${JSON.stringify(intelData.weaknesses)}\n`;
+      if (siteContent) deepContext += `WEBSITE CONTENT:\n${siteContent}\n`;
+      if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
+      deepContext += `--------------------------------------------------`;
+
+      conversationSummary = summaryResult || '';
+
+      // 3. SMART TRIGGER
+      const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
+      needsSearch = searchTriggers.some(t => message.toLowerCase().includes(t));
+
+      if (fileContent && fileName) {
+        toolData = `UPLOADED FILE DATA (SOURCE [[3]] - ${fileName}):\n${fileContent.substring(0, 15000)}`;
+      } else if (needsSearch) {
+        toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(message)}`;
+        usedLiveScan = true;
+      }
     }
 
-    // 4. PREPARE STREAM
-    const conversationSummary = summaryResult || '';
+    // 4. SYSTEM PROMPT
+    let systemPrompt = "";
+    if (isSimpleChat) {
+      systemPrompt = "You are ProductIntel AI. Reply briefly and helpfully. Do not use complex frameworks for simple greetings.";
+    } else {
+      systemPrompt = `You are ProductIntel AI Strategist, a SENIOR MARKET ANALYST.
+      
+      MANDATORY RESPONSE FRAMEWORK:
+      ## 🧠 UNDERSTANDING
+      ## 📊 EVIDENCE
+      ## 🔍 ANALYSIS
+      ## 💥 IMPACT
+      ## 🚀 OPPORTUNITY
+      ## ⚠️ RISK
+      ## ✅ RECOMMENDATION
+
+      🔥 STRICT CITATION RULES:
+      - Use [[1]] for USER'S BUSINESS CONTEXT.
+      - Use [[2]] for LIVE WEB SCAN results.
+      - Use [[3]] for UPLOADED FILE.
+      - NEVER invent data. If you don't know, say "I don't have current data on that."
+
+      ${deepContext}
+      CONVERSATION SUMMARY: ${conversationSummary || 'None'}
+      TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
+    }
+
     const recentHistory = (history || []).slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
-
-    const systemPrompt = `You are ProductIntel AI Strategist, a SENIOR MARKET ANALYST.
-    
-    MANDATORY RESPONSE FRAMEWORK:
-    ## 🧠 UNDERSTANDING
-    ## 📊 EVIDENCE
-    ## 🔍 ANALYSIS
-    ## 💥 IMPACT
-    ## 🚀 OPPORTUNITY
-    ## ⚠️ RISK
-    ## ✅ RECOMMENDATION
-
-    🔥 STRICT CITATION RULES:
-    - Use [[1]] for USER'S BUSINESS CONTEXT.
-    - Use [[2]] for LIVE WEB SCAN results.
-    - Use [[3]] for UPLOADED FILE.
-    - NEVER invent data. If you don't know, say "I don't have current data on that."
-
-    ${deepContext}
-    CONVERSATION SUMMARY: ${conversationSummary || 'None'}
-    TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
-
     const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
     // 5. DB SESSION
@@ -159,12 +170,11 @@ export async function POST(request: NextRequest) {
       const { data: newSession } = await supabaseAdmin.from('chat_sessions').insert({ user_id: userId, title: message.substring(0, 50) }).select().single();
       currentSessionId = newSession.id;
     }
+    
+    await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
     await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'user', content: fileName ? `[Uploaded: ${fileName}]\n${message}` : message });
 
-    // 6. DEDUCT CREDIT
-    await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
-
-    // 7. STREAM RESPONSE
+    // 6. STREAM RESPONSE
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
@@ -175,50 +185,61 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          sendStatus('analyzing', 'Scanning your workspace context...');
-          await new Promise(r => setTimeout(r, 300)); 
-
-          if (usedLiveScan) {
-            sendStatus('searching', `Searching live web for: "${searchQuery.substring(0, 50)}..."`);
-            await new Promise(r => setTimeout(r, 400));
-          } else if (fileContent) {
-            sendStatus('analyzing', `Analyzing uploaded file: ${fileName}...`);
-            await new Promise(r => setTimeout(r, 300));
+          if (isSimpleChat) {
+            sendStatus('thinking', 'Replying...');
           } else {
-            sendStatus('thinking', 'Synthesizing strategy...');
-            await new Promise(r => setTimeout(r, 200));
+            sendStatus('analyzing', 'Scanning your workspace context...');
+            await new Promise(r => setTimeout(r, 200)); 
+
+            if (usedLiveScan) {
+              sendStatus('searching', `Searching live web for: "${message.substring(0, 50)}..."`);
+              await new Promise(r => setTimeout(r, 300));
+            } else if (fileContent) {
+              sendStatus('analyzing', `Analyzing uploaded file: ${fileName}...`);
+              await new Promise(r => setTimeout(r, 200));
+            } else {
+              sendStatus('thinking', 'Synthesizing strategy...');
+              await new Promise(r => setTimeout(r, 150));
+            }
           }
 
           const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
             method: 'POST',
             headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: 2000, stream: true })
+            body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: isSimpleChat ? 300 : 2000, stream: true })
           });
 
           if (!res.ok || !res.body) throw new Error('Failed to stream');
           const reader = res.body.getReader();
           const decoder = new TextDecoder();
+          let buffer = '';
+
+          const processLine = (line: string) => {
+            if (!line.startsWith('data: ')) return;
+            const dataStr = line.slice(6);
+            if (dataStr === '[DONE]') return;
+            try {
+              const parsed = JSON.parse(dataStr);
+              const content = parsed.choices?.[0]?.delta?.content || '';
+              if (content) {
+                fullResponse += content;
+                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
+              }
+            } catch (e) {}
+          };
 
           while (true) {
             const { done, value } = await reader.read();
             if (done) break;
-            const chunk = decoder.decode(value, { stream: true });
-            const lines = chunk.split('\n').filter(line => line.startsWith('data: '));
-            for (const line of lines) {
-              const dataStr = line.replace('data: ', '');
-              if (dataStr === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(dataStr);
-                const content = parsed.choices?.[0]?.delta?.content || '';
-                if (content) {
-                  fullResponse += content;
-                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
-                }
-              } catch (e) {}
-            }
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split('\n');
+            buffer = parts.pop() || '';
+            for (const line of parts) processLine(line);
           }
+          if (buffer) processLine(buffer);
 
-          await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: fullResponse, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } });
+          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: fullResponse, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } }).then(() => {}).catch(() => {});
+          
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, usedLiveScan })}\n\n`));
           controller.close();
         } catch (error: any) {
