@@ -28,7 +28,7 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 Groq Call (Non-streaming, for logic/tools)
+// 🔥 Groq Call (Non-streaming)
 async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -70,25 +70,29 @@ export async function POST(request: NextRequest) {
     const { data: profile } = await supabaseAdmin.from('profiles').select('credits').eq('id', userId).single();
     if (!profile || profile.credits < 1) return NextResponse.json({ error: 'Insufficient credits' }, { status: 402 });
 
-    // 2. LOAD CONTEXT
+    // 2. LOAD CONTEXT & SUMMARIZE HISTORY IN PARALLEL (⚡ SPEED HACK #1)
     let connectedUrl = "";
     const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
     if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
-    // 3. INTENT
-    const routerPrompt = `Classify intent: MARKET_RESEARCH, COMPETITOR_ANALYSIS, WEBSITE_AUDIT, LIVE_SEARCH, DATA_ANALYSIS, GENERAL_BUSINESS. Query: "${message}". Reply ONLY keyword.`;
-    let intent = (await callGroq([{ role: 'user', content: routerPrompt }])).trim().toUpperCase();
+    // 🔥 Run cache check and history summarization at the same time
+    const [cacheResult, summaryResult] = await Promise.all([
+      supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
+      (history && history.length > 8) 
+        ? callGroq([{ role: 'user', content: `Summarize this concisely. Retain ALL key business facts. Return ONLY summary.\n\n${history.slice(0, -4).slice(-15).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
+        : Promise.resolve('')
+    ]);
 
-    // 4. DEEP CONTEXT (Cached)
+    const cache = cacheResult.data;
+    const isStale = !cache || (Date.now() - new Date(cache.updated_at).getTime() > 24 * 60 * 60 * 1000);
     let intelData: any = null;
     let siteContent: string | null = null;
-    const { data: cache } = await supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single();
-    const isStale = !cache || (Date.now() - new Date(cache.updated_at).getTime() > 24 * 60 * 60 * 1000);
 
     if (!isStale) {
       intelData = { niche: cache.niche, competitors: cache.competitors, weaknesses: cache.weaknesses };
       siteContent = cache.site_content;
     } else if (connectedUrl) {
+      // Parallel scrape and intel fetch
       const [intel, site] = await Promise.all([
         fetch(`${request.nextUrl.origin}/api/market-intel`, { headers: { 'x-user-id': userId } }).then(r => r.ok ? r.json() : null).catch(() => null),
         scrapeUrl(connectedUrl).catch(() => null)
@@ -106,33 +110,26 @@ export async function POST(request: NextRequest) {
     if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
     deepContext += `--------------------------------------------------`;
 
-    // 5. EXECUTE TOOL
+    // 3. SMART TRIGGER (⚡ SPEED HACK #2: No LLM router needed)
+    const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
+    const needsSearch = searchTriggers.some(t => message.toLowerCase().includes(t));
+    
     let toolData = "";
     let usedLiveScan = false;
-    let searchQuery = "";
+    let searchQuery = message; // Default to user message
 
     if (fileContent && fileName) {
       toolData = `UPLOADED FILE DATA (SOURCE [[3]] - ${fileName}):\n${fileContent.substring(0, 15000)}`;
-      intent = 'DATA_ANALYSIS';
-    } else if (intent === 'LIVE_SEARCH' || intent === 'MARKET_RESEARCH') {
-      searchQuery = await callGroq([{ role: 'user', content: `Generate search query for: "${message}". Return ONLY query.` }]);
-      toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(searchQuery)}`;
+    } else if (needsSearch) {
+      // ⚡ SPEED HACK #3: Pass message directly to Jina (it understands natural language)
+      toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(message)}`;
       usedLiveScan = true;
     }
 
-    // 6. SUMMARIZATION
-    let conversationSummary = "";
-    let recentHistory = history || [];
-    if (recentHistory.length > 8) {
-      const oldMessages = recentHistory.slice(0, -4);
-      const summaryText = oldMessages.slice(-15).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n');
-      conversationSummary = await callGroq([{ role: 'user', content: `Summarize this concisely. Retain ALL key business facts. Return ONLY summary.\n\n${summaryText}` }]);
-      recentHistory = recentHistory.slice(-4);
-    }
+    // 4. PREPARE STREAM
+    const conversationSummary = summaryResult || '';
+    const recentHistory = (history || []).slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
 
-    const cleanHistory = recentHistory.slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
-
-    // 🔥 SHARPER SYSTEM PROMPT
     const systemPrompt = `You are ProductIntel AI Strategist, a SENIOR MARKET ANALYST.
     
     MANDATORY RESPONSE FRAMEWORK:
@@ -154,9 +151,9 @@ export async function POST(request: NextRequest) {
     CONVERSATION SUMMARY: ${conversationSummary || 'None'}
     TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
 
-    const finalMessages = [{ role: 'system', content: systemPrompt }, ...cleanHistory, { role: 'user', content: message }];
+    const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
-    // 7. DB SESSION
+    // 5. DB SESSION
     let currentSessionId = sessionId;
     if (!currentSessionId) {
       const { data: newSession } = await supabaseAdmin.from('chat_sessions').insert({ user_id: userId, title: message.substring(0, 50) }).select().single();
@@ -164,10 +161,10 @@ export async function POST(request: NextRequest) {
     }
     await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'user', content: fileName ? `[Uploaded: ${fileName}]\n${message}` : message });
 
-    // 8. DEDUCT CREDIT
+    // 6. DEDUCT CREDIT
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
 
-    // 9. 🔥 STREAM WITH STATUS EVENTS
+    // 7. STREAM RESPONSE
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
@@ -178,19 +175,18 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          // 🔥 LIVE INDICATORS
           sendStatus('analyzing', 'Scanning your workspace context...');
-          await new Promise(r => setTimeout(r, 400)); // Small delay so UI can render
+          await new Promise(r => setTimeout(r, 300)); 
 
           if (usedLiveScan) {
-            sendStatus('searching', `Searching live web for: "${searchQuery.trim()}"...`);
-            await new Promise(r => setTimeout(r, 600));
+            sendStatus('searching', `Searching live web for: "${searchQuery.substring(0, 50)}..."`);
+            await new Promise(r => setTimeout(r, 400));
           } else if (fileContent) {
             sendStatus('analyzing', `Analyzing uploaded file: ${fileName}...`);
-            await new Promise(r => setTimeout(r, 400));
+            await new Promise(r => setTimeout(r, 300));
           } else {
             sendStatus('thinking', 'Synthesizing strategy...');
-            await new Promise(r => setTimeout(r, 300));
+            await new Promise(r => setTimeout(r, 200));
           }
 
           const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -222,8 +218,8 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: fullResponse, metadata: { isLive: usedLiveScan, intent, fileName: fileName || null } });
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, intent, usedLiveScan })}\n\n`));
+          await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: fullResponse, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } });
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, usedLiveScan })}\n\n`));
           controller.close();
         } catch (error: any) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
