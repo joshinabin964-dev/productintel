@@ -16,6 +16,19 @@ interface UnifiedReport {
   messages?: any[];
 }
 
+// 🔥 CLEAN SECTION LABELS (kills the "2 UI" / "17 UX" raw-key leak)
+const SECTION_LABELS: Record<string, string> = {
+  '1_overview': 'Overview', '2_ui': 'UI & Layout', '3_typography': 'Typography',
+  '4_color': 'Color & Contrast', '5_spacing': 'Spacing & Whitespace', '6_header': 'Header & Navigation',
+  '7_hero': 'Hero Section', '8_buttons': 'Buttons & CTAs', '9_images': 'Images & Media',
+  '10_responsive': 'Responsive Design', '11_seo': 'SEO', '12_performance': 'Performance',
+  '13_accessibility': 'Accessibility', '14_content': 'Content & Copy', '15_footer': 'Footer',
+  '16_security': 'Security', '17_ux': 'UX & Usability',
+};
+
+// 🔥 HONEST "missing" detector — never invent, but don't spam N/A either
+const isMissing = (v: any) => !v || /data unavailable|n\/a|not captured/i.test(String(v).trim());
+
 export default function ExportVault() {
   const [reports, setReports] = useState<UnifiedReport[]>([]);
   const [loading, setLoading] = useState(true);
@@ -29,7 +42,7 @@ export default function ExportVault() {
   const [clientName, setClientName] = useState('');
   const [auditUrl, setAuditUrl] = useState('');
   const [isAuditing, setIsAuditing] = useState(false);
-  const [showSettings, setShowSettings] = useState(false); // 🔥 NEW: collapse branding
+  const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
     loadAllReports();
@@ -113,7 +126,7 @@ export default function ExportVault() {
   const filteredReports = filter === 'all' ? reports : reports.filter(r => r.type === filter);
 
   const handleDownload = async (report: UnifiedReport) => {
-    setIsDownloading(true); // 🔥 FIX: was never set true
+    setIsDownloading(true);
     if (report.type === 'chat') {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) { setIsDownloading(false); return; }
@@ -132,7 +145,6 @@ export default function ExportVault() {
 
   const getIcon = (type: string) => type === 'chat' ? '💬' : type === 'sim' ? '🧪' : type === 'spy' ? '🕵️' : type === 'review' ? '⭐' : '🌐';
 
-  // 🔥 FIX: render review complaint whether it's a string (old) or object (new)
   const renderComplaint = (h: any, i: number) => {
     const text = typeof h === 'string' ? h : h?.text || '';
     const category = typeof h === 'object' ? h?.category : null;
@@ -150,11 +162,11 @@ export default function ExportVault() {
 
   return (
     <div className="p-6 md:p-8 max-w-5xl mx-auto">
-      {/* 🔥 HEADER + COLLAPSIBLE BRANDING (decluttered top) */}
       <div className="mb-6 flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">📁 Export Vault</h1>
           <p className="text-slate-600 mt-1">Generate premium, white-labeled client audits.</p>
+          <p className="text-slate-400 text-xs mt-1">💡 Tip: in the print dialog, uncheck <strong>"Headers and footers"</strong> for a clean, fully-branded PDF.</p>
         </div>
         <button onClick={() => setShowSettings(!showSettings)} className="px-4 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition flex items-center gap-2">
           ⚙️ {showSettings ? 'Hide Branding' : 'Branding & New Audit'}
@@ -225,12 +237,10 @@ export default function ExportVault() {
         </div>
       )}
 
-      {/* 🔥 PRINT-ONLY PDF CONTAINER (id-based, no inline fixed) */}
       {exportingReport && (
         <div id="print-report" className="hidden print:block">
           <div style={{ maxWidth: '210mm', margin: '0 auto', padding: '10mm', fontFamily: 'sans-serif', color: 'black' }}>
 
-            {/* COVER PAGE */}
             <div style={{ minHeight: '240mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '48px', pageBreakAfter: 'always' }}>
               <div>
                 {agencyLogo && <img src={agencyLogo} alt="Agency Logo" style={{ height: '64px', marginBottom: '32px', objectFit: 'contain' }} />}
@@ -249,7 +259,6 @@ export default function ExportVault() {
               </div>
             </div>
 
-            {/* WEBSITE AUDIT */}
             {exportingReport.type === 'audit' && exportingReport.rawData?.audit_data && (
               <>
                 <div style={{ marginBottom: '48px', pageBreakInside: 'avoid' }}>
@@ -269,17 +278,33 @@ export default function ExportVault() {
                     ))}
                   </div>
                 </div>
+
                 <div style={{ marginBottom: '48px' }}>
                   <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>2. Detailed Analysis</h2>
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
-                    {Object.entries(exportingReport.rawData.audit_data.sections || {}).map(([key, val]: [string, any]) => (
-                      <div key={key} style={{ pageBreakInside: 'avoid' }}>
-                        <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>{key.replace(/_/g, ' ').toUpperCase()}</h3>
-                        <p style={{ fontSize: '14px', color: '#334155', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{val}</p>
-                      </div>
-                    ))}
-                  </div>
+                  {(() => {
+                    const all = Object.entries(exportingReport.rawData.audit_data.sections || {});
+                    const present = all.filter(([, v]: any) => !isMissing(v));
+                    const missingCount = all.length - present.length;
+                    return (
+                      <>
+                        {missingCount > 0 && (
+                          <p style={{ fontSize: '12px', color: '#64748B', marginBottom: '16px', fontStyle: 'italic' }}>
+                            Automated coverage: {present.length} of {all.length} checkpoints returned data. {missingCount} require manual review.
+                          </p>
+                        )}
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
+                          {present.map(([key, val]: any) => (
+                            <div key={key} style={{ pageBreakInside: 'avoid' }}>
+                              <h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>{SECTION_LABELS[key] || key.replace(/^\d+_/, '').replace(/_/g, ' ').toUpperCase()}</h3>
+                              <p style={{ fontSize: '14px', color: '#334155', lineHeight: 1.6, whiteSpace: 'pre-wrap' }}>{val}</p>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    );
+                  })()}
                 </div>
+
                 <div style={{ marginBottom: '48px' }}>
                   <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>3. Findings & Recommendations</h2>
                   <table style={{ width: '100%', fontSize: '12px', borderCollapse: 'collapse' }}>
@@ -298,6 +323,7 @@ export default function ExportVault() {
                     </tbody>
                   </table>
                 </div>
+
                 <div style={{ marginBottom: '48px' }}>
                   <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>4. Final Conclusion</h2>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
@@ -311,7 +337,6 @@ export default function ExportVault() {
               </>
             )}
 
-            {/* SPY */}
             {exportingReport.type === 'spy' && exportingReport.rawData?.analysis && (
               <div style={{ marginBottom: '48px' }}>
                 <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Competitor Intelligence: {exportingReport.title}</h2>
@@ -324,7 +349,6 @@ export default function ExportVault() {
               </div>
             )}
 
-            {/* REVIEW (🔥 FIXED object rendering) */}
             {exportingReport.type === 'review' && exportingReport.rawData?.review_analysis && (
               <div style={{ marginBottom: '48px' }}>
                 <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Customer Sentiment: {exportingReport.title}</h2>
@@ -339,7 +363,6 @@ export default function ExportVault() {
               </div>
             )}
 
-            {/* SIM (🔥 + disclaimer) */}
             {exportingReport.type === 'sim' && exportingReport.rawData && (
               <div style={{ marginBottom: '48px' }}>
                 <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Adversarial VC Report</h2>
@@ -354,7 +377,6 @@ export default function ExportVault() {
               </div>
             )}
 
-            {/* CHAT */}
             {exportingReport.type === 'chat' && (
               <div style={{ marginBottom: '48px' }}>
                 <h2 style={{ fontSize: '24px', fontWeight: 'bold', color: '#0F172A', marginBottom: '24px', borderBottom: '2px solid #E2E8F0', paddingBottom: '8px' }}>Strategic Consultation Transcript</h2>
