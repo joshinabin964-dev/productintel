@@ -158,6 +158,18 @@ export default function ExportVault() {
     );
   };
 
+  // 🔥 DEDUP: collapse identical findings (same category + same finding text) the LLM echoed.
+  // Keeps the FIRST occurrence. Fixes the duplicate rows you saw in the findings table.
+  const dedupeFindings = (arr: any[]) => {
+    const seen = new Set<string>();
+    return (arr || []).filter((f: any) => {
+      const key = `${(f?.category || '').toLowerCase().trim()}|${String(f?.finding || '').toLowerCase().trim()}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  };
+
   if (loading) return <div className="p-8 text-center text-slate-500">Loading vault...</div>;
 
   return (
@@ -241,7 +253,6 @@ export default function ExportVault() {
         <div id="print-report" className="hidden print:block">
           <div style={{ maxWidth: '210mm', margin: '0 auto', padding: '10mm', fontFamily: 'sans-serif', color: 'black' }}>
 
-            {/* 🔥 FIX: tightened cover page spacing (240mm → 200mm, marginBottom 48px → 0) */}
             <div style={{ minHeight: '200mm', display: 'flex', flexDirection: 'column', justifyContent: 'space-between', borderBottom: '4px solid #4F46E5', paddingBottom: '48px', marginBottom: '0', pageBreakAfter: 'always' }}>
               <div>
                 {agencyLogo && <img src={agencyLogo} alt="Agency Logo" style={{ height: '64px', marginBottom: '32px', objectFit: 'contain' }} />}
@@ -269,7 +280,6 @@ export default function ExportVault() {
                       <div key={key} style={{ background: '#F8FAFC', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                         <div style={{ fontSize: '10px', textTransform: 'uppercase', color: '#64748B', fontWeight: 'bold', marginBottom: '8px' }}>{key.replace('_', ' ')}</div>
                         <div style={{ display: 'flex', alignItems: 'flex-end', gap: '8px' }}>
-                          {/* 🔥 FIX: show "—" instead of blank when score is null/undefined */}
                           <span style={{ fontSize: '24px', fontWeight: '900', color: (val as number) > 75 ? '#059669' : (val as number) > 50 ? '#D97706' : '#DC2626' }}>{val !== null && val !== undefined ? val : '—'}</span>
                           <span style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '2px' }}>/100</span>
                         </div>
@@ -314,7 +324,8 @@ export default function ExportVault() {
                       <th style={{ padding: '8px', border: '1px solid #E2E8F0' }}>Category</th><th style={{ padding: '8px', border: '1px solid #E2E8F0' }}>Finding</th><th style={{ padding: '8px', border: '1px solid #E2E8F0' }}>Risk</th><th style={{ padding: '8px', border: '1px solid #E2E8F0' }}>Recommendation</th>
                     </tr></thead>
                     <tbody>
-                      {(exportingReport.rawData.audit_data.findings || []).map((f: any, i: number) => (
+                      {/* 🔥 DEDUP applied here */}
+                      {dedupeFindings(exportingReport.rawData.audit_data.findings).map((f: any, i: number) => (
                         <tr key={i} style={{ pageBreakInside: 'avoid' }}>
                           <td style={{ padding: '8px', border: '1px solid #E2E8F0', fontWeight: '500' }}>{f.category}</td>
                           <td style={{ padding: '8px', border: '1px solid #E2E8F0' }}>{f.finding}</td>
