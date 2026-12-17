@@ -48,7 +48,6 @@ export default function AIMarketStrategist() {
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
 
-  // 🔥 NEW: Live AI status indicator
   const [aiStatus, setAiStatus] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -144,7 +143,7 @@ export default function AIMarketStrategist() {
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  const handleExport = () => { if (messages.length === 0) return; setIsExporting(true); };
+  const handleExport = () => { if (messages.length === 0 && !simResult) return; setIsExporting(true); };
   const handlePrint = () => { window.print(); };
 
   const sendMessage = async (text?: string) => {
@@ -155,7 +154,7 @@ export default function AIMarketStrategist() {
     const userMsg: Message = { role: 'user', content: attachedFile ? `[Uploaded: ${attachedFile.name}]\n${msgText}` : msgText, metadata: { fileName: attachedFile?.name } };
     setMessages(prev => [...prev, userMsg]);
     setInput(''); setLoading(true); setAttachedFile(null);
-    setAiStatus(''); // 🔥 Clear any previous status
+    setAiStatus('');
     const streamingMsgId = `streaming-${Date.now()}`;
     setMessages(prev => [...prev, { id: streamingMsgId, role: 'assistant', content: '', metadata: {} }]);
     const { data: { user } } = await supabase.auth.getUser();
@@ -179,17 +178,16 @@ export default function AIMarketStrategist() {
             const dataStr = line.replace('data: ', '');
             try {
               const parsed = JSON.parse(dataStr);
-              // 🔥 Handle live status events from backend
               if (parsed.status && parsed.message) {
                 setAiStatus(parsed.message);
               }
               else if (parsed.token) { 
                 accumulatedContent += parsed.token; 
-                setAiStatus(''); // 🔥 Clear status once text starts flowing
+                setAiStatus('');
                 setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg)); 
               }
               else if (parsed.done) {
-                setAiStatus(''); // 🔥 Clear status when done
+                setAiStatus('');
                 setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent, metadata: { isLive: parsed.usedLiveScan, intent: parsed.intent } } : msg));
                 setSessionId(parsed.sessionId); if (!sessionId) loadSessions();
                 loadCredits();
@@ -427,7 +425,6 @@ export default function AIMarketStrategist() {
             </div>
             <div className="p-6 border-t border-slate-200 bg-white">
               <div className="max-w-4xl mx-auto relative bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition-shadow shadow-sm">
-                {/* 🔥 LIVE AI STATUS INDICATOR */}
                 {aiStatus && (
                   <div className="absolute -top-10 left-0 right-0 flex justify-center pointer-events-none">
                     <div className="bg-indigo-50 text-indigo-700 text-xs font-medium px-4 py-1.5 rounded-full border border-indigo-200 flex items-center gap-2 shadow-sm">
@@ -776,10 +773,46 @@ export default function AIMarketStrategist() {
                 </div>
               </div>
               <div className="mt-6">
-                <h2 className="text-3xl font-bold text-slate-900 mb-2">{sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session'}</h2>
-                <p className="text-sm text-slate-600">Comprehensive analysis covering market research, competitor intelligence, and strategic recommendations.</p>
+                <h2 className="text-3xl font-bold text-slate-900 mb-2">{simResult ? `Market Simulation: ${simResult.product_description || 'Untitled'}` : (sessions.find(s => s.id === sessionId)?.title || 'Intelligence Analysis Session')}</h2>
+                <p className="text-sm text-slate-600">{simResult ? 'Comprehensive 10-tribe synthetic customer simulation and validation analysis.' : 'Comprehensive analysis covering market research, competitor intelligence, and strategic recommendations.'}</p>
               </div>
             </div>
+
+            {simResult && (
+              <div className="mb-12 break-inside-avoid">
+                <h3 className="text-xl font-bold text-slate-900 mb-6 border-b border-slate-200 pb-2">📊 Simulation Results</h3>
+                <div className="grid grid-cols-4 gap-4 mb-8">
+                  <div className="p-4 bg-slate-50 rounded-lg text-center border border-slate-200">
+                    <div className="text-xs text-slate-500 uppercase font-bold">Validation</div>
+                    <div className="text-2xl font-black text-indigo-600">{simResult.validation_score}/100</div>
+                  </div>
+                  <div className="p-4 bg-slate-50 rounded-lg text-center border border-slate-200">
+                    <div className="text-xs text-slate-500 uppercase font-bold">Will Buy</div>
+                    <div className="text-2xl font-black text-emerald-600">{simResult.buy_percentage}%</div>
+                  </div>
+                  <div className="p-4 bg-slate-50 rounded-lg text-center border border-slate-200">
+                    <div className="text-xs text-slate-500 uppercase font-bold">Maybe</div>
+                    <div className="text-2xl font-black text-amber-500">{simResult.maybe_percentage}%</div>
+                  </div>
+                  <div className="p-4 bg-slate-50 rounded-lg text-center border border-slate-200">
+                    <div className="text-xs text-slate-500 uppercase font-bold">Will Pass</div>
+                    <div className="text-2xl font-black text-red-500">{simResult.pass_percentage}%</div>
+                  </div>
+                </div>
+                
+                <div className="mb-8">
+                  <h4 className="text-lg font-bold text-slate-800 mb-3">📝 Adversarial VC Report</h4>
+                  <div className="prose prose-slate max-w-none text-sm">
+                    <ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown>
+                  </div>
+                </div>
+                
+                <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg text-xs text-amber-800">
+                  <strong>⚠️ AI Simulation Notice:</strong> These results are generated by synthetic AI personas based on psychological modeling. They represent projected behavioral trends — not actual human market demand or financial guarantees.
+                </div>
+              </div>
+            )}
+
             <div className="space-y-8">
               {messages.map((msg, i) => (
                 <div key={i} className="break-inside-avoid">
@@ -804,6 +837,7 @@ export default function AIMarketStrategist() {
                 </div>
               ))}
             </div>
+
             <div className="mt-16 pt-6 border-t border-slate-200 text-center">
               <p className="text-xs text-slate-400">© {new Date().getFullYear()} ProductIntel. Confidential Business Intelligence.</p>
               <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>
@@ -816,9 +850,22 @@ export default function AIMarketStrategist() {
         @media print {
           body * { visibility: hidden; }
           #printable-report, #printable-report * { visibility: visible; }
-          #printable-report { position: absolute; left: 0; top: 0; width: 100%; margin: 0; padding: 20px; box-shadow: none; }
+          #printable-report { 
+            position: absolute; 
+            left: 0; 
+            top: 0; 
+            width: 100%; 
+            margin: 0; 
+            padding: 40px; 
+            box-shadow: none; 
+            background: white;
+          }
           .no-print { display: none !important; }
-          @page { size: A4; margin: 1.5cm; }
+          @page { 
+            size: A4; 
+            margin: 1cm; 
+          }
+          .recharts-wrapper { font-size: 10px; }
         }
       `}</style>
     </div>
