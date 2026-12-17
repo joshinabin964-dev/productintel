@@ -20,6 +20,11 @@ async function getPageSpeedData(url: string) {
 
 // 🔥 2. SCREENSHOT + VISION AI (Real UI/Visual Data)
 async function getVisionAudit(url: string) {
+  // 🔥 FIX: vision model is env-driven. If GROQ_VISION_MODEL is unset (your Groq tier has
+  // no vision model), SKIP cleanly — no bogus Groq call, no crash. Visual sections read
+  // "Not measured" honestly instead of 404ing into empty data.
+  const visionModel = process.env.GROQ_VISION_MODEL || '';
+  if (!visionModel) return '__VISION_SKIPPED__';
   try {
     const microlinkRes = await fetch(`https://api.microlink.io/?url=${encodeURIComponent(url)}&screenshot=true&embed=screenshot.url`);
     const microlinkData = await microlinkRes.json();
@@ -42,8 +47,8 @@ async function getVisionAudit(url: string) {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        // 🔥 FIX: 90b vision was removed by Groq. Switched to the live 11b vision model.
-        model: 'llama-3.2-11b-vision-preview',
+        // 🔥 FIX: model comes from YOUR env, never hardcoded to a model you may not have.
+        model: visionModel,
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt },
           { type: 'image_url', image_url: { url: imgUrl } }
@@ -200,9 +205,18 @@ export async function POST(request: NextRequest) {
     getTextAudit(url)
   ]);
 
+  // 🔥 FIX: track vision state — skipped is NOT a failure
+  const visionSkipped = visionRaw === '__VISION_SKIPPED__';
+  const visionFailed = !visionSkipped && (visionRaw === 'Screenshot failed.' || visionRaw === 'Vision audit failed.');
+  const textFailed = textRaw === 'Scrape failed.' || textRaw === 'Text audit failed.';
+
   // 2. Extract JSON from AI responses
-  const visionData = extractObject(visionRaw) || { visual_score: 50, layout: 'N/A', typography: 'N/A', color: 'N/A', hero: 'N/A', nav: 'N/A', mobile: 'N/A' };
-  const textData = extractObject(textRaw) || { content_score: 50, hierarchy: 'N/A', cta: 'N/A', value_prop: 'N/A', trust: 'N/A', footer: 'N/A' };
+  const visionData = (visionSkipped || visionFailed)
+    ? {}
+    : (extractObject(visionRaw) || { visual_score: 50, layout: 'N/A', typography: 'N/A', color: 'N/A', hero: 'N/A', nav: 'N/A', mobile: 'N/A' });
+  const textData = textFailed
+    ? {}
+    : (extractObject(textRaw) || { content_score: 50, hierarchy: 'N/A', cta: 'N/A', value_prop: 'N/A', trust: 'N/A', footer: 'N/A' });
 
   // 3. Extract real PageSpeed metrics
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
@@ -212,9 +226,9 @@ export async function POST(request: NextRequest) {
   const cls = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
   const inp = pageSpeed?.audits?.['interactive']?.displayValue || 'N/A';
 
-  // 🔥 FAIL-FAST: If all 3 sources failed, don't generate a fake report
-  if (!pageSpeed && visionRaw === 'Vision audit failed.' && textRaw === 'Text audit failed.') {
-    return NextResponse.json({ error: 'All audit sources failed. Check the URL and try again.' }, { status: 422 });
+  // 🔥 FAIL-FAST: only if BOTH technical AND content failed (vision skipped is normal)
+  if (!pageSpeed && textFailed) {
+    return NextResponse.json({ error: 'PageSpeed and text scrape both failed. Check the URL is public and try again.' }, { status: 422 });
   }
 
   // 🔥 TRUST SWEEP: Calculate scores deterministically (LLM cannot inflate)
@@ -224,14 +238,14 @@ export async function POST(request: NextRequest) {
   const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI.
   
   REAL DATA:
-  - Technical/SEO [[1]]: Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcp}, CLS: ${cls}, INP: ${inp}.
-  - Visual/UI [[2]]: ${JSON.stringify(visionData)}
-  - Content/Copy [[3]]: ${JSON.stringify(textData)}
+  - Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcp}, CLS: ${cls}, INP: ${inp}.` : 'NOT MEASURED (PageSpeed unavailable).'}
+  - Visual/UI [[2]]: ${visionSkipped ? 'NOT MEASURED (no vision model configured).' : (visionFailed ? 'NOT MEASURED (vision unavailable).' : JSON.stringify(visionData))}
+  - Content/Copy [[3]]: ${textFailed ? 'NOT MEASURED (text scrape failed).' : JSON.stringify(textData)}
 
   Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
   
   For each finding, state which data source it came from ([[1]], [[2]], or [[3]]).
-  NEVER invent metrics. If data is unavailable, say "Data unavailable."
+  NEVER invent metrics. If a source says NOT MEASURED, write "Not measured" for that section and move on.
 
   Output ONLY valid JSON matching this structure:
   {
@@ -256,6 +270,11 @@ export async function POST(request: NextRequest) {
 
   // 🔥 TRUST SWEEP: Add audit notice to the report
   finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated.";
+  finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
+
+  // 🔥 FIX (BLANK CARDS): force the deterministic scores, NOT the LLM's echo.
+  // The LLM was dropping security/responsive/typography keys → cards rendered "/100" blank.
+  finalReport.scores = scores;
 
   // 5. Deduct credits
   await supabaseAdmin.from('profiles').update({ credits: profile.credits - 5 }).eq('id', userId);
