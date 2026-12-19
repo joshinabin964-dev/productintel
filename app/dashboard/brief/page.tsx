@@ -52,6 +52,13 @@ export default function ConsultantBrief() {
     );
   }
 
+  // 🔥 FIX: convert literal "\n" (backslash-n) into real newlines, then split into paragraphs
+  const storyParagraphs = (brief.story || '')
+    .replace(/\\n/g, '\n')
+    .split(/\n+/)
+    .map((p: string) => p.trim())
+    .filter(Boolean);
+
   return (
     <div className="p-6 md:p-8 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-8">
@@ -69,9 +76,9 @@ export default function ConsultantBrief() {
         <h2 className="text-xl font-bold text-slate-900 mb-4 flex items-center gap-2">
           <span className="text-indigo-600">1.</span> The Story
         </h2>
-        <div className="prose prose-slate max-w-none">
-          {brief.story?.split('\n\n').map((p: string, i: number) => (
-            <p key={i} className="text-slate-700 leading-relaxed mb-4">{p}</p>
+        <div className="space-y-4">
+          {storyParagraphs.map((p: string, i: number) => (
+            <p key={i} className="text-slate-700 leading-relaxed">{p}</p>
           ))}
         </div>
       </div>
