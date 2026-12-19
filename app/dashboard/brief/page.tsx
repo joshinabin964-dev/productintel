@@ -66,9 +66,17 @@ export default function ConsultantBrief() {
           <h1 className="text-2xl font-bold text-slate-900">📋 Consultant Brief</h1>
           <p className="text-slate-600 mt-1">Your evidence-based growth strategy.</p>
         </div>
-        <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
-          {generating ? 'Regenerating...' : '🔄 Refresh'}
-        </button>
+        <div className="flex gap-3">
+          <button 
+            onClick={() => window.open('/dashboard/brief/print', '_blank')} 
+            className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition shadow-sm flex items-center gap-2"
+          >
+            📄 Download PDF
+          </button>
+          <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
+            {generating ? 'Regenerating...' : '🔄 Refresh'}
+          </button>
+        </div>
       </div>
 
       {/* THE STORY */}
