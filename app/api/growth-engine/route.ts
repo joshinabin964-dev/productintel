@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-const ENGINE_VERSION = 'v3-correlation';
+const ENGINE_VERSION = 'v4-oss';
 
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
@@ -23,61 +23,47 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 BULLETPROOF: Plain text + Regex. No JSON mode.
+// 🔥 FIXED MODELS: gpt-oss-20b (primary) + gpt-oss-120b (fallback). Llama retired on free tier.
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
-  // Use llama-3.1-8b-instant. It's faster and more reliable for simple tasks.
-  const model = 'llama-3.1-8b-instant';
-  
-  try {
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model,
-        messages: [{ role: 'user', content: prompt }],
-        temperature: 0.1,
-        max_tokens: 400,
-        // NO response_format. We parse text.
-      }),
-    });
-    const data = await res.json();
-    
-    if (data.error) {
-      console.error('Groq API Error:', data.error);
-      return null;
+  const models = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
+  for (const model of models) {
+    try {
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.2,
+          max_tokens: 500,
+        }),
+      });
+      const data = await res.json();
+      if (data.error) { console.error('Groq error', model, data.error); continue; }
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) continue;
+
+      const a = content.match(/ACTION:\s*(.+?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/is);
+      const b = content.match(/BEFORE:\s*(.+?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/is);
+      const c = content.match(/AFTER:\s*(.+?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/is);
+      const action = a?.[1]?.trim();
+      const before = b?.[1]?.trim();
+      const after = c?.[1]?.trim();
+
+      if (action || before || after) {
+        return {
+          action: action || 'Improve this area based on the evidence.',
+          before: before || 'Current state (see evidence)',
+          after: after || action || 'Apply the strategy above.',
+        };
+      }
+      return { action: content.trim(), before: 'Current state (see evidence)', after: content.trim() };
+    } catch (e) {
+      console.error('Groq fetch error', model, e);
+      continue;
     }
-    
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) return null;
-
-    // Parse the labeled format using Regex
-    const actionMatch = content.match(/ACTION:\s*(.+?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/i);
-    const beforeMatch = content.match(/BEFORE:\s*(.+?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/i);
-    const afterMatch = content.match(/AFTER:\s*(.+?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/i);
-
-    const action = actionMatch?.[1]?.trim();
-    const before = beforeMatch?.[1]?.trim();
-    const after = afterMatch?.[1]?.trim();
-
-    // If regex worked, return it. If not, use the whole response as the action.
-    if (action || before || after) {
-      return {
-        action: action || 'Improve this area based on the evidence.',
-        before: before || 'Current state (see evidence)',
-        after: after || action || 'Apply the strategy above.',
-      };
-    } else {
-      // Fallback: Use the raw text as the action
-      return {
-        action: content.trim(),
-        before: 'Current state (see evidence)',
-        after: content.trim(),
-      };
-    }
-  } catch (e) {
-    console.error('Groq fetch error:', e);
-    return null;
   }
+  return null;
 }
 
 export async function GET(request: NextRequest) {
