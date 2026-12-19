@@ -23,56 +23,61 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 BULLETPROOF: JSON mode + markdown stripping
+// 🔥 BULLETPROOF: Plain text + Regex. No JSON mode.
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
-  const models = ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile'];
-  for (const model of models) {
-    try {
-      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          model,
-          messages: [{ role: 'user', content: prompt }],
-          temperature: 0.1,
-          max_tokens: 400,
-          response_format: { type: 'json_object' }, // Force JSON
-        }),
-      });
-      const data = await res.json();
-      
-      // Check for API errors
-      if (data.error) {
-        console.error('Groq API Error:', data.error);
-        continue;
-      }
-      
-      const content = data?.choices?.[0]?.message?.content;
-      if (!content) continue;
-
-      // Strip markdown code blocks if present
-      const clean = content.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
-      
-      try {
-        const parsed = JSON.parse(clean);
-        // Validate structure
-        if (parsed.action || parsed.before || parsed.after) {
-          return {
-            action: parsed.action || 'Improve this area based on the evidence.',
-            before: parsed.before || 'Current state (see evidence)',
-            after: parsed.after || parsed.action || 'Apply the strategy above.',
-          };
-        }
-      } catch (e) {
-        console.error('JSON parse error:', e, 'Raw content:', content);
-        continue;
-      }
-    } catch (e) {
-      console.error(`Groq fetch error with ${model}:`, e);
-      continue;
+  // Use llama-3.1-8b-instant. It's faster and more reliable for simple tasks.
+  const model = 'llama-3.1-8b-instant';
+  
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model,
+        messages: [{ role: 'user', content: prompt }],
+        temperature: 0.1,
+        max_tokens: 400,
+        // NO response_format. We parse text.
+      }),
+    });
+    const data = await res.json();
+    
+    if (data.error) {
+      console.error('Groq API Error:', data.error);
+      return null;
     }
+    
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) return null;
+
+    // Parse the labeled format using Regex
+    const actionMatch = content.match(/ACTION:\s*(.+?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/i);
+    const beforeMatch = content.match(/BEFORE:\s*(.+?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/i);
+    const afterMatch = content.match(/AFTER:\s*(.+?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/i);
+
+    const action = actionMatch?.[1]?.trim();
+    const before = beforeMatch?.[1]?.trim();
+    const after = afterMatch?.[1]?.trim();
+
+    // If regex worked, return it. If not, use the whole response as the action.
+    if (action || before || after) {
+      return {
+        action: action || 'Improve this area based on the evidence.',
+        before: before || 'Current state (see evidence)',
+        after: after || action || 'Apply the strategy above.',
+      };
+    } else {
+      // Fallback: Use the raw text as the action
+      return {
+        action: content.trim(),
+        before: 'Current state (see evidence)',
+        after: content.trim(),
+      };
+    }
+  } catch (e) {
+    console.error('Groq fetch error:', e);
+    return null;
   }
-  return null;
 }
 
 export async function GET(request: NextRequest) {
@@ -147,15 +152,12 @@ Sources: ${item.sources.join(', ')}
 Rules:
 1. ACCURACY: Do NOT invent stats. Use only the evidence.
 2. BENCHMARK: ${competitorBenchmark}
-3. Fill "before" and "after" with SHORT concrete phrases (never empty). "before" = the current bad state implied by the evidence. "after" = the exact replacement text/label to paste.
-4. Output ONLY valid JSON. No markdown, no text outside JSON.
+3. Fill BEFORE and AFTER with SHORT concrete phrases (never empty). BEFORE = the current bad state implied by the evidence. AFTER = the exact replacement text/label to paste.
+4. Output EXACTLY in this format, no other text:
 
-JSON Structure:
-{
-  "action": "1 sentence strategy",
-  "before": "short phrase of current bad state",
-  "after": "the exact new text/label to use"
-}`;
+ACTION: [one sentence strategy]
+BEFORE: [short phrase of current bad state]
+AFTER: [the exact new text/label to use]`;
 
     const ai = await callGroq(prompt);
 
