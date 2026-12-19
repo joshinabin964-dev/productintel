@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '../../../lib/supabaseServer'; // Make sure this path matches your admin client
+import { supabaseAdmin } from '../../../lib/supabaseServer'; // Adjust path if your admin client is elsewhere
 
 // 🔥 THEME MAPPER: Maps raw findings to standard themes for correlation
 const THEME_KEYWORDS: Record<string, string[]> = {
@@ -27,11 +27,23 @@ async function callGroq(prompt: string) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 150 })
+      body: JSON.stringify({ 
+        model: 'llama-3.3-70b-versatile', 
+        messages: [{ role: 'user', content: prompt }], 
+        temperature: 0.1, // Strict accuracy
+        response_format: { type: "json_object" } // Forces JSON
+      })
     });
     const data = await res.json();
-    return data.choices?.[0]?.message?.content || '';
-  } catch (e) { return ''; }
+    const rawContent = data.choices?.[0]?.message?.content || '{}';
+    
+    // Safety net: Strip markdown backticks if the AI adds them
+    const cleanContent = rawContent.replace(/```json/g, '').replace(/```/g, '').trim();
+    return JSON.parse(cleanContent);
+  } catch (e) { 
+    console.error('Groq JSON parse error:', e);
+    return null; 
+  }
 }
 
 export async function GET(request: NextRequest) {
@@ -55,28 +67,24 @@ export async function POST(request: NextRequest) {
   // 2. Extract findings and map to themes
   const findings: { theme: string, source: string, quote: string, severity: number }[] = [];
 
-  // Audit Findings
   if (audit?.audit_data?.findings) {
     audit.audit_data.findings.forEach((f: any) => {
       findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 });
     });
   }
 
-  // Simulator Hostile Segments
   if (sim?.segment_results) {
     sim.segment_results.filter((s: any) => s.hostile).forEach((s: any) => {
       findings.push({ theme: findTheme(s.objection), source: 'Simulator', quote: `${s.tribe}: ${s.objection}`, severity: 3 });
     });
   }
 
-  // Spy Fatal Flaws
   if (spy?.analysis?.fatal_flaws) {
     spy.analysis.fatal_flaws.forEach((f: string) => {
       findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 });
     });
   }
 
-  // Review Complaints
   if (review?.review_analysis?.what_users_hate) {
     review.review_analysis.what_users_hate.forEach((h: any) => {
       const text = typeof h === 'string' ? h : h.text;
@@ -99,27 +107,44 @@ export async function POST(request: NextRequest) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 3); // Top 3
 
-  // 4. Generate Actions for Top 3
+  // 4. Generate Actions for Top 3 (Strict JSON Mode)
   const finalFixes = [];
   for (const item of rankedThemes) {
-    const prompt = `You are an expert consultant. The user has a problem with "${item.theme}". 
-    Evidence from their data: ${item.quotes.slice(0, 3).join('; ')}.
-    Sources confirming this: ${item.sources.join(', ')}.
-    Write ONE specific, actionable fix (1 sentence). Do not use jargon. Start with a verb.`;
+    const competitorBenchmark = item.sources.includes('Spy') 
+      ? "Use the competitor's winning strategy from the evidence as the benchmark." 
+      : "Focus on industry best practices.";
+
+    const prompt = `You are an elite conversion expert. 
+    Problem Theme: "${item.theme}"
+    Evidence: ${item.quotes.slice(0, 3).join('; ')}
+    Sources: ${item.sources.join(', ')}
     
-    const action = await callGroq(prompt);
+    Rules:
+    1. ACCURACY: DO NOT invent metrics or fake stats. Only use the provided evidence.
+    2. BENCHMARK: ${competitorBenchmark}
+    3. FORMAT: Output ONLY valid JSON. No markdown, no text outside JSON.
+    
+    JSON Structure:
+    {
+      "action": "1 sentence explaining the strategic fix",
+      "before": "The exact current bad text/element (or 'Current setup')",
+      "after": "The exact new text/code to copy-paste"
+    }`;
+    
+    const aiResponse = await callGroq(prompt);
+    
     finalFixes.push({
       theme: item.theme,
       title: `Fix your ${item.theme.toLowerCase()}`,
       sources: item.sources,
-      evidence: item.quotes.slice(0, 3), // Limit quotes to keep UI clean
-      action: action || `Improve ${item.theme} based on the evidence above.`
+      evidence: item.quotes.slice(0, 3),
+      action: aiResponse?.action || `Improve ${item.theme}.`,
+      before: aiResponse?.before || 'Current setup',
+      after: aiResponse?.after || 'Optimized version'
     });
   }
 
   const plan = { fixes: finalFixes, generated_at: new Date().toISOString() };
-  
-  // Save to DB
   await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan }, { onConflict: 'user_id' });
   
   return NextResponse.json(plan);
