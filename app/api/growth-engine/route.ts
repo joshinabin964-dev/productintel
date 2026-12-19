@@ -160,6 +160,12 @@ AFTER: [the exact new text/label to use]`;
   }
 
   const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString() };
-  await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan }, { onConflict: 'user_id' });
+  
+  // 🔥 FIX: upsert was silently failing (no unique constraint on user_id) → stale row on reload.
+  // delete+insert guarantees the DB always holds the latest plan.
+  await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
+  const { error: saveErr } = await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+  if (saveErr) console.error('growth_plans save failed:', saveErr.message);
+
   return NextResponse.json(plan);
 }
