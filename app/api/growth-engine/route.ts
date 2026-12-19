@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { scrapePage, searchWeb } from '../../../lib/enrich'; // 🔥 LIVE WEB layer
 
 const ENGINE_VERSION = 'v4-oss';
 
@@ -33,24 +34,18 @@ function looksLikeJunk(s: string): boolean {
   return false;
 }
 
-// 🔥 BULLETPROOF PARSER: Uses regex to extract and strip keywords automatically
+// 🔥 BULLETPROOF PARSER: regex strips the keywords, never leaks "ACTION:" into the box
 function parseFixResponse(content: string) {
   const result = { action: '', before: '', after: '' };
-  
-  // Match content after the keyword, stopping at the next keyword or end of string
   const actionMatch = content.match(/ACTION:\s*([\s\S]*?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/i);
   const beforeMatch = content.match(/BEFORE:\s*([\s\S]*?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/i);
   const afterMatch = content.match(/AFTER:\s*([\s\S]*?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/i);
-
   if (actionMatch) result.action = actionMatch[1].trim();
   if (beforeMatch) result.before = beforeMatch[1].trim();
   if (afterMatch) result.after = afterMatch[1].trim();
-
-  // Fallback: If regex failed, use raw content but strip leading keyword
   if (!result.action && !result.before && !result.after) {
     result.action = content.replace(/^(ACTION|BEFORE|AFTER):\s*/i, '').trim();
   }
-  
   return result;
 }
 
@@ -65,14 +60,13 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.2,
-          max_tokens: 1000, // 🔥 Bumped from 500 to prevent cutoff
+          max_tokens: 1000, // 🔥 room so text never cuts off
         }),
       });
       const data = await res.json();
       if (data.error) { console.error('Groq error', model, data.error); continue; }
       const content = data?.choices?.[0]?.message?.content;
       if (!content) continue;
-
       return parseFixResponse(content);
     } catch (e) {
       console.error('Groq fetch error', model, e);
@@ -93,6 +87,7 @@ export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  // Saved findings = used ONLY to RANK which themes matter (cheap). Not used to write the copy.
   const { data: audit } = await supabaseAdmin.from('website_audits').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
   const { data: sim } = await supabaseAdmin.from('simulations').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
@@ -101,6 +96,22 @@ export async function POST(request: NextRequest) {
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
   const productUrl = onboarding?.product_url || '';
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
+
+  // 🔥 LIVE WEB: re-scrape the user's CURRENT page + live search for real brand facts.
+  // This is the ground truth for the copy, NOT the (possibly stale) saved audit.
+  let liveSiteText = '';
+  let liveWebFacts = '';
+  let liveOk = false;
+  if (productUrl) {
+    const [scraped, web] = await Promise.all([
+      scrapePage(productUrl).catch(() => ''),
+      searchWeb(`${brand} official site pricing features reviews`, 4).catch(() => ''),
+    ]);
+    liveSiteText = (scraped || '').substring(0, 2200);
+    liveWebFacts = (web || '').substring(0, 1500);
+    liveOk = liveSiteText.length > 80 || liveWebFacts.length > 80;
+    console.log('growth-engine live fetch:', { liveOk, siteLen: liveSiteText.length, webLen: liveWebFacts.length });
+  }
 
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
 
@@ -146,23 +157,38 @@ export async function POST(request: NextRequest) {
 
   const finalFixes = [];
   for (const item of rankedThemes) {
-    const prompt = `You are a conversion expert fixing a website for ${brand}.
-Problem: ${item.theme}
-Evidence: ${item.quotes[0]}
+    // 🔥 Prompt: live snapshot is ground truth; audit quotes may be stale; NEVER invent facts.
+    const liveBlock = liveOk
+      ? `LIVE SITE SNAPSHOT (current ground truth for the page):\n${liveSiteText || '(homepage scrape empty)'}\n\nLIVE WEB FACTS (real-time public info):\n${liveWebFacts || '(no live web facts found)'}`
+      : `LIVE DATA UNAVAILABLE (site blocked or no public info found). Rely ONLY on the prior audit evidence below, and use bracketed slots for anything you cannot confirm.`;
+
+    const prompt = `You are a conversion expert writing fixes for ${brand}.
+Problem theme: ${item.theme}
+Prior audit evidence (may be stale — use only to understand the problem, not to invent facts): ${item.quotes[0]}
+
+${liveBlock}
 
 Output EXACTLY this format:
-ACTION: [One sentence strategy]
-BEFORE: [Current bad state]
-AFTER: [Exact new copy to paste - specific to ${brand}, no HTML tags, no placeholders]`;
+ACTION: [one sentence strategy]
+BEFORE: [the current bad state, described from the LIVE snapshot if available, else from evidence]
+AFTER: [the exact text block the client pastes onto their page]
+
+HARD RULES for AFTER (non-negotiable):
+1. NEVER invent a client name, metric, percentage, publication, award, certification, or customer quote. If it is not in the LIVE data above, it does not exist.
+2. For any fact the client must supply, write a bracketed slot: [ADD YOUR REAL CLIENT LOGOS], [INSERT A REAL METRIC], [REAL CUSTOMER NAME + QUOTE], [LIST YOUR ACTUAL CERTIFICATIONS].
+3. AFTER may be a paste-ready template with bracketed slots — that is correct and expected.
+4. No HTML tags, no {{tokens}}, no fake specifics.
+
+Example GOOD after: "Trusted by [ADD YOUR REAL CLIENT LOGOS]. '[INSERT A REAL CUSTOMER QUOTE]' — [REAL CUSTOMER NAME]. [LIST YOUR ACTUAL CERTIFICATIONS OR PRESS]."
+Example BAD after (fabricated): "Trusted by Acme Corp, sales grew 30%, featured in TechCrunch."`;
 
     const ai = await callGroq(prompt);
 
-    const safeAfter = (ai && ai.after && !looksLikeJunk(ai.after)) 
-      ? ai.after 
-      : (ai?.action || `Improve ${item.theme} based on evidence.`);
-      
-    const safeBefore = (ai && ai.before && !looksLikeJunk(ai.before)) 
-      ? ai.before 
+    const safeAfter = (ai && ai.after && !looksLikeJunk(ai.after))
+      ? ai.after
+      : (ai?.action || `Improve ${item.theme} based on the live evidence.`);
+    const safeBefore = (ai && ai.before && !looksLikeJunk(ai.before))
+      ? ai.before
       : (item.quotes[0] || 'Current state needs improvement.');
 
     finalFixes.push({
@@ -174,10 +200,11 @@ AFTER: [Exact new copy to paste - specific to ${brand}, no HTML tags, no placeho
       action: ai?.action || `Improve ${item.theme} using the evidence above.`,
       before: safeBefore,
       after: safeAfter,
+      data_source: liveOk ? 'live-web' : 'audit-fallback', // 🔥 transparency flag
     });
   }
 
-  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString() };
+  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: liveOk };
 
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
   const { error: saveErr } = await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
