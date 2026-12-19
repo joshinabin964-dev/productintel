@@ -31,7 +31,6 @@ export default function BriefPrint() {
 
   return (
     <>
-      {/* 🔥 KILL BROWSER PRINT HEADERS/FOOTERS + FORCE A4 + KEEP BG COLORS */}
       <style>{`
         @page {
           size: A4;
@@ -49,7 +48,6 @@ export default function BriefPrint() {
       `}</style>
 
       <div className="bg-gray-100 min-h-screen py-10 print:bg-white print:p-0 print:m-0">
-        {/* Print Button (Hidden when printing) */}
         <div className="max-w-[210mm] mx-auto mb-6 flex justify-between items-center print:hidden">
           <button onClick={() => window.history.back()} className="text-slate-600 hover:text-slate-900">← Back to Brief</button>
           <button onClick={() => window.print()} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-lg">
@@ -57,7 +55,6 @@ export default function BriefPrint() {
           </button>
         </div>
 
-        {/* A4 Paper Container */}
         <div className="max-w-[210mm] mx-auto bg-white shadow-2xl print:shadow-none print:max-w-none">
           
           {/* PAGE 1: COVER */}
@@ -120,7 +117,7 @@ export default function BriefPrint() {
                   <div className="grid grid-cols-2 gap-4 mb-4">
                     <div className="bg-red-50 p-4 rounded border border-red-100 print:bg-red-50 print:border-red-100">
                       <div className="text-xs font-bold text-red-700 uppercase mb-1">❌ Current State</div>
-                      <p className="text-sm text-red-900 line-through opacity-80">{fix.before}</p>
+                      <p className="text-sm text-red-900">{fix.before}</p>
                     </div>
                     <div className="bg-emerald-50 p-4 rounded border border-emerald-100 print:bg-emerald-50 print:border-emerald-100">
                       <div className="text-xs font-bold text-emerald-700 uppercase mb-1">✅ The Fix</div>

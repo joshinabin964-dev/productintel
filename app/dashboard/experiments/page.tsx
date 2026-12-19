@@ -112,7 +112,7 @@ export default function GrowthEngine() {
                 <div className="text-xs font-bold text-red-700 mb-1 uppercase flex items-center gap-1">
                   <span>❌</span> Current (Bad)
                 </div>
-                <p className="text-sm font-medium text-red-900 line-through opacity-70">{fix.before}</p>
+                <p className="text-sm font-medium text-red-900">{fix.before}</p>
               </div>
               <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
                 <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
