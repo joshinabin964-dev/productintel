@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-const ENGINE_VERSION = 'v3-correlation'; // 🔎 deploy marker
+const ENGINE_VERSION = 'v3-correlation';
 
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
@@ -23,37 +23,44 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-async function fetchGroq(model: string, prompt: string, jsonMode: boolean) {
-  try {
-    const body: any = { model, messages: [{ role: 'user', content: prompt }], temperature: 0.1, max_tokens: 400 };
-    if (jsonMode) body.response_format = { type: 'json_object' };
-    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-      method: 'POST',
-      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(body),
-    });
-    return await res.json();
-  } catch (e) {
-    console.error('Groq fetch error:', e);
-    return null;
-  }
-}
-
-// Robust: tries JSON mode, retries without it, parses manually, never returns silent filler
-async function callGroq(prompt: string): Promise<any> {
+// 🔥 BULLETPROOF: Ask for plain text with labels, parse with regex. No JSON mode needed.
+async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
   const models = ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile'];
   for (const model of models) {
-    let data = await fetchGroq(model, prompt, true);
-    if (data?.error) data = await fetchGroq(model, prompt, false);
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) continue;
-    const clean = content.replace(/```json/g, '').replace(/```/g, '').trim();
     try {
-      const parsed = JSON.parse(clean);
-      if (parsed.action || parsed.before || parsed.after) return parsed;
-      return { action: clean };
-    } catch {
-      return { action: clean };
+      const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+        method: 'POST',
+        headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          model,
+          messages: [{ role: 'user', content: prompt }],
+          temperature: 0.1,
+          max_tokens: 400,
+        }),
+      });
+      const data = await res.json();
+      const content = data?.choices?.[0]?.message?.content;
+      if (!content) continue;
+
+      // Parse the labeled format
+      const actionMatch = content.match(/ACTION:\s*(.+?)(?=\nBEFORE:|\nAFTER:|$)/i);
+      const beforeMatch = content.match(/BEFORE:\s*(.+?)(?=\nACTION:|\nAFTER:|$)/i);
+      const afterMatch = content.match(/AFTER:\s*(.+?)(?=\nACTION:|\nBEFORE:|$)/i);
+
+      const action = actionMatch?.[1]?.trim();
+      const before = beforeMatch?.[1]?.trim();
+      const after = afterMatch?.[1]?.trim();
+
+      if (action || before || after) {
+        return {
+          action: action || 'Improve this area based on the evidence.',
+          before: before || 'Current state (see evidence)',
+          after: after || action || 'Apply the strategy above.',
+        };
+      }
+    } catch (e) {
+      console.error(`Groq error with ${model}:`, e);
+      continue;
     }
   }
   return null;
@@ -108,7 +115,7 @@ export async function POST(request: NextRequest) {
   });
 
   const rankedThemes = Object.entries(themeScores)
-    .filter(([theme]) => theme !== 'General') // kills "Fix your general"
+    .filter(([theme]) => theme !== 'General')
     .map(([theme, data]) => ({ theme, score: data.sources.size * 10 + data.maxSeverity, sources: Array.from(data.sources), quotes: data.quotes }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
@@ -123,6 +130,7 @@ export async function POST(request: NextRequest) {
       ? "Use the competitor's winning strategy from the evidence as the benchmark."
       : "Focus on industry best practices.";
 
+    // 🔥 PLAIN TEXT PROMPT: No JSON mode, just labeled lines
     const prompt = `You are an elite conversion expert.
 Problem Theme: "${item.theme}"
 Evidence: ${item.quotes.slice(0, 3).join(' | ')}
@@ -131,15 +139,12 @@ Sources: ${item.sources.join(', ')}
 Rules:
 1. ACCURACY: Do NOT invent stats. Use only the evidence.
 2. BENCHMARK: ${competitorBenchmark}
-3. Fill "before" and "after" with SHORT concrete phrases (never empty). "before" = the current bad state implied by the evidence. "after" = the exact replacement text/label to paste.
-4. Output ONLY valid JSON.
+3. Fill BEFORE and AFTER with SHORT concrete phrases (never empty). BEFORE = the current bad state implied by the evidence. AFTER = the exact replacement text/label to paste.
+4. Output EXACTLY in this format, no other text:
 
-JSON:
-{
-  "action": "1 sentence strategy",
-  "before": "short phrase of current bad state",
-  "after": "the exact new text/label to use"
-}`;
+ACTION: [one sentence strategy]
+BEFORE: [short phrase of current bad state]
+AFTER: [the exact new text/label to use]`;
 
     const ai = await callGroq(prompt);
 
