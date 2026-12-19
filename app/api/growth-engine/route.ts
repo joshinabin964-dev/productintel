@@ -33,7 +33,23 @@ function looksLikeJunk(s: string): boolean {
   return false;
 }
 
-// 🔥 TIGHTENED PARSER: More forgiving regex to catch AFTER even if model formats differently
+// 🔥 BULLETPROOF PARSER: Splits by keywords instead of fragile regex
+function parseFixResponse(content: string) {
+  const result = { action: '', before: '', after: '' };
+  // Split by ACTION:, BEFORE:, AFTER: (case insensitive)
+  const parts = content.split(/(?:ACTION|BEFORE|AFTER):/i);
+  
+  if (parts.length >= 4) {
+    result.action = parts[1].trim();
+    result.before = parts[2].trim();
+    result.after = parts[3].trim();
+  } else {
+    // Fallback if format is weird: just use the whole text as action
+    result.action = content.trim();
+  }
+  return result;
+}
+
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
   const models = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
   for (const model of models) {
@@ -45,7 +61,7 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.2,
-          max_tokens: 600,
+          max_tokens: 500,
         }),
       });
       const data = await res.json();
@@ -53,34 +69,7 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
       const content = data?.choices?.[0]?.message?.content;
       if (!content) continue;
 
-      // 🔥 More flexible regex: handles "AFTER:" or "AFTER:" with optional space/newline
-      const a = content.match(/ACTION:\s*(.+?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/is);
-      const b = content.match(/BEFORE:\s*(.+?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/is);
-      const c = content.match(/AFTER:\s*(.+?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/is);
-      
-      // 🔥 Fallback: if regex missed, try to extract from the raw content
-      let action = a?.[1]?.trim();
-      let before = b?.[1]?.trim();
-      let after = c?.[1]?.trim();
-
-      // If we got nothing from regex, try a simpler parse
-      if (!action && !before && !after) {
-        const lines = content.split('\n').map(l => l.trim()).filter(Boolean);
-        if (lines.length >= 3) {
-          action = lines[0].replace(/^ACTION:\s*/i, '');
-          before = lines[1].replace(/^BEFORE:\s*/i, '');
-          after = lines[2].replace(/^AFTER:\s*/i, '');
-        }
-      }
-
-      if (action || before || after) {
-        return {
-          action: action || 'Improve this area based on the evidence.',
-          before: before || 'Current state (see evidence)',
-          after: after || action || 'Apply the strategy above.',
-        };
-      }
-      return { action: content.trim(), before: 'Current state (see evidence)', after: content.trim() };
+      return parseFixResponse(content);
     } catch (e) {
       console.error('Groq fetch error', model, e);
       continue;
@@ -153,39 +142,26 @@ export async function POST(request: NextRequest) {
 
   const finalFixes = [];
   for (const item of rankedThemes) {
-    const competitorBenchmark = item.sources.includes('Spy')
-      ? "Use the competitor's winning strategy from the evidence as the benchmark."
-      : "Focus on industry best practices.";
+    // 🔥 SIMPLIFIED PROMPT: Less noise, higher compliance
+    const prompt = `You are a conversion expert fixing a website for ${brand}.
+Problem: ${item.theme}
+Evidence: ${item.quotes[0]}
 
-    const prompt = `You are an elite conversion copywriter writing fixes for a REAL website.
-PRODUCT: ${brand}${productUrl ? ` (${productUrl})` : ''}
-Problem Theme: "${item.theme}"
-Evidence: ${item.quotes.slice(0, 3).join(' | ')}
-Sources: ${item.sources.join(', ')}
-
-Rules:
-1. ACCURACY: Do NOT invent stats. Use only the evidence.
-2. BENCHMARK: ${competitorBenchmark}
-3. AFTER must be the EXACT human-readable text a client would paste onto their page — a real headline, a real button label, a real trust sentence. It must be specific to ${brand}.
-4. FORBIDDEN in AFTER: HTML tags (no <h1>, no <a>), template tokens (no "Page Title", "Your Brand", "{{ }}", "Lorem"), or a bare generic word like "Get Started" with no value. If the theme is SEO/H1, write the actual headline sentence, NOT the tag.
-5. BEFORE = short plain-English phrase of the current bad state (no tags).
-6. Output EXACTLY this format, no other text:
-
-ACTION: [one sentence strategy]
-BEFORE: [short plain-English phrase of current bad state]
-AFTER: [the exact real copy to paste, specific to ${brand}]
-
-Example of a BAD after: "<h1>Page Title</h1>" or "Get Started"
-Example of a GOOD after: "Find vetted local pros in under 60 seconds — no spam, no fees."`;
+Output EXACTLY this format:
+ACTION: [One sentence strategy]
+BEFORE: [Current bad state]
+AFTER: [Exact new copy to paste - specific to ${brand}, no HTML tags, no placeholders]`;
 
     const ai = await callGroq(prompt);
 
-    const safeAfter = ai && !looksLikeJunk(ai.after)
-      ? ai.after
-      : (ai?.action || `Apply the strategy above for ${item.theme}.`);
-    const safeBefore = ai && !looksLikeJunk(ai.before)
-      ? ai.before
-      : (item.quotes[0] || 'Current state (see evidence)');
+    // 🔥 SAFE FALLBACKS: If AI fails, use strategy or evidence. Never use generic text.
+    const safeAfter = (ai && ai.after && !looksLikeJunk(ai.after)) 
+      ? ai.after 
+      : (ai?.action || `Improve ${item.theme} based on evidence.`);
+      
+    const safeBefore = (ai && ai.before && !looksLikeJunk(ai.before)) 
+      ? ai.before 
+      : (item.quotes[0] || 'Current state needs improvement.');
 
     finalFixes.push({
       theme: item.theme,
