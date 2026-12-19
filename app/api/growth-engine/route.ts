@@ -33,20 +33,24 @@ function looksLikeJunk(s: string): boolean {
   return false;
 }
 
-// 🔥 BULLETPROOF PARSER: Splits by keywords instead of fragile regex
+// 🔥 BULLETPROOF PARSER: Uses regex to extract and strip keywords automatically
 function parseFixResponse(content: string) {
   const result = { action: '', before: '', after: '' };
-  // Split by ACTION:, BEFORE:, AFTER: (case insensitive)
-  const parts = content.split(/(?:ACTION|BEFORE|AFTER):/i);
   
-  if (parts.length >= 4) {
-    result.action = parts[1].trim();
-    result.before = parts[2].trim();
-    result.after = parts[3].trim();
-  } else {
-    // Fallback if format is weird: just use the whole text as action
-    result.action = content.trim();
+  // Match content after the keyword, stopping at the next keyword or end of string
+  const actionMatch = content.match(/ACTION:\s*([\s\S]*?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/i);
+  const beforeMatch = content.match(/BEFORE:\s*([\s\S]*?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/i);
+  const afterMatch = content.match(/AFTER:\s*([\s\S]*?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/i);
+
+  if (actionMatch) result.action = actionMatch[1].trim();
+  if (beforeMatch) result.before = beforeMatch[1].trim();
+  if (afterMatch) result.after = afterMatch[1].trim();
+
+  // Fallback: If regex failed, use raw content but strip leading keyword
+  if (!result.action && !result.before && !result.after) {
+    result.action = content.replace(/^(ACTION|BEFORE|AFTER):\s*/i, '').trim();
   }
+  
   return result;
 }
 
@@ -61,7 +65,7 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.2,
-          max_tokens: 500,
+          max_tokens: 1000, // 🔥 Bumped from 500 to prevent cutoff
         }),
       });
       const data = await res.json();
@@ -142,7 +146,6 @@ export async function POST(request: NextRequest) {
 
   const finalFixes = [];
   for (const item of rankedThemes) {
-    // 🔥 SIMPLIFIED PROMPT: Less noise, higher compliance
     const prompt = `You are a conversion expert fixing a website for ${brand}.
 Problem: ${item.theme}
 Evidence: ${item.quotes[0]}
@@ -154,7 +157,6 @@ AFTER: [Exact new copy to paste - specific to ${brand}, no HTML tags, no placeho
 
     const ai = await callGroq(prompt);
 
-    // 🔥 SAFE FALLBACKS: If AI fails, use strategy or evidence. Never use generic text.
     const safeAfter = (ai && ai.after && !looksLikeJunk(ai.after)) 
       ? ai.after 
       : (ai?.action || `Improve ${item.theme} based on evidence.`);
