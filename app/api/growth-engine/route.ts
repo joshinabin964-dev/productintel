@@ -1,20 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { supabaseAdmin } from '../../../lib/supabaseServer'; // Make sure this path matches your admin client
 
 // 🔥 THEME MAPPER: Maps raw findings to standard themes for correlation
 const THEME_KEYWORDS: Record<string, string[]> = {
-  'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action'],
-  'Trust': ['trust', 'badge', 'testimonial', 'review', 'security', 'certification', 'logo'],
-  'Speed': ['speed', 'load', 'performance', 'lcp', 'slow', 'optimize', 'image size'],
-  'Pricing': ['price', 'cost', 'expensive', 'plan', 'subscription', 'fee'],
-  'Mobile': ['mobile', 'responsive', 'phone', 'tablet', 'viewport'],
-  'Checkout': ['checkout', 'cart', 'payment', 'buy', 'purchase', 'form'],
-  'SEO': ['seo', 'meta', 'title', 'description', 'h1', 'heading', 'keyword'],
-  'Content': ['content', 'copy', 'text', 'read', 'blog', 'article']
+  'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
+  'Trust': ['trust', 'badge', 'testimonial', 'review', 'security', 'certification', 'logo', 'guarantee'],
+  'Speed': ['speed', 'load', 'performance', 'lcp', 'slow', 'optimize', 'image size', 'render'],
+  'Pricing': ['price', 'cost', 'expensive', 'plan', 'subscription', 'fee', 'billing'],
+  'Mobile': ['mobile', 'responsive', 'phone', 'tablet', 'viewport', 'tap target'],
+  'Checkout': ['checkout', 'cart', 'payment', 'buy', 'purchase', 'form', 'shipping'],
+  'SEO': ['seo', 'meta', 'title', 'description', 'h1', 'heading', 'keyword', 'alt text'],
+  'Content': ['content', 'copy', 'text', 'read', 'blog', 'article', 'typo']
 };
 
-function findTheme(text: string): string | null {
-  if (!text) return null;
+function findTheme(text: string): string {
+  if (!text) return 'General';
   const lower = text.toLowerCase();
   for (const [theme, keywords] of Object.entries(THEME_KEYWORDS)) {
     if (keywords.some(k => lower.includes(k))) return theme;
@@ -27,7 +27,7 @@ async function callGroq(prompt: string) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 500 })
+      body: JSON.stringify({ model: 'llama-3.3-70b-versatile', messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 150 })
     });
     const data = await res.json();
     return data.choices?.[0]?.message?.content || '';
@@ -37,6 +37,7 @@ async function callGroq(prompt: string) {
 export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  
   const { data } = await supabaseAdmin.from('growth_plans').select('plan_data').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
   return NextResponse.json(data?.plan_data || null);
 }
@@ -55,25 +56,33 @@ export async function POST(request: NextRequest) {
   const findings: { theme: string, source: string, quote: string, severity: number }[] = [];
 
   // Audit Findings
-  audit?.audit_data?.findings?.forEach((f: any) => {
-    findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 });
-  });
+  if (audit?.audit_data?.findings) {
+    audit.audit_data.findings.forEach((f: any) => {
+      findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 });
+    });
+  }
 
   // Simulator Hostile Segments
-  sim?.segment_results?.filter((s: any) => s.hostile).forEach((s: any) => {
-    findings.push({ theme: findTheme(s.objection), source: 'Simulator', quote: `${s.tribe}: ${s.objection}`, severity: 3 });
-  });
+  if (sim?.segment_results) {
+    sim.segment_results.filter((s: any) => s.hostile).forEach((s: any) => {
+      findings.push({ theme: findTheme(s.objection), source: 'Simulator', quote: `${s.tribe}: ${s.objection}`, severity: 3 });
+    });
+  }
 
   // Spy Fatal Flaws
-  spy?.analysis?.fatal_flaws?.forEach((f: string) => {
-    findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 });
-  });
+  if (spy?.analysis?.fatal_flaws) {
+    spy.analysis.fatal_flaws.forEach((f: string) => {
+      findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 });
+    });
+  }
 
   // Review Complaints
-  review?.review_analysis?.what_users_hate?.forEach((h: any) => {
-    const text = typeof h === 'string' ? h : h.text;
-    findings.push({ theme: findTheme(text), source: 'Reviews', quote: text, severity: 2 });
-  });
+  if (review?.review_analysis?.what_users_hate) {
+    review.review_analysis.what_users_hate.forEach((h: any) => {
+      const text = typeof h === 'string' ? h : h.text;
+      findings.push({ theme: findTheme(text), source: 'Reviews', quote: text, severity: 2 });
+    });
+  }
 
   // 3. Correlate: Count sources per theme
   const themeScores: Record<string, { count: number, sources: Set<string>, quotes: string[], maxSeverity: number }> = {};
@@ -90,11 +99,11 @@ export async function POST(request: NextRequest) {
     .sort((a, b) => b.score - a.score)
     .slice(0, 3); // Top 3
 
-  // 4. Generate Actions for Top 3 (using AI only for the final output)
+  // 4. Generate Actions for Top 3
   const finalFixes = [];
   for (const item of rankedThemes) {
     const prompt = `You are an expert consultant. The user has a problem with "${item.theme}". 
-    Evidence from their data: ${item.quotes.join('; ')}.
+    Evidence from their data: ${item.quotes.slice(0, 3).join('; ')}.
     Sources confirming this: ${item.sources.join(', ')}.
     Write ONE specific, actionable fix (1 sentence). Do not use jargon. Start with a verb.`;
     
@@ -103,12 +112,15 @@ export async function POST(request: NextRequest) {
       theme: item.theme,
       title: `Fix your ${item.theme.toLowerCase()}`,
       sources: item.sources,
-      evidence: item.quotes,
+      evidence: item.quotes.slice(0, 3), // Limit quotes to keep UI clean
       action: action || `Improve ${item.theme} based on the evidence above.`
     });
   }
 
   const plan = { fixes: finalFixes, generated_at: new Date().toISOString() };
-  await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan });
+  
+  // Save to DB
+  await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan }, { onConflict: 'user_id' });
+  
   return NextResponse.json(plan);
 }

@@ -72,7 +72,7 @@ export default function GrowthEngine() {
                 <div className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-1">Fix #{i + 1}: {fix.theme}</div>
                 <h3 className="text-xl font-bold text-slate-900">{fix.title}</h3>
               </div>
-              <div className="flex gap-1">
+              <div className="flex gap-1 flex-wrap">
                 {fix.sources.map((source: string) => (
                   <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">
                     {source}
