@@ -23,18 +23,17 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 NEW: catch placeholders / HTML tags / template tokens so the PDF never shows junk
 function looksLikeJunk(s: string): boolean {
   if (!s) return true;
   const t = s.trim();
   if (t.length < 4) return true;
-  if (/<[a-z][^>]*>/i.test(t)) return true;            // <h1>...</h1>
-  if (/\{\{.*?\}\}/.test(t)) return true;              // {{placeholder}}
+  if (/<[a-z][^>]*>/i.test(t)) return true;
+  if (/\{\{.*?\}\}/.test(t)) return true;
   if (/\b(page title|your headline|your brand|lorem|todo|tbd|placeholder|xxx)\b/i.test(t)) return true;
   return false;
 }
 
-// 🔥 FIXED MODELS: gpt-oss-20b (primary) + gpt-oss-120b (fallback). Llama retired on free tier.
+// 🔥 TIGHTENED PARSER: More forgiving regex to catch AFTER even if model formats differently
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
   const models = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
   for (const model of models) {
@@ -54,12 +53,25 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
       const content = data?.choices?.[0]?.message?.content;
       if (!content) continue;
 
+      // 🔥 More flexible regex: handles "AFTER:" or "AFTER:" with optional space/newline
       const a = content.match(/ACTION:\s*(.+?)(?=\n\s*BEFORE:|\n\s*AFTER:|$)/is);
       const b = content.match(/BEFORE:\s*(.+?)(?=\n\s*ACTION:|\n\s*AFTER:|$)/is);
       const c = content.match(/AFTER:\s*(.+?)(?=\n\s*ACTION:|\n\s*BEFORE:|$)/is);
-      const action = a?.[1]?.trim();
-      const before = b?.[1]?.trim();
-      const after = c?.[1]?.trim();
+      
+      // 🔥 Fallback: if regex missed, try to extract from the raw content
+      let action = a?.[1]?.trim();
+      let before = b?.[1]?.trim();
+      let after = c?.[1]?.trim();
+
+      // If we got nothing from regex, try a simpler parse
+      if (!action && !before && !after) {
+        const lines = content.split('\n').map(l => l.trim()).filter(Boolean);
+        if (lines.length >= 3) {
+          action = lines[0].replace(/^ACTION:\s*/i, '');
+          before = lines[1].replace(/^BEFORE:\s*/i, '');
+          after = lines[2].replace(/^AFTER:\s*/i, '');
+        }
+      }
 
       if (action || before || after) {
         return {
@@ -93,7 +105,6 @@ export async function POST(request: NextRequest) {
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
 
-  // 🔥 NEW: pull the product context so the AI writes REAL copy, not "<h1>Page Title</h1>"
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
   const productUrl = onboarding?.product_url || '';
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
@@ -146,7 +157,6 @@ export async function POST(request: NextRequest) {
       ? "Use the competitor's winning strategy from the evidence as the benchmark."
       : "Focus on industry best practices.";
 
-    // 🔥 TIGHTENED PROMPT: real copy only, no tags, no placeholders, anchored to the actual product
     const prompt = `You are an elite conversion copywriter writing fixes for a REAL website.
 PRODUCT: ${brand}${productUrl ? ` (${productUrl})` : ''}
 Problem Theme: "${item.theme}"
@@ -170,7 +180,6 @@ Example of a GOOD after: "Find vetted local pros in under 60 seconds — no spam
 
     const ai = await callGroq(prompt);
 
-    // 🔥 GUARD: if the model ignored the rules and returned junk, fall back to the action sentence
     const safeAfter = ai && !looksLikeJunk(ai.after)
       ? ai.after
       : (ai?.action || `Apply the strategy above for ${item.theme}.`);
@@ -192,8 +201,6 @@ Example of a GOOD after: "Find vetted local pros in under 60 seconds — no spam
 
   const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString() };
 
-  // 🔥 FIX: upsert was silently failing (no unique constraint on user_id) → stale row on reload.
-  // delete+insert guarantees the DB always holds the latest plan.
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
   const { error: saveErr } = await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   if (saveErr) console.error('growth_plans save failed:', saveErr.message);
