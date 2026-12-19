@@ -11,8 +11,8 @@ export default function LandingPage() {
             <span className="font-bold text-lg tracking-tight text-slate-900">ProductIntel</span>
           </div>
           <div className="flex items-center gap-4">
-            <Link href="/auth" className="text-sm font-medium text-slate-600 hover:text-slate-900 transition">Sign In</Link>
-            <Link href="/auth" className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
+            <Link href="/auth/signin" className="text-sm font-medium text-slate-600 hover:text-slate-900 transition">Sign In</Link>
+            <Link href="/auth/signup" className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold rounded-lg transition shadow-sm">
               Get Started Free
             </Link>
           </div>
@@ -36,7 +36,7 @@ export default function LandingPage() {
             Most tools hand you hundreds of disconnected metrics. ProductIntel hands you <span className="text-slate-900 font-medium">3 proven fixes</span>, grounded in live data from the real site. No hallucinations. No fluff. Just the exact report you hand to a client.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
-            <Link href="/auth" className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition shadow-lg shadow-indigo-200">
+            <Link href="/auth/signup" className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition shadow-lg shadow-indigo-200">
               Start Free Audit →
             </Link>
             <a href="#features" className="px-8 py-4 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 font-semibold rounded-xl transition">
@@ -103,7 +103,7 @@ export default function LandingPage() {
           <p className="text-xl text-slate-600 leading-relaxed mb-12">
             Every fix is grounded in a <span className="text-slate-900 font-medium">live scrape</span> of the actual page. Unknown facts stay as <span className="text-indigo-600 font-mono bg-indigo-50 px-2 py-1 rounded border border-indigo-100">[BRACKETED]</span> slots instead of invented numbers. No fake growth. No fake certifications. Just what's really on the site.
           </p>
-          <Link href="/auth" className="inline-block px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">
+          <Link href="/auth/signup" className="inline-block px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">
             Try it free — no credit card
           </Link>
         </div>
