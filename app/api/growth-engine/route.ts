@@ -23,7 +23,7 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 BULLETPROOF: Ask for plain text with labels, parse with regex. No JSON mode needed.
+// 🔥 BULLETPROOF: JSON mode + markdown stripping
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
   const models = ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile'];
   for (const model of models) {
@@ -36,30 +36,39 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.1,
           max_tokens: 400,
+          response_format: { type: 'json_object' }, // Force JSON
         }),
       });
       const data = await res.json();
+      
+      // Check for API errors
+      if (data.error) {
+        console.error('Groq API Error:', data.error);
+        continue;
+      }
+      
       const content = data?.choices?.[0]?.message?.content;
       if (!content) continue;
 
-      // Parse the labeled format
-      const actionMatch = content.match(/ACTION:\s*(.+?)(?=\nBEFORE:|\nAFTER:|$)/i);
-      const beforeMatch = content.match(/BEFORE:\s*(.+?)(?=\nACTION:|\nAFTER:|$)/i);
-      const afterMatch = content.match(/AFTER:\s*(.+?)(?=\nACTION:|\nBEFORE:|$)/i);
-
-      const action = actionMatch?.[1]?.trim();
-      const before = beforeMatch?.[1]?.trim();
-      const after = afterMatch?.[1]?.trim();
-
-      if (action || before || after) {
-        return {
-          action: action || 'Improve this area based on the evidence.',
-          before: before || 'Current state (see evidence)',
-          after: after || action || 'Apply the strategy above.',
-        };
+      // Strip markdown code blocks if present
+      const clean = content.replace(/```json\s*/g, '').replace(/```\s*/g, '').trim();
+      
+      try {
+        const parsed = JSON.parse(clean);
+        // Validate structure
+        if (parsed.action || parsed.before || parsed.after) {
+          return {
+            action: parsed.action || 'Improve this area based on the evidence.',
+            before: parsed.before || 'Current state (see evidence)',
+            after: parsed.after || parsed.action || 'Apply the strategy above.',
+          };
+        }
+      } catch (e) {
+        console.error('JSON parse error:', e, 'Raw content:', content);
+        continue;
       }
     } catch (e) {
-      console.error(`Groq error with ${model}:`, e);
+      console.error(`Groq fetch error with ${model}:`, e);
       continue;
     }
   }
@@ -130,7 +139,6 @@ export async function POST(request: NextRequest) {
       ? "Use the competitor's winning strategy from the evidence as the benchmark."
       : "Focus on industry best practices.";
 
-    // 🔥 PLAIN TEXT PROMPT: No JSON mode, just labeled lines
     const prompt = `You are an elite conversion expert.
 Problem Theme: "${item.theme}"
 Evidence: ${item.quotes.slice(0, 3).join(' | ')}
@@ -139,12 +147,15 @@ Sources: ${item.sources.join(', ')}
 Rules:
 1. ACCURACY: Do NOT invent stats. Use only the evidence.
 2. BENCHMARK: ${competitorBenchmark}
-3. Fill BEFORE and AFTER with SHORT concrete phrases (never empty). BEFORE = the current bad state implied by the evidence. AFTER = the exact replacement text/label to paste.
-4. Output EXACTLY in this format, no other text:
+3. Fill "before" and "after" with SHORT concrete phrases (never empty). "before" = the current bad state implied by the evidence. "after" = the exact replacement text/label to paste.
+4. Output ONLY valid JSON. No markdown, no text outside JSON.
 
-ACTION: [one sentence strategy]
-BEFORE: [short phrase of current bad state]
-AFTER: [the exact new text/label to use]`;
+JSON Structure:
+{
+  "action": "1 sentence strategy",
+  "before": "short phrase of current bad state",
+  "after": "the exact new text/label to use"
+}`;
 
     const ai = await callGroq(prompt);
 
