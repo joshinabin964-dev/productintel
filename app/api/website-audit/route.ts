@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { scrapePage } from '../../../lib/enrich'; // 🔥 NEW: accuracy layer (Jina → Firecrawl → Raw)
 
 // 🔥 COST SAFETY: 24-hour cache TTL
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
@@ -7,7 +8,6 @@ const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 // 🔥 1. GOOGLE PAGESPEED API (Real Technical/SEO Data)
 async function getPageSpeedData(url: string) {
   try {
-    // 🔥 FIX: Match your Vercel env var name (PAGESPEED_API_KEY, not GOOGLE_PAGESPEED_API_KEY)
     const apiKey = process.env.PAGESPEED_API_KEY || '';
     const res = await fetch(
       `https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=accessibility&category=best-practices&category=seo${apiKey ? `&key=${apiKey}` : ''}`
@@ -20,9 +20,6 @@ async function getPageSpeedData(url: string) {
 
 // 🔥 2. SCREENSHOT + VISION AI (Real UI/Visual Data)
 async function getVisionAudit(url: string) {
-  // 🔥 FIX: vision model is env-driven. If GROQ_VISION_MODEL is unset (your Groq tier has
-  // no vision model), SKIP cleanly — no bogus Groq call, no crash. Visual sections read
-  // "Not measured" honestly instead of 404ing into empty data.
   const visionModel = process.env.GROQ_VISION_MODEL || '';
   if (!visionModel) return '__VISION_SKIPPED__';
   try {
@@ -47,7 +44,6 @@ async function getVisionAudit(url: string) {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        // 🔥 FIX: model comes from YOUR env, never hardcoded to a model you may not have.
         model: visionModel,
         messages: [{ role: 'user', content: [
           { type: 'text', text: prompt },
@@ -61,12 +57,12 @@ async function getVisionAudit(url: string) {
   } catch (e) { return 'Vision audit failed.'; }
 }
 
-// 🔥 3. JINA SCRAPE + TEXT AI (Real Content/Copy Data)
+// 🔥 3. SCRAPE + TEXT AI (Real Content/Copy Data) — NOW USES ENRICH CHAIN
 async function getTextAudit(url: string) {
   try {
-    const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } });
-    if (!res.ok) return "Scrape failed.";
-    const text = await res.text();
+    // 🔥 REPLACED: raw Jina fetch → scrapePage (Jina → Firecrawl → Raw fallback)
+    const text = await scrapePage(url);
+    if (!text || text.trim().length < 100) return "Scrape failed.";
     const cleanText = text.substring(0, 4000);
 
     const prompt = `Analyze this website text content. 
@@ -273,7 +269,6 @@ export async function POST(request: NextRequest) {
   finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
 
   // 🔥 FIX (BLANK CARDS): force the deterministic scores, NOT the LLM's echo.
-  // The LLM was dropping security/responsive/typography keys → cards rendered "/100" blank.
   finalReport.scores = scores;
 
   // 5. Deduct credits
