@@ -6,7 +6,6 @@ export default function BriefPrint() {
   const [brief, setBrief] = useState<any>(null);
   const [fixes, setFixes] = useState<any>(null);
   const [loading, setLoading] = useState(true);
-  // 🔥 NEW: pull the freelancer's white-label from the SAME agency_settings table
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
 
@@ -15,7 +14,6 @@ export default function BriefPrint() {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
 
-      // 🔥 Load agency branding (identical source to Export Vault)
       const { data: settings } = await supabase.from('agency_settings').select('*').eq('user_id', user.id).single();
       if (settings?.agency_name) setAgencyName(settings.agency_name);
       if (settings?.agency_logo) setAgencyLogo(settings.agency_logo);
@@ -60,13 +58,11 @@ export default function BriefPrint() {
         </div>
 
         <div className="max-w-[210mm] mx-auto bg-white shadow-2xl print:shadow-none print:max-w-none">
-
+          
           {/* PAGE 1: COVER */}
           <div className="h-[297mm] p-12 flex flex-col justify-between border-b-4 border-indigo-600 print:border-b-4 print:border-indigo-600">
             <div>
-              {agencyLogo && (
-                <img src={agencyLogo} alt="Agency Logo" className="h-16 mb-8 object-contain" />
-              )}
+              {agencyLogo && <img src={agencyLogo} alt="Agency Logo" className="h-16 mb-8 object-contain" />}
               <div className="text-xs font-bold text-indigo-600 tracking-[0.2em] uppercase mb-4">Confidential Strategy Report</div>
               <h1 className="text-5xl font-extrabold text-slate-900 leading-tight mb-6">
                 Strategic Growth &<br />Conversion Audit
@@ -93,6 +89,7 @@ export default function BriefPrint() {
                 p.trim() && <p key={i}>{p}</p>
               ))}
             </div>
+            
             <div className="mt-16 bg-slate-50 p-8 rounded-xl border border-slate-200">
               <h3 className="text-sm font-bold text-indigo-600 uppercase tracking-wider mb-4">The Proof (Data Sources)</h3>
               <ul className="space-y-3">
@@ -119,6 +116,7 @@ export default function BriefPrint() {
                       ))}
                     </div>
                   </div>
+                  
                   <div className="grid grid-cols-2 gap-4 mb-4">
                     <div className="bg-red-50 p-4 rounded border border-red-100 print:bg-red-50 print:border-red-100">
                       <div className="text-xs font-bold text-red-700 uppercase mb-1">❌ Current State</div>
@@ -129,6 +127,14 @@ export default function BriefPrint() {
                       <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
                     </div>
                   </div>
+                  
+                  {/* 🔥 NEW: Bracket Disclaimer for PDF */}
+                  {fix.after.includes('[') && (
+                    <p className="text-[10px] text-amber-600 mt-2 font-medium print:text-amber-700">
+                      ⚠️ Replace any [BRACKETED] text with your real data before publishing.
+                    </p>
+                  )}
+
                   <p className="text-sm text-slate-600"><strong>Strategy:</strong> {fix.action}</p>
                 </div>
               ))}
@@ -157,6 +163,7 @@ export default function BriefPrint() {
                 </div>
               ))}
             </div>
+            
             <div className="mt-20 pt-8 border-t border-slate-200 text-center">
               <p className="text-xs text-slate-400">Prepared by {brandLabel}. Confidential.</p>
             </div>

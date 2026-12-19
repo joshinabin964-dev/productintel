@@ -121,6 +121,13 @@ export default function GrowthEngine() {
                 <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
               </div>
             </div>
+            
+            {/* 🔥 NEW: Bracket Disclaimer */}
+            {fix.after.includes('[') && (
+              <p className="text-[10px] text-amber-600 mt-3 flex items-center gap-1 font-medium">
+                ⚠️ Replace any [BRACKETED] text with your real data before publishing.
+              </p>
+            )}
 
             <div className="mt-4 pt-4 border-t border-slate-100">
               <p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p>
