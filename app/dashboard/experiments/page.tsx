@@ -62,9 +62,14 @@ export default function GrowthEngine() {
           <h1 className="text-2xl font-bold text-slate-900">🎯 Next 3 Fixes</h1>
           <p className="text-slate-600 mt-1">Ranked by evidence strength — more modules agreeing = higher confidence.</p>
         </div>
-        <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
-          {generating ? 'Re-analyzing...' : '🔄 Refresh'}
-        </button>
+        <div className="flex items-center gap-3">
+          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
+            {strategy.engine_version || 'engine: OLD (stale deploy)'}
+          </span>
+          <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
+            {generating ? 'Re-analyzing...' : '🔄 Refresh'}
+          </button>
+        </div>
       </div>
 
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
@@ -86,7 +91,7 @@ export default function GrowthEngine() {
                   ))}
                 </div>
                 <span className="text-[10px] text-slate-400 font-medium">
-                  {fix.confidence} source{fix.confidence > 1 ? 's' : ''} agree
+                  {fix.confidence ?? '?'} source{fix.confidence > 1 ? 's' : ''} agree
                 </span>
               </div>
             </div>

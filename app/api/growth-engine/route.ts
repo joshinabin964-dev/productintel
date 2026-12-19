@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
+const ENGINE_VERSION = 'v3-correlation'; // 🔎 deploy marker
+
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
   'Trust': ['trust', 'badge', 'testimonial', 'review', 'security', 'certification', 'logo', 'guarantee'],
@@ -21,39 +23,9 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 ROBUST Groq call: tries JSON mode, falls back to plain text, never returns silent filler
-async function callGroq(prompt: string): Promise<any> {
-  const models = ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile'];
-  for (const model of models) {
-    // Attempt 1: with response_format
-    let data = await fetchGroq(model, prompt, true);
-    if (data?.error) {
-      // Attempt 2: without response_format (the json_object rejection is the real bug)
-      data = await fetchGroq(model, prompt, false);
-    }
-    const content = data?.choices?.[0]?.message?.content;
-    if (!content) continue;
-    const clean = content.replace(/```json/g, '').replace(/```/g, '').trim();
-    try {
-      const parsed = JSON.parse(clean);
-      // Only accept if it actually has our keys; otherwise treat raw text as action
-      if (parsed.action || parsed.before || parsed.after) return parsed;
-      return { action: clean };
-    } catch {
-      return { action: clean }; // raw sentence beats a generic fallback
-    }
-  }
-  return null;
-}
-
 async function fetchGroq(model: string, prompt: string, jsonMode: boolean) {
   try {
-    const body: any = {
-      model,
-      messages: [{ role: 'user', content: prompt }],
-      temperature: 0.1,
-      max_tokens: 400,
-    };
+    const body: any = { model, messages: [{ role: 'user', content: prompt }], temperature: 0.1, max_tokens: 400 };
     if (jsonMode) body.response_format = { type: 'json_object' };
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -65,6 +37,26 @@ async function fetchGroq(model: string, prompt: string, jsonMode: boolean) {
     console.error('Groq fetch error:', e);
     return null;
   }
+}
+
+// Robust: tries JSON mode, retries without it, parses manually, never returns silent filler
+async function callGroq(prompt: string): Promise<any> {
+  const models = ['llama-3.3-70b-versatile', 'llama-3.1-70b-versatile'];
+  for (const model of models) {
+    let data = await fetchGroq(model, prompt, true);
+    if (data?.error) data = await fetchGroq(model, prompt, false);
+    const content = data?.choices?.[0]?.message?.content;
+    if (!content) continue;
+    const clean = content.replace(/```json/g, '').replace(/```/g, '').trim();
+    try {
+      const parsed = JSON.parse(clean);
+      if (parsed.action || parsed.before || parsed.after) return parsed;
+      return { action: clean };
+    } catch {
+      return { action: clean };
+    }
+  }
+  return null;
 }
 
 export async function GET(request: NextRequest) {
@@ -116,7 +108,7 @@ export async function POST(request: NextRequest) {
   });
 
   const rankedThemes = Object.entries(themeScores)
-    .filter(([theme]) => theme !== 'General')
+    .filter(([theme]) => theme !== 'General') // kills "Fix your general"
     .map(([theme, data]) => ({ theme, score: data.sources.size * 10 + data.maxSeverity, sources: Array.from(data.sources), quotes: data.quotes }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 3);
@@ -155,7 +147,7 @@ JSON:
       theme: item.theme,
       title: `Fix your ${item.theme.toLowerCase()}`,
       sources: item.sources,
-      confidence: item.sources.length, // honest signal
+      confidence: item.sources.length,
       evidence: item.quotes.slice(0, 3),
       action: ai?.action || `Improve ${item.theme} using the evidence above.`,
       before: ai?.before || item.quotes[0] || 'Current state (see evidence)',
@@ -163,7 +155,7 @@ JSON:
     });
   }
 
-  const plan = { fixes: finalFixes, generated_at: new Date().toISOString() };
+  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString() };
   await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan }, { onConflict: 'user_id' });
   return NextResponse.json(plan);
 }
