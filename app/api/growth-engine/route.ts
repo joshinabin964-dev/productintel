@@ -27,30 +27,36 @@ async function callGroq(prompt: string) {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ 
-        model: 'llama-3.3-70b-versatile', 
-        messages: [{ role: 'user', content: prompt }], 
+      body: JSON.stringify({
+        model: 'llama-3.3-70b-versatile',
+        messages: [{ role: 'user', content: prompt }],
         temperature: 0.1, // Strict accuracy
         response_format: { type: "json_object" } // Forces JSON
       })
     });
     const data = await res.json();
     const rawContent = data.choices?.[0]?.message?.content || '{}';
-    
-    // Safety net: Strip markdown backticks if the AI adds them
+
+    // Safety net: strip markdown backticks if the AI adds them
     const cleanContent = rawContent.replace(/```json/g, '').replace(/```/g, '').trim();
     return JSON.parse(cleanContent);
-  } catch (e) { 
+  } catch (e) {
     console.error('Groq JSON parse error:', e);
-    return null; 
+    return null;
   }
 }
 
 export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  
-  const { data } = await supabaseAdmin.from('growth_plans').select('plan_data').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
+
+  const { data } = await supabaseAdmin
+    .from('growth_plans')
+    .select('plan_data')
+    .eq('user_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(1)
+    .single();
   return NextResponse.json(data?.plan_data || null);
 }
 
@@ -65,7 +71,7 @@ export async function POST(request: NextRequest) {
   const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
 
   // 2. Extract findings and map to themes
-  const findings: { theme: string, source: string, quote: string, severity: number }[] = [];
+  const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
 
   if (audit?.audit_data?.findings) {
     audit.audit_data.findings.forEach((f: any) => {
@@ -93,59 +99,68 @@ export async function POST(request: NextRequest) {
   }
 
   // 3. Correlate: Count sources per theme
-  const themeScores: Record<string, { count: number, sources: Set<string>, quotes: string[], maxSeverity: number }> = {};
+  const themeScores: Record<string, { sources: Set<string>; quotes: string[]; maxSeverity: number }> = {};
   findings.forEach(f => {
-    if (!themeScores[f.theme]) themeScores[f.theme] = { count: 0, sources: new Set(), quotes: [], maxSeverity: 0 };
+    if (!themeScores[f.theme]) themeScores[f.theme] = { sources: new Set(), quotes: [], maxSeverity: 0 };
     themeScores[f.theme].sources.add(f.source);
     themeScores[f.theme].quotes.push(f.quote);
     if (f.severity > themeScores[f.theme].maxSeverity) themeScores[f.theme].maxSeverity = f.severity;
   });
 
-  // Calculate final score: (Unique Sources * 10) + Max Severity
+  // FIX #2: drop the "General" bucket so we never render "Fix your general"
   const rankedThemes = Object.entries(themeScores)
-    .map(([theme, data]) => ({ theme, score: (data.sources.size * 10) + data.maxSeverity, sources: Array.from(data.sources), quotes: data.quotes }))
+    .filter(([theme]) => theme !== 'General')
+    .map(([theme, data]) => ({
+      theme,
+      score: data.sources.size * 10 + data.maxSeverity,
+      sources: Array.from(data.sources),
+      quotes: data.quotes,
+    }))
     .sort((a, b) => b.score - a.score)
     .slice(0, 3); // Top 3
 
   // 4. Generate Actions for Top 3 (Strict JSON Mode)
   const finalFixes = [];
   for (const item of rankedThemes) {
-    const competitorBenchmark = item.sources.includes('Spy') 
-      ? "Use the competitor's winning strategy from the evidence as the benchmark." 
+    const competitorBenchmark = item.sources.includes('Spy')
+      ? "Use the competitor's winning strategy from the evidence as the benchmark."
       : "Focus on industry best practices.";
 
-    const prompt = `You are an elite conversion expert. 
-    Problem Theme: "${item.theme}"
-    Evidence: ${item.quotes.slice(0, 3).join('; ')}
-    Sources: ${item.sources.join(', ')}
-    
-    Rules:
-    1. ACCURACY: DO NOT invent metrics or fake stats. Only use the provided evidence.
-    2. BENCHMARK: ${competitorBenchmark}
-    3. FORMAT: Output ONLY valid JSON. No markdown, no text outside JSON.
-    
-    JSON Structure:
-    {
-      "action": "1 sentence explaining the strategic fix",
-      "before": "The exact current bad text/element (or 'Current setup')",
-      "after": "The exact new text/code to copy-paste"
-    }`;
-    
+    // FIX #1: force the model to DERIVE short before/after phrases (never empty)
+    const prompt = `You are an elite conversion expert.
+Problem Theme: "${item.theme}"
+Evidence: ${item.quotes.slice(0, 3).join('; ')}
+Sources: ${item.sources.join(', ')}
+
+Rules:
+1. ACCURACY: Do NOT invent stats. Use only the evidence.
+2. BENCHMARK: ${competitorBenchmark}
+3. You MUST fill "before" and "after" with SHORT phrases (never empty). "before" = the current bad state implied by the evidence. "after" = the exact replacement text/label to paste.
+4. Output ONLY valid JSON.
+
+JSON:
+{
+  "action": "1 sentence strategy",
+  "before": "short phrase of current bad state",
+  "after": "the exact new text/label to use"
+}`;
+
     const aiResponse = await callGroq(prompt);
-    
+
+    // FIX #3: useful fallbacks so a box is NEVER blank
     finalFixes.push({
       theme: item.theme,
       title: `Fix your ${item.theme.toLowerCase()}`,
       sources: item.sources,
       evidence: item.quotes.slice(0, 3),
-      action: aiResponse?.action || `Improve ${item.theme}.`,
-      before: aiResponse?.before || 'Current setup',
-      after: aiResponse?.after || 'Optimized version'
+      action: aiResponse?.action || `Improve ${item.theme} based on the evidence above.`,
+      before: aiResponse?.before || item.quotes[0] || 'Current state (see evidence above)',
+      after: aiResponse?.after || aiResponse?.action || 'Apply the strategy below',
     });
   }
 
   const plan = { fixes: finalFixes, generated_at: new Date().toISOString() };
   await supabaseAdmin.from('growth_plans').upsert({ user_id: userId, plan_data: plan }, { onConflict: 'user_id' });
-  
+
   return NextResponse.json(plan);
 }

@@ -28,14 +28,14 @@ export default function GrowthEngine() {
       body: JSON.stringify({})
     });
     const data = await res.json();
-    if (res.ok) { setStrategy(data); } 
+    if (res.ok) { setStrategy(data); }
     else { alert(data.error || 'Generation failed. Run an Audit or Spy first.'); }
     setGenerating(false);
   };
 
   if (loading) return <div className="p-8 text-center text-slate-500">Loading...</div>;
 
-  if (!strategy) {
+  if (!strategy || !strategy.fixes || strategy.fixes.length === 0) {
     return (
       <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
@@ -65,14 +65,14 @@ export default function GrowthEngine() {
       </div>
 
       <div className="space-y-6">
-        {strategy.fixes?.map((fix: any, i: number) => (
+        {strategy.fixes.map((fix: any, i: number) => (
           <div key={i} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
             <div className="flex items-start justify-between mb-4">
               <div>
                 <div className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-1">Fix #{i + 1}: {fix.theme}</div>
                 <h3 className="text-xl font-bold text-slate-900">{fix.title}</h3>
               </div>
-              <div className="flex gap-1 flex-wrap">
+              <div className="flex gap-1 flex-wrap justify-end">
                 {fix.sources.map((source: string) => (
                   <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">
                     {source}
@@ -108,9 +108,9 @@ export default function GrowthEngine() {
                 <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
               </div>
             </div>
-            
+
             <div className="mt-4 pt-4 border-t border-slate-100">
-               <p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p>
+              <p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p>
             </div>
           </div>
         ))}
