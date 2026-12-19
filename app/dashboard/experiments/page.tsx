@@ -6,6 +6,7 @@ export default function GrowthEngine() {
   const [strategy, setStrategy] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
   useEffect(() => { loadStrategy(); }, []);
 
@@ -21,6 +22,7 @@ export default function GrowthEngine() {
 
   const handleGenerate = async () => {
     setGenerating(true);
+    setError(null);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const res = await fetch('/api/growth-engine', {
@@ -29,7 +31,7 @@ export default function GrowthEngine() {
     });
     const data = await res.json();
     if (res.ok) { setStrategy(data); }
-    else { alert(data.error || 'Generation failed. Run an Audit or Spy first.'); }
+    else { setError(data.error || 'Generation failed. Run an Audit or Spy first.'); }
     setGenerating(false);
   };
 
@@ -42,8 +44,9 @@ export default function GrowthEngine() {
           <div className="text-6xl mb-4">🎯</div>
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Next 3 Fixes</h1>
           <p className="text-slate-600 max-w-lg mx-auto mb-8">
-            We cross-reference your Audit, Simulator, Spy, and Reviews to find the 3 problems confirmed by multiple sources.
+            We cross-reference your Audit, Simulator, Spy, and Reviews, then rank the problems by how many sources agree.
           </p>
+          {error && <p className="text-red-600 text-sm mb-6">{error}</p>}
           <button onClick={handleGenerate} disabled={generating} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center gap-2 mx-auto">
             {generating ? 'Analyzing Data...' : '🔍 Find My Top 3 Fixes'}
           </button>
@@ -57,12 +60,14 @@ export default function GrowthEngine() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">🎯 Next 3 Fixes</h1>
-          <p className="text-slate-600 mt-1">Problems confirmed by multiple data sources.</p>
+          <p className="text-slate-600 mt-1">Ranked by evidence strength — more modules agreeing = higher confidence.</p>
         </div>
         <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
           {generating ? 'Re-analyzing...' : '🔄 Refresh'}
         </button>
       </div>
+
+      {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
 
       <div className="space-y-6">
         {strategy.fixes.map((fix: any, i: number) => (
@@ -72,12 +77,17 @@ export default function GrowthEngine() {
                 <div className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-1">Fix #{i + 1}: {fix.theme}</div>
                 <h3 className="text-xl font-bold text-slate-900">{fix.title}</h3>
               </div>
-              <div className="flex gap-1 flex-wrap justify-end">
-                {fix.sources.map((source: string) => (
-                  <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">
-                    {source}
-                  </span>
-                ))}
+              <div className="flex flex-col items-end gap-1">
+                <div className="flex gap-1 flex-wrap justify-end">
+                  {fix.sources.map((source: string) => (
+                    <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">
+                      {source}
+                    </span>
+                  ))}
+                </div>
+                <span className="text-[10px] text-slate-400 font-medium">
+                  {fix.confidence} source{fix.confidence > 1 ? 's' : ''} agree
+                </span>
               </div>
             </div>
 
@@ -92,7 +102,6 @@ export default function GrowthEngine() {
               </ul>
             </div>
 
-            {/* The Action: Before vs After */}
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-red-50 rounded-lg p-4 border border-red-100">
                 <div className="text-xs font-bold text-red-700 mb-1 uppercase flex items-center gap-1">
@@ -100,7 +109,6 @@ export default function GrowthEngine() {
                 </div>
                 <p className="text-sm font-medium text-red-900 line-through opacity-70">{fix.before}</p>
               </div>
-
               <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
                 <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
                   <span>✅</span> The Fix (Copy This)
