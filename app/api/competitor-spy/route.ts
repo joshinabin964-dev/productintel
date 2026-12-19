@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { scrapePage, searchWeb } from '../../../lib/enrich'; // 🔥 NEW: accuracy layer
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
@@ -28,23 +29,20 @@ function looksBlocked(text: string): boolean {
   return blockPhrases.some(p => head.includes(p));
 }
 
+// 🔥 UPDATED: Now uses the enriched scraper (Jina → Firecrawl → Raw fallback chain)
 async function scrapeUrl(url: string) {
   try {
-    const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } });
-    if (!res.ok) return null;
-    const text = await res.text();
-    if (looksBlocked(text)) return null;
+    const text = await scrapePage(url); // Jina first, Firecrawl if JS-heavy, raw last
+    if (!text || looksBlocked(text)) return null;
     return text.substring(0, 2500);
   } catch (e) { return null; }
 }
 
+// 🔥 UPDATED: Now uses Tavily for live internet search (prevents AI hallucination)
 async function jinaSearch(query: string) {
   try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: JINA_HEADERS() });
-    if (!res.ok) return '';
-    const data = await res.json();
-    const arr = Array.isArray(data?.data) ? data.data : [];
-    return arr.map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim()).filter(Boolean).join('\n\n---\n\n').substring(0, 2500);
+    const results = await searchWeb(query, 3); // Tavily search, 3 results
+    return results.substring(0, 2500);
   } catch (e) { return ''; }
 }
 
