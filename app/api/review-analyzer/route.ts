@@ -1,31 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
+import { scrapePage, searchWeb } from '../../../lib/enrich'; // 🔥 NEW: accuracy layer
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 
-const JINA_HEADERS = () => ({
-  'Accept': 'application/json',
-  'X-Timeout': '12',
-  ...(process.env.JINA_API_KEY ? { 'Authorization': `Bearer ${process.env.JINA_API_KEY}` } : {}),
-});
-
+// 🔥 UPDATED: Now uses Tavily for live internet search (prevents AI hallucination)
 async function jinaSearch(query: string) {
   try {
-    const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, { headers: JINA_HEADERS() });
-    if (!res.ok) return '';
-    const data = await res.json();
-    const arr = Array.isArray(data?.data) ? data.data : (data?.data?.content ? [data.data] : []);
-    const text = arr.map((d: any) => `${d.title || ''}\n${d.url || ''}\n${d.content || d.description || ''}`.trim()).filter(Boolean).join('\n\n---\n\n');
-    return text.substring(0, 4000);
-  } catch (e) { console.error('jinaSearch error:', e); return ''; }
+    const results = await searchWeb(query, 5); // Tavily search, 5 results for more coverage
+    return results.substring(0, 4000);
+  } catch (e) { console.error('searchWeb error:', e); return ''; }
 }
 
+// 🔥 UPDATED: Now uses the enriched scraper (Jina → Firecrawl → Raw fallback chain)
 async function scrapeUrl(url: string) {
   try {
-    const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
-    const res = await fetch(`https://r.jina.ai/${cleanUrl}`, { headers: { 'Accept': 'text/plain', 'X-Timeout': '10' } });
-    if (!res.ok) return null;
-    const text = await res.text();
+    const text = await scrapePage(url); // Jina first, Firecrawl if JS-heavy, raw last
     return (text && text.length > 50) ? text.substring(0, 2500) : null;
   } catch (e) { return null; }
 }
