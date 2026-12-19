@@ -1,9 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-import { scrapePage, searchWeb } from '../../../lib/enrich';
+import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich'; // 🔥 NEW: crawlKeyPages
 
 const ENGINE_VERSION = 'v4-oss';
-const AFTER_MAX = 140; // hard cap: a fix is a sentence, not a page
+const AFTER_MAX = 140;
 
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
@@ -25,26 +25,10 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 EXTRACT REAL FACTS from the live scrape — feed the model facts, not a blob.
-function extractFacts(scrape: string, web: string) {
-  const title = (scrape.match(/^Title:\s*(.+)$/m) || [])[1]?.trim() || '';
-  const h1 = (scrape.match(/^#\s+(.+)$/m) || [])[1]?.trim() || ''; // single # = H1
-  const hasH1 = !!h1 && h1 !== title; // if only the title has #, body H1 is missing
-  // candidate button/CTA labels = short markdown link texts
-  const linkTexts = [...scrape.matchAll(/\[([^\]]{2,30})\]\([^)]+\)/g)]
-    .map(m => m[1].trim())
-    .filter(t => t.split(/\s+/).length <= 4 && t.length <= 24);
-  const ctaCandidates = [...new Set(linkTexts)].slice(0, 6);
-  const trust = /testimonial|trusted by|logo|badge|review|\d stars|ssl|gdpr|soc ?2|pci|guarantee|verified/i.test(scrape + web);
-  const price = (scrape.match(/\$\d[\d.,]*|free|\/month|per month|\/year/i) || [])[0] || '';
-  return { title, h1, hasH1, ctaCandidates, trust, price };
-}
-
 function stripLeak(s: string): string {
   return (s || '').replace(/^(ACTION|BEFORE|AFTER)\s*:\s*/i, '').replace(/```/g, '').trim();
 }
 
-// 🔥 CAP: if the model still rambles, cut at a sentence boundary — never a mid-word dump
 function capSentence(s: string, max = AFTER_MAX): string {
   const t = stripLeak(s);
   if (!t) return '';
@@ -107,19 +91,21 @@ export async function POST(request: NextRequest) {
   const productUrl = onboarding?.product_url || '';
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
-  // 🔥 LIVE FETCH — current page + current web facts
-  let scrape = '', web = '', liveOk = false, facts = null as ReturnType<typeof extractFacts> | null;
-  if (productUrl) {
-    [scrape, web] = await Promise.all([
-      scrapePage(productUrl).catch(() => ''),
-      searchWeb(`${brand} official site pricing features reviews`, 4).catch(() => ''),
-    ]);
-    scrape = (scrape || '').substring(0, 4000);
-    web = (web || '').substring(0, 1200);
-    facts = extractFacts(scrape, web);
-    liveOk = scrape.length > 80 || web.length > 80;
-    console.log('growth-engine live:', { liveOk, title: facts?.title, hasH1: facts?.hasH1, cta: facts?.ctaCandidates, trust: facts?.trust, price: facts?.price });
+  // 🔥 SMART MULTI-PAGE CRAWL
+  const multiPageData = await crawlKeyPages(productUrl).catch(() => '');
+  const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
+  
+  // Parse the multi-page data into a map for easy access
+  const pages: Record<string, string> = {};
+  if (multiPageData) {
+    const sections = multiPageData.split('--- ');
+    sections.forEach(sec => {
+      const match = sec.match(/^([A-Z]+) \(([^)]+)\) ---\n([\s\S]*)/);
+      if (match) pages[match[1]] = match[3].trim();
+    });
   }
+  const liveOk = Object.keys(pages).length > 0;
+  console.log('growth-engine live pages:', Object.keys(pages));
 
   // findings used ONLY to rank which themes matter
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
@@ -141,36 +127,44 @@ export async function POST(request: NextRequest) {
 
   if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit, Simulator, Spy, or Review first.' }, { status: 400 });
 
-  // 🔥 compact fact sheet per theme — AI writes from THIS, not a blob
-  function factSheet(theme: string): string {
-    if (!facts) return 'No live data. Use only the evidence quote below.';
-    const lines = [`Page title: ${facts.title || 'unknown'}`];
-    if (theme === 'SEO') lines.push(`Body H1 present: ${facts.hasH1 ? `yes ("${facts.h1}")` : 'NO — only the browser tab title exists'}`);
-    if (theme === 'CTA') lines.push(`Button/link labels found on page: ${facts.ctaCandidates.length ? facts.ctaCandidates.join(' | ') : 'NONE visible'}`);
-    if (theme === 'Trust') lines.push(`Trust signals on page: ${facts.trust ? 'some present' : 'NONE (no testimonials/logos/badges/press found)'}`);
-    if (theme === 'Pricing') lines.push(`Price found on page: ${facts.price || 'not shown'}`);
-    if (web) lines.push(`Live web context: ${web.substring(0, 300)}`);
-    return lines.join('\n');
+  // 🔥 SMART CONTEXT: Feed the AI only the pages relevant to the specific theme
+  function getThemeContext(theme: string): string {
+    let relevant = [];
+    if (theme === 'Pricing') {
+      if (pages.PRICING) relevant.push("PRICING PAGE:\n" + pages.PRICING);
+      if (pages.HOMEPAGE) relevant.push("HOMEPAGE (context):\n" + pages.HOMEPAGE.substring(0, 500));
+    } else if (theme === 'Trust') {
+      if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
+      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 800));
+    } else if (theme === 'Content' || theme === 'Speed') {
+      if (pages.FEATURES) relevant.push("FEATURES PAGE:\n" + pages.FEATURES.substring(0, 600));
+      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+    } else {
+      // CTA, SEO, Mobile, Checkout -> mostly Homepage
+      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+    }
+    if (web) relevant.push(`LIVE WEB CONTEXT:\n${web.substring(0, 400)}`);
+    return relevant.join('\n\n') || 'No specific page data found. Use general best practices.';
   }
 
   const finalFixes = [];
   for (const item of rankedThemes) {
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
 
-VERIFIED LIVE FACTS (ground truth — use these, do not invent beyond them):
-${factSheet(item.theme)}
+RELEVANT LIVE SITE DATA (ground truth — use this to write the fix):
+${getThemeContext(item.theme)}
 
 Evidence hint: ${item.quotes[0]}
 
 Write a JSON object with keys action, before, after:
 - action: one short strategy sentence (<=120 chars).
-- before: one short sentence describing the CURRENT bad state, using the live facts above (e.g. name the real title, the real button text, or "no H1 in body"). <=120 chars.
-- after: ONE short, paste-ready line of real marketing copy the client can use, <=${AFTER_MAX} chars. It must be a COMPLETE sentence the client only lightly edits. If a specific proper noun or number is genuinely unknown (a real client name, a real metric, a real cert), put a single [BRACKET] for ONLY that detail inside the otherwise-complete sentence — never bracket the whole thing, never copy the facts verbatim, never write a paragraph.
+- before: one short sentence describing the CURRENT bad state, using the live data above. <=120 chars.
+- after: ONE short, paste-ready line of real marketing copy the client can use, <=${AFTER_MAX} chars. It must be a COMPLETE sentence the client only lightly edits. If a specific proper noun or number is genuinely unknown, put a single [BRACKET] for ONLY that detail inside the otherwise-complete sentence.
 
 Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. Return JSON only.`;
 
     const ai = await callGroq(prompt);
-    const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live facts above.`;
+    const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live site data.`;
     const safeBefore = capSentence(ai.before, AFTER_MAX) || (item.quotes[0] || 'Current state needs improvement.');
     const safeAction = capSentence(ai.action, 160) || `Improve ${item.theme} based on the live evidence.`;
 
@@ -181,7 +175,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
       confidence: item.sources.length,
       evidence: item.quotes.slice(0, 3),
       action: safeAction, before: safeBefore, after: safeAfter,
-      data_source: liveOk ? 'live-web' : 'audit-fallback',
+      data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
     });
   }
 
