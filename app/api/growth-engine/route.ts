@@ -23,6 +23,17 @@ function findTheme(text: string): string {
   return 'General';
 }
 
+// 🔥 NEW: catch placeholders / HTML tags / template tokens so the PDF never shows junk
+function looksLikeJunk(s: string): boolean {
+  if (!s) return true;
+  const t = s.trim();
+  if (t.length < 4) return true;
+  if (/<[a-z][^>]*>/i.test(t)) return true;            // <h1>...</h1>
+  if (/\{\{.*?\}\}/.test(t)) return true;              // {{placeholder}}
+  if (/\b(page title|your headline|your brand|lorem|todo|tbd|placeholder|xxx)\b/i.test(t)) return true;
+  return false;
+}
+
 // 🔥 FIXED MODELS: gpt-oss-20b (primary) + gpt-oss-120b (fallback). Llama retired on free tier.
 async function callGroq(prompt: string): Promise<{ action: string; before: string; after: string } | null> {
   const models = ['openai/gpt-oss-20b', 'openai/gpt-oss-120b'];
@@ -35,7 +46,7 @@ async function callGroq(prompt: string): Promise<{ action: string; before: strin
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.2,
-          max_tokens: 500,
+          max_tokens: 600,
         }),
       });
       const data = await res.json();
@@ -81,6 +92,11 @@ export async function POST(request: NextRequest) {
   const { data: sim } = await supabaseAdmin.from('simulations').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
+
+  // 🔥 NEW: pull the product context so the AI writes REAL copy, not "<h1>Page Title</h1>"
+  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
+  const productUrl = onboarding?.product_url || '';
+  const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
 
@@ -130,7 +146,9 @@ export async function POST(request: NextRequest) {
       ? "Use the competitor's winning strategy from the evidence as the benchmark."
       : "Focus on industry best practices.";
 
-    const prompt = `You are an elite conversion expert.
+    // 🔥 TIGHTENED PROMPT: real copy only, no tags, no placeholders, anchored to the actual product
+    const prompt = `You are an elite conversion copywriter writing fixes for a REAL website.
+PRODUCT: ${brand}${productUrl ? ` (${productUrl})` : ''}
 Problem Theme: "${item.theme}"
 Evidence: ${item.quotes.slice(0, 3).join(' | ')}
 Sources: ${item.sources.join(', ')}
@@ -138,14 +156,27 @@ Sources: ${item.sources.join(', ')}
 Rules:
 1. ACCURACY: Do NOT invent stats. Use only the evidence.
 2. BENCHMARK: ${competitorBenchmark}
-3. Fill BEFORE and AFTER with SHORT concrete phrases (never empty). BEFORE = the current bad state implied by the evidence. AFTER = the exact replacement text/label to paste.
-4. Output EXACTLY in this format, no other text:
+3. AFTER must be the EXACT human-readable text a client would paste onto their page — a real headline, a real button label, a real trust sentence. It must be specific to ${brand}.
+4. FORBIDDEN in AFTER: HTML tags (no <h1>, no <a>), template tokens (no "Page Title", "Your Brand", "{{ }}", "Lorem"), or a bare generic word like "Get Started" with no value. If the theme is SEO/H1, write the actual headline sentence, NOT the tag.
+5. BEFORE = short plain-English phrase of the current bad state (no tags).
+6. Output EXACTLY this format, no other text:
 
 ACTION: [one sentence strategy]
-BEFORE: [short phrase of current bad state]
-AFTER: [the exact new text/label to use]`;
+BEFORE: [short plain-English phrase of current bad state]
+AFTER: [the exact real copy to paste, specific to ${brand}]
+
+Example of a BAD after: "<h1>Page Title</h1>" or "Get Started"
+Example of a GOOD after: "Find vetted local pros in under 60 seconds — no spam, no fees."`;
 
     const ai = await callGroq(prompt);
+
+    // 🔥 GUARD: if the model ignored the rules and returned junk, fall back to the action sentence
+    const safeAfter = ai && !looksLikeJunk(ai.after)
+      ? ai.after
+      : (ai?.action || `Apply the strategy above for ${item.theme}.`);
+    const safeBefore = ai && !looksLikeJunk(ai.before)
+      ? ai.before
+      : (item.quotes[0] || 'Current state (see evidence)');
 
     finalFixes.push({
       theme: item.theme,
@@ -154,13 +185,13 @@ AFTER: [the exact new text/label to use]`;
       confidence: item.sources.length,
       evidence: item.quotes.slice(0, 3),
       action: ai?.action || `Improve ${item.theme} using the evidence above.`,
-      before: ai?.before || item.quotes[0] || 'Current state (see evidence)',
-      after: ai?.after || ai?.action || `Apply the strategy above for ${item.theme}.`,
+      before: safeBefore,
+      after: safeAfter,
     });
   }
 
   const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString() };
-  
+
   // 🔥 FIX: upsert was silently failing (no unique constraint on user_id) → stale row on reload.
   // delete+insert guarantees the DB always holds the latest plan.
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
