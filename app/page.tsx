@@ -33,7 +33,7 @@ export default function LandingPage() {
             </span>
           </h1>
           <p className="text-xl text-slate-600 max-w-2xl mx-auto mb-10 leading-relaxed">
-            SEMrush gives you 400 metrics. ProductIntel gives you <span className="text-slate-900 font-medium">3 proven fixes</span> grounded in live data. No hallucinations. No fluff. Just the exact PDF you send to charge $2,000.
+            Most tools hand you hundreds of disconnected metrics. ProductIntel hands you <span className="text-slate-900 font-medium">3 proven fixes</span>, grounded in live data from the real site. No hallucinations. No fluff. Just the exact report you hand to a client.
           </p>
           <div className="flex flex-col sm:flex-row gap-4 justify-center">
             <Link href="/auth" className="px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-semibold rounded-xl transition shadow-lg shadow-indigo-200">
@@ -50,14 +50,14 @@ export default function LandingPage() {
       <section className="py-24 px-6 border-t border-slate-100 bg-white">
         <div className="max-w-5xl mx-auto">
           <div className="text-center mb-16">
-            <h2 className="text-3xl md:text-4xl font-bold mb-4 text-slate-900">The old way is broken.</h2>
-            <p className="text-slate-600 text-lg">You don't need more data. You need a decision.</p>
+            <h2 className="text-3xl md:text-4xl font-bold mb-4 text-slate-900">Data is easy. Decisions are hard.</h2>
+            <p className="text-slate-600 text-lg">You don't need more numbers. You need to know what to fix first.</p>
           </div>
           <div className="grid md:grid-cols-3 gap-6">
             {[
-              { title: 'SEMrush / Ahrefs', desc: 'Dumps 400 disconnected metrics. You spend 12 hours figuring out what to fix.', color: 'text-red-600', bg: 'bg-red-50 border-red-100' },
-              { title: 'Generic ChatGPT', desc: 'Hallucinates fake metrics. Tells you to "add a CTA" without seeing your site.', color: 'text-amber-600', bg: 'bg-amber-50 border-amber-100' },
-              { title: 'ProductIntel', desc: 'Scrapes 5 live pages, cross-references 4 sources, and writes the exact copy to paste.', color: 'text-emerald-600', bg: 'bg-emerald-50 border-emerald-100' },
+              { title: 'Endless dashboards', desc: 'Hundreds of disconnected metrics with no clear next step — you spend hours interpreting instead of acting.', color: 'text-red-600', bg: 'bg-red-50 border-red-100' },
+              { title: 'Generic advice', desc: 'AI tools that haven\'t seen your actual site give confident but useless suggestions.', color: 'text-amber-600', bg: 'bg-amber-50 border-amber-100' },
+              { title: 'ProductIntel', desc: 'We scrape 5 live pages, cross-reference 4 sources, and hand you the exact copy to paste.', color: 'text-emerald-600', bg: 'bg-emerald-50 border-emerald-100' },
             ].map((item, i) => (
               <div key={i} className={`p-8 rounded-2xl border ${item.bg}`}>
                 <div className={`text-lg font-bold mb-3 ${item.color}`}>{item.title}</div>
@@ -74,14 +74,14 @@ export default function LandingPage() {
           <div className="text-center mb-16">
             <div className="text-xs font-mono text-indigo-600 mb-4 tracking-widest font-bold">THE ENGINE</div>
             <h2 className="text-3xl md:text-4xl font-bold mb-4 text-slate-900">5 Sources. 1 Truth.</h2>
-            <p className="text-slate-600 text-lg max-w-2xl mx-auto">We don't guess. We correlate. If multiple sources agree, it's a real problem.</p>
+            <p className="text-slate-600 text-lg max-w-2xl mx-auto">We don't guess. We correlate. If multiple sources agree, it's a real problem worth fixing.</p>
           </div>
           <div className="grid md:grid-cols-2 gap-6">
             {[
-              { icon: '🌐', title: 'Multi-Page Audit', desc: 'Scrapes Home, Pricing, About, Features. PageSpeed + Vision AI + Content analysis.' },
-              { icon: '🕵️', title: 'Competitor Spy', desc: 'Live web search + Firecrawl. Finds their fatal flaws and pricing gaps.' },
-              { icon: '⭐', title: 'Review Analyzer', desc: 'Pulls real complaints from Reddit/G2. Finds the exact positioning gap to exploit.' },
-              { icon: '🧪', title: 'Audience Simulator', desc: 'Synthetic personas (Skeptical Investors, Boomers) stress-test your site before launch.' },
+              { icon: '🌐', title: 'Multi-Page Audit', desc: 'Reads Home, Pricing, About, and Features. Real performance, accessibility, and SEO data — not estimates.' },
+              { icon: '🕵️', title: 'Competitor Spy', desc: 'Live web search plus deep crawl. Finds their gaps and the exact positioning you can own.' },
+              { icon: '⭐', title: 'Review Analyzer', desc: 'Pulls real complaints from public review sites and forums to find the trust gap to exploit.' },
+              { icon: '🧪', title: 'Audience Simulator', desc: 'Synthetic personas stress-test your site before a real customer ever sees it.' },
             ].map((f, i) => (
               <div key={i} className="bg-white border border-slate-200 rounded-2xl p-6 flex gap-4 hover:border-indigo-200 hover:shadow-md transition shadow-sm">
                 <div className="text-3xl">{f.icon}</div>
@@ -101,7 +101,7 @@ export default function LandingPage() {
           <div className="text-xs font-mono text-indigo-600 mb-4 tracking-widest font-bold">THE MOAT</div>
           <h2 className="text-3xl md:text-4xl font-bold mb-8 text-slate-900">It can't lie.</h2>
           <p className="text-xl text-slate-600 leading-relaxed mb-12">
-            Every fix is grounded in a <span className="text-slate-900 font-medium">live scrape</span> of the actual page. Unknown facts stay as <span className="text-indigo-600 font-mono bg-indigo-50 px-2 py-1 rounded border border-indigo-100">[BRACKETED]</span> slots instead of invented numbers. No fake "30% growth". No fake certifications.
+            Every fix is grounded in a <span className="text-slate-900 font-medium">live scrape</span> of the actual page. Unknown facts stay as <span className="text-indigo-600 font-mono bg-indigo-50 px-2 py-1 rounded border border-indigo-100">[BRACKETED]</span> slots instead of invented numbers. No fake growth. No fake certifications. Just what's really on the site.
           </p>
           <Link href="/auth" className="inline-block px-8 py-4 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition shadow-lg shadow-indigo-200">
             Try it free — no credit card
