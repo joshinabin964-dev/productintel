@@ -1,12 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich'; // 🔥 NEW: crawlKeyPages
+import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
 const ENGINE_VERSION = 'v4-oss';
 const AFTER_MAX = 140;
 
 const THEME_KEYWORDS: Record<string, string[]> = {
-  'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe'],
+  'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe', 'book', 'contact'],
   'Trust': ['trust', 'badge', 'testimonial', 'review', 'security', 'certification', 'logo', 'guarantee'],
   'Speed': ['speed', 'load', 'performance', 'lcp', 'slow', 'optimize', 'image size', 'render'],
   'Pricing': ['price', 'cost', 'expensive', 'plan', 'subscription', 'fee', 'billing'],
@@ -15,6 +15,23 @@ const THEME_KEYWORDS: Record<string, string[]> = {
   'SEO': ['seo', 'meta', 'title', 'description', 'h1', 'heading', 'keyword', 'alt text'],
   'Content': ['content', 'copy', 'text', 'read', 'blog', 'article', 'typo']
 };
+
+// 🔥 INDUSTRY LENS (fix-focused): tells the AI what a GOOD fix looks like per vertical.
+function industryLens(industry: string): string {
+  if (industry === 'local') {
+    return `This is a LOCAL SERVICE business (dentist, plumber, gym, restaurant, clinic).
+A good fix here talks about: tap-to-call phone number, visible hours + address + map, a SHORT booking/contact form, thumb-friendly CTAs. Do NOT suggest a SaaS pricing table or feature grid — that's wrong for this business.`;
+  }
+  if (industry === 'ecommerce') {
+    return `This is an E-COMMERCE store (Shopify, WooCommerce).
+A good fix here talks about: visible "Add to Cart" above the fold, shipping/free-shipping shown BEFORE checkout, trust badges near the buy button, product reviews. Do NOT suggest blog/SEO content depth — e-com buyers care about the cart.`;
+  }
+  if (industry === 'saas') {
+    return `This is a SAAS / TECH product.
+A good fix here talks about: a one-line value proposition, transparent pricing, social proof (logos/testimonials), an action-oriented CTA. Standard SaaS conversion rules apply.`;
+  }
+  return `This is a GENERIC website. Use standard conversion best practices: clear H1, visible CTA, trust signals, complete footer.`;
+}
 
 function findTheme(text: string): string {
   if (!text) return 'General';
@@ -87,12 +104,14 @@ export async function POST(request: NextRequest) {
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
 
-  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
+  // 🔥 FETCH INDUSTRY from onboarding (the switch we wired)
+  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
   const productUrl = onboarding?.product_url || '';
+  const industry = onboarding?.industry || 'generic';
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
-  // 🔥 SMART MULTI-PAGE CRAWL
-  const multiPageData = await crawlKeyPages(productUrl).catch(() => '');
+  // 🔥 SMART MULTI-PAGE CRAWL (now industry-aware)
+  const multiPageData = await crawlKeyPages(productUrl, industry).catch(() => '');
   const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
   
   // Parse the multi-page data into a map for easy access
@@ -105,7 +124,7 @@ export async function POST(request: NextRequest) {
     });
   }
   const liveOk = Object.keys(pages).length > 0;
-  console.log('growth-engine live pages:', Object.keys(pages));
+  console.log('growth-engine live pages:', Object.keys(pages), 'industry:', industry);
 
   // findings used ONLY to rank which themes matter
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
@@ -127,22 +146,63 @@ export async function POST(request: NextRequest) {
 
   if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit, Simulator, Spy, or Review first.' }, { status: 400 });
 
-  // 🔥 SMART CONTEXT: Feed the AI only the pages relevant to the specific theme
+  // 🔥 SMART CONTEXT: Feed the AI only the pages relevant to the specific theme (industry-aware)
   function getThemeContext(theme: string): string {
     let relevant = [];
-    if (theme === 'Pricing') {
-      if (pages.PRICING) relevant.push("PRICING PAGE:\n" + pages.PRICING);
-      if (pages.HOMEPAGE) relevant.push("HOMEPAGE (context):\n" + pages.HOMEPAGE.substring(0, 500));
-    } else if (theme === 'Trust') {
-      if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
-      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 800));
-    } else if (theme === 'Content' || theme === 'Speed') {
-      if (pages.FEATURES) relevant.push("FEATURES PAGE:\n" + pages.FEATURES.substring(0, 600));
-      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+    
+    // Industry-aware page mapping
+    if (industry === 'local') {
+      if (theme === 'CTA' || theme === 'Mobile') {
+        if (pages.CONTACT) relevant.push("CONTACT PAGE:\n" + pages.CONTACT);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 600));
+      } else if (theme === 'Trust') {
+        if (pages.REVIEWS) relevant.push("REVIEWS PAGE:\n" + pages.REVIEWS);
+        if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
+      } else if (theme === 'SEO' || theme === 'Content') {
+        if (pages.SERVICES) relevant.push("SERVICES PAGE:\n" + pages.SERVICES);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      } else {
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      }
+    } else if (industry === 'ecommerce') {
+      if (theme === 'Checkout' || theme === 'CTA') {
+        if (pages.SHOP) relevant.push("SHOP PAGE:\n" + pages.SHOP);
+        if (pages.COLLECTIONS) relevant.push("COLLECTIONS PAGE:\n" + pages.COLLECTIONS.substring(0, 500));
+      } else if (theme === 'Trust') {
+        if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 600));
+      } else {
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      }
+    } else if (industry === 'saas') {
+      if (theme === 'Pricing') {
+        if (pages.PRICING) relevant.push("PRICING PAGE:\n" + pages.PRICING);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE (context):\n" + pages.HOMEPAGE.substring(0, 500));
+      } else if (theme === 'Trust') {
+        if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 800));
+      } else if (theme === 'Content' || theme === 'Speed') {
+        if (pages.FEATURES) relevant.push("FEATURES PAGE:\n" + pages.FEATURES.substring(0, 600));
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      } else {
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      }
     } else {
-      // CTA, SEO, Mobile, Checkout -> mostly Homepage
-      if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      // Generic fallback
+      if (theme === 'Pricing') {
+        if (pages.PRICING) relevant.push("PRICING PAGE:\n" + pages.PRICING);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE (context):\n" + pages.HOMEPAGE.substring(0, 500));
+      } else if (theme === 'Trust') {
+        if (pages.ABOUT) relevant.push("ABOUT PAGE:\n" + pages.ABOUT);
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE.substring(0, 800));
+      } else if (theme === 'Content' || theme === 'Speed') {
+        if (pages.FEATURES) relevant.push("FEATURES PAGE:\n" + pages.FEATURES.substring(0, 600));
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      } else {
+        if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
+      }
     }
+    
     if (web) relevant.push(`LIVE WEB CONTEXT:\n${web.substring(0, 400)}`);
     return relevant.join('\n\n') || 'No specific page data found. Use general best practices.';
   }
@@ -150,6 +210,8 @@ export async function POST(request: NextRequest) {
   const finalFixes = [];
   for (const item of rankedThemes) {
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
+
+${industryLens(industry)}
 
 RELEVANT LIVE SITE DATA (ground truth — use this to write the fix):
 ${getThemeContext(item.theme)}
@@ -176,10 +238,11 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
       evidence: item.quotes.slice(0, 3),
       action: safeAction, before: safeBefore, after: safeAfter,
       data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
+      industry: industry, // 🔥 stored so we know which lens was used
     });
   }
 
-  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: liveOk };
+  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: liveOk, industry: industry };
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
   const { error: saveErr } = await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   if (saveErr) console.error('growth_plans save failed:', saveErr.message);
