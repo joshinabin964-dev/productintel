@@ -7,6 +7,7 @@ import { supabase } from '../../lib/supabaseClient';
 export default function Onboarding() {
   const [step, setStep] = useState(1);
   const [url, setUrl] = useState('');
+  const [industry, setIndustry] = useState('generic'); // 🔥 NEW
   const [objectives, setObjectives] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -44,17 +45,16 @@ export default function Onboarding() {
     try {
       await new Promise(resolve => setTimeout(resolve, 2000));
 
-      // 🔥 Call the backend API instead of the browser client
+      // 🔥 Now sends industry to the backend
       const res = await fetch('/api/onboarding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ userId, product_url: url, objectives }),
+        body: JSON.stringify({ userId, product_url: url, industry, objectives }),
       });
 
       const data = await res.json();
 
       if (!res.ok) {
-        // If it still fails, the alert will now show the REAL database error
         throw new Error(data.error || 'Failed to save');
       }
 
@@ -92,9 +92,21 @@ export default function Onboarding() {
             <div>
               <h1 className="text-2xl font-bold text-slate-900 mb-2">Let's understand your product.</h1>
               <p className="text-slate-600 mb-6">Connect your product and start discovering what your customers need.</p>
+
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Your product URL</label>
               <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://nabjo.com"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition mb-6" />
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition mb-4" />
+
+              {/* 🔥 NEW: Industry Dropdown */}
+              <label className="block text-sm font-medium text-slate-700 mb-1.5">What industry is this website?</label>
+              <select value={industry} onChange={(e) => setIndustry(e.target.value)}
+                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition bg-white mb-6">
+                <option value="generic">Generic / Not sure</option>
+                <option value="local">Local Service (Dentist, Plumber, Gym, Restaurant)</option>
+                <option value="ecommerce">E-Commerce (Shopify, WooCommerce)</option>
+                <option value="saas">SaaS / Tech / Software</option>
+              </select>
+
               <button onClick={() => setStep(2)} disabled={!url} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-2.5 rounded-lg transition disabled:opacity-50">Continue</button>
             </div>
           )}
