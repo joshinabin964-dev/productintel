@@ -5,7 +5,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { useState, useEffect } from 'react';
 import { supabase } from '../../lib/supabaseClient';
 
-// 🔥 7-Tab Intelligence Suite
 const navItems = [
   { id: 'overview', label: 'Command Center', icon: 'M3 12l2-2m0 0l7-7 7 7M5 10v10a1 1 0 001 1h3m10-11l2 2m-2-2v10a1 1 0 01-1 1h-3m-6 0a1 1 0 001-1v-4a1 1 0 011-1h2a1 1 0 011 1v4a1 1 0 001 1m-6 0h6' },
   { id: 'audience', label: 'AI Lab', icon: 'M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0zm6 3a2 2 0 11-4 0 2 2 0 014 0zM7 10a2 2 0 11-4 0 2 2 0 014 0z' },
@@ -28,32 +27,17 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   useEffect(() => {
     const checkAuth = async () => {
       const { data: { user } } = await supabase.auth.getUser();
-      if (!user) {
-        router.push('/auth/signin');
-        return;
-      }
+      if (!user) { router.push('/auth/signin'); return; }
 
-      const { data: profile } = await supabase
-        .from('profiles')
-        .select('name, workspace_id')
-        .eq('id', user.id)
-        .single();
+      const { data: profile } = await supabase.from('profiles').select('name, workspace_id').eq('id', user.id).single();
 
       let workspaceName = 'My Workspace';
       if (profile?.workspace_id) {
-        const { data: ws } = await supabase
-          .from('workspaces')
-          .select('name')
-          .eq('id', profile.workspace_id)
-          .single();
+        const { data: ws } = await supabase.from('workspaces').select('name').eq('id', profile.workspace_id).single();
         if (ws) workspaceName = ws.name;
       }
 
-      const { data: onboardData } = await supabase
-        .from('onboarding')
-        .select('product_url, objectives')
-        .eq('user_id', user.id)
-        .single();
+      const { data: onboardData } = await supabase.from('onboarding').select('product_url, objectives').eq('user_id', user.id).single();
 
       setSession({
         email: user.email,
@@ -63,19 +47,15 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         userId: user.id
       });
 
-      if (onboardData) {
-        setOnboarding({ url: onboardData.product_url, objectives: onboardData.objectives });
-      }
-
+      if (onboardData) setOnboarding({ url: onboardData.product_url, objectives: onboardData.objectives });
       setLoading(false);
     };
-
     checkAuth();
   }, []);
 
   if (loading || !session) {
     return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center">
+      <div className="min-h-[100dvh] bg-slate-50 flex items-center justify-center">
         <div className="text-slate-500 font-medium">Loading workspace...</div>
       </div>
     );
@@ -84,9 +64,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeId = pathname.split('/').pop() || 'overview';
 
   return (
-    <div className="min-h-screen bg-slate-50 flex">
-      {/* 🔥 MOBILE DRAWER: Fluid width, safe areas, and overscroll containment */}
-      <aside className={`${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-screen w-64 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
+    <div className="min-h-[100dvh] bg-slate-50 flex">
+      {/* 🔥 FIX: h-[100dvh] instead of h-screen so footer stays visible on mobile */}
+      <aside className={`${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
         <div className="h-16 flex items-center gap-2 px-6 border-b border-slate-200 flex-shrink-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-600 to-blue-600 flex items-center justify-center font-bold text-white text-xs">PI</div>
           <span className="font-semibold text-slate-900">ProductIntel</span>
@@ -105,8 +85,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           )}
         </div>
 
-        {/* 🔥 NAV: Larger touch targets (py-2.5) for thumbs */}
-        <nav className="flex-1 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
+        {/* 🔥 NAV scrolls internally, never pushes footer off */}
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
           {navItems.map(item => {
             const active = activeId === item.id;
             return (
@@ -119,8 +99,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           })}
         </nav>
 
-        {/* 🔥 BOTTOM: Extra padding for iPhone home indicator */}
-        <div className="p-3 border-t border-slate-200 pb-8 flex-shrink-0">
+        {/* 🔥 FOOTER pinned to bottom of the visible drawer */}
+        <div className="p-3 border-t border-slate-200 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex-shrink-0">
           <button onClick={async () => {
             await supabase.auth.signOut();
             router.push('/auth/signin');
@@ -132,11 +112,9 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
 
-      {/* 🔥 OVERLAY: Added backdrop blur for premium feel */}
       {mobileOpen && <div onClick={() => setMobileOpen(false)} className="lg:hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-30 transition-opacity" />}
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen">
-        {/* 🔥 HEADER: Sticky and clean */}
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh]">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 lg:px-6 sticky top-0 z-20 print:hidden flex-shrink-0">
           <div className="flex items-center gap-3">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 transition">
@@ -179,8 +157,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        {/* 🔥 MAIN: Scrollable content area */}
-        <main className="flex-1 overflow-y-auto overscroll-contain">{children}</main>
+        <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain">{children}</main>
       </div>
     </div>
   );
