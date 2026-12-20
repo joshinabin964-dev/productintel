@@ -29,7 +29,7 @@ export default function AIMarketStrategist() {
   const [sessionId, setSessionId] = useState<string | null>(null);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [attachedFile, setAttachedFile] = useState<{ name: string; content: string } | null>(null);
-  
+
   const [activeTab, setActiveTab] = useState<'chat' | 'simulator'>('chat');
   const [simMode, setSimMode] = useState<'url' | 'connected' | 'manual'>('url');
   const [simUrl, setSimUrl] = useState('');
@@ -38,10 +38,10 @@ export default function AIMarketStrategist() {
   const [simLoading, setSimLoading] = useState(false);
   const [simResult, setSimResult] = useState<SimResult | null>(null);
   const [simProgress, setSimProgress] = useState(0);
-  
+
   const [isCached, setIsCached] = useState(false);
   const [cachedMessage, setCachedMessage] = useState('');
-  
+
   const [pastSimulations, setPastSimulations] = useState<any[]>([]);
   const [credits, setCredits] = useState(0);
   const [showPaywall, setShowPaywall] = useState(false);
@@ -55,9 +55,9 @@ export default function AIMarketStrategist() {
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
-  useEffect(() => { 
-    loadSessions(); 
-    loadCredits(); 
+  useEffect(() => {
+    loadSessions();
+    loadCredits();
     loadConnectedProduct();
     loadPastSimulations();
   }, []);
@@ -166,7 +166,7 @@ export default function AIMarketStrategist() {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify({ message: msgText, history: messages, sessionId, fileContent: attachedFile?.content, fileName: attachedFile?.name })
       });
-      
+
       if (res.status === 402) { setShowPaywall(true); setLoading(false); setAiStatus(''); return; }
       if (!res.ok) throw new Error('Failed');
 
@@ -183,10 +183,10 @@ export default function AIMarketStrategist() {
               if (parsed.status && parsed.message) {
                 setAiStatus(parsed.message);
               }
-              else if (parsed.token) { 
-                accumulatedContent += parsed.token; 
+              else if (parsed.token) {
+                accumulatedContent += parsed.token;
                 setAiStatus('');
-                setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg)); 
+                setMessages(prev => prev.map(msg => msg.id === streamingMsgId ? { ...msg, content: accumulatedContent } : msg));
               }
               else if (parsed.done) {
                 setAiStatus('');
@@ -205,7 +205,7 @@ export default function AIMarketStrategist() {
   const runSimulation = async () => {
     if (simLoading) return;
     if (credits < 10) { setShowPaywall(true); return; }
-    
+
     if (simMode === 'url' && !simUrl.trim()) return alert('Please enter a URL');
     if (simMode === 'connected' && !connectedUrl) return alert('No connected product found');
     if (simMode === 'manual' && !simInput.trim()) return alert('Please enter a description');
@@ -225,11 +225,11 @@ export default function AIMarketStrategist() {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
         body: JSON.stringify(payload)
       });
-      
+
       if (res.status === 402) { setShowPaywall(true); setSimLoading(false); return; }
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
-      
+
       if (data.cached) {
         setIsCached(true);
         setCachedMessage(data.message || 'Loaded from 24h cache — 0 credits used.');
@@ -237,18 +237,18 @@ export default function AIMarketStrategist() {
         setSimLoading(false);
         return;
       }
-      
+
       const simId = data.simulationId;
       const poll = setInterval(async () => {
         const pollRes = await fetch(`/api/simulator?id=${simId}`, { headers: { 'x-user-id': user.id } });
         const pollData = await pollRes.json();
         setSimProgress(pollData.progress);
         if (pollData.status === 'completed') {
-          clearInterval(poll); 
-          setSimResult(pollData); 
+          clearInterval(poll);
+          setSimResult(pollData);
           setIsCached(false);
           setCachedMessage('');
-          setSimLoading(false); 
+          setSimLoading(false);
           loadCredits();
           loadPastSimulations();
         }
@@ -326,14 +326,14 @@ export default function AIMarketStrategist() {
       {/* 🔥 SIDEBAR: Slide-in drawer on mobile, fixed on desktop */}
       <aside className={`${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 max-w-[85vw] border-r border-slate-200 bg-slate-50 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
         <div className="p-4 border-b border-slate-200 bg-white">
-          <button 
-            onClick={activeTab === 'chat' ? startNewSession : () => { setSimResult(null); setIsCached(false); setCachedMessage(''); }} 
+          <button
+            onClick={activeTab === 'chat' ? startNewSession : () => { setSimResult(null); setIsCached(false); setCachedMessage(''); }}
             className="w-full py-2.5 px-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-sm font-medium transition flex items-center justify-center gap-2 shadow-sm"
           >
             <span className="text-lg leading-none">+</span> {activeTab === 'chat' ? 'New Session' : 'New Simulation'}
           </button>
         </div>
-        
+
         <div className="flex-1 overflow-y-auto p-3 space-y-1">
           {activeTab === 'chat' ? (
             <>
@@ -356,9 +356,9 @@ export default function AIMarketStrategist() {
                 <div className="px-3 py-4 text-xs text-slate-400 text-center">No simulations yet.</div>
               ) : (
                 pastSimulations.map((sim) => (
-                  <button 
-                    key={sim.id} 
-                    onClick={() => loadSingleSimulation(sim.id)} 
+                  <button
+                    key={sim.id}
+                    onClick={() => loadSingleSimulation(sim.id)}
                     className={`w-full text-left px-3 py-3 rounded-lg text-sm transition border ${simResult?.id === sim.id ? 'bg-white border-indigo-200 text-indigo-700 shadow-sm' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}
                   >
                     <div className="flex justify-between items-center mb-1">
@@ -378,29 +378,33 @@ export default function AIMarketStrategist() {
 
       {/* 🔥 MAIN CONTENT */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        {/* 🔥 HEADER: Stacked on mobile */}
-        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-4 md:px-6 bg-white sticky top-0 z-20 print:hidden">
-          <div className="flex items-center gap-2 md:gap-4">
-            <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 transition">
+        {/* 🔥 HEADER: mobile-optimized — no clipped Export */}
+        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-3 md:px-6 bg-white sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-2 md:gap-4 min-w-0">
+            <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 transition flex-shrink-0">
               <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
             </button>
-            <h1 className="text-base md:text-lg font-bold text-slate-900">ProductIntel</h1>
-            <div className="flex bg-slate-100 p-1 rounded-lg">
-              <button onClick={() => setActiveTab('chat')} className={`px-3 md:px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'chat' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>💬 AI Strategist</button>
-              <button onClick={() => setActiveTab('simulator')} className={`px-3 md:px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'simulator' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🧪 Market Simulator</button>
+            <h1 className="hidden md:block text-lg font-bold text-slate-900 whitespace-nowrap">ProductIntel</h1>
+            <div className="flex bg-slate-100 p-1 rounded-lg flex-shrink-0">
+              <button onClick={() => setActiveTab('chat')} className={`px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap ${activeTab === 'chat' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                💬 <span className="hidden sm:inline">AI Strategist</span><span className="sm:hidden">AI</span>
+              </button>
+              <button onClick={() => setActiveTab('simulator')} className={`px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap ${activeTab === 'simulator' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
+                🧪 <span className="hidden sm:inline">Market Simulator</span><span className="sm:hidden">Sim</span>
+              </button>
             </div>
           </div>
-          <div className="flex items-center gap-2 md:gap-4">
-            <button 
-              onClick={() => setShowCreditsModal(true)} 
-              className={`px-2 md:px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
+          <div className="flex items-center gap-2 md:gap-3 flex-shrink-0">
+            <button
+              onClick={() => setShowCreditsModal(true)}
+              className={`px-2 md:px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer whitespace-nowrap ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
             >
               ⚡ {credits}
             </button>
             {activeTab === 'chat' && (
               <>
                 <button onClick={() => fileInputRef.current?.click()} className="hidden sm:block px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
-                <button onClick={handleExport} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">📄 Export</button>
+                <button onClick={handleExport} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition whitespace-nowrap">📄 <span className="hidden sm:inline">Export</span></button>
               </>
             )}
           </div>
@@ -457,7 +461,7 @@ export default function AIMarketStrategist() {
               <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
                 <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
                 <p className="text-sm text-slate-500 mb-6">We automatically extract your product info. No writing required.</p>
-                
+
                 <div className="flex gap-2 mb-4 bg-slate-100 p-1 rounded-lg w-fit flex-wrap">
                   <button onClick={() => setSimMode('url')} className={`px-3 md:px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'url' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🌐 Scrape URL</button>
                   <button onClick={() => setSimMode('connected')} className={`px-3 md:px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'connected' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>⚡ Connected Product</button>
@@ -515,7 +519,7 @@ export default function AIMarketStrategist() {
 
               {simResult && simResult.status === 'completed' && (
                 <div className="space-y-6 animate-in fade-in slide-in-from-bottom-4 duration-500">
-                  
+
                   {isCached && cachedMessage && (
                     <div className="bg-emerald-50 border border-emerald-200 rounded-xl p-4 flex items-center gap-3">
                       <span className="text-2xl">⚡</span>
@@ -525,7 +529,7 @@ export default function AIMarketStrategist() {
                       </div>
                     </div>
                   )}
-                  
+
                   <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
                     <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score <span className="text-[9px] text-slate-500 block">(Synthetic)</span></div>
@@ -810,14 +814,14 @@ export default function AIMarketStrategist() {
                     <div className="text-2xl font-black text-red-500">{simResult.pass_percentage}%</div>
                   </div>
                 </div>
-                
+
                 <div className="mb-8">
                   <h4 className="text-lg font-bold text-slate-800 mb-3">📝 Adversarial VC Report</h4>
                   <div className="prose prose-slate max-w-none text-sm">
                     <ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown>
                   </div>
                 </div>
-                
+
                 <div className="bg-amber-50 border border-amber-200 p-4 rounded-lg text-xs text-amber-800">
                   <strong>⚠️ AI Simulation Notice:</strong> These results are generated by synthetic AI personas based on psychological modeling. They represent projected behavioral trends — not actual human market demand or financial guarantees.
                 </div>
