@@ -209,6 +209,7 @@ export async function POST(request: NextRequest) {
 
   const finalFixes = [];
   for (const item of rankedThemes) {
+    // 🔥 UPDATED PROMPT: Forces AI to publish the crawler's exact finding
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
 
 ${industryLens(industry)}
@@ -220,14 +221,14 @@ Evidence hint: ${item.quotes[0]}
 
 Write a JSON object with keys action, before, after:
 - action: one short strategy sentence (<=120 chars).
-- before: one short sentence describing the CURRENT bad state, using the live data above. <=120 chars.
+- before: one short sentence describing the CURRENT bad state. MUST start with "Crawler found: " and state exactly what the live data showed on the specific page (e.g., "Crawler found: No clickable tel: link on /contact page, only plain text."). <=150 chars.
 - after: ONE short, paste-ready line of real marketing copy the client can use, <=${AFTER_MAX} chars. It must be a COMPLETE sentence the client only lightly edits. If a specific proper noun or number is genuinely unknown, put a single [BRACKET] for ONLY that detail inside the otherwise-complete sentence.
 
 Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. Return JSON only.`;
 
     const ai = await callGroq(prompt);
     const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live site data.`;
-    const safeBefore = capSentence(ai.before, AFTER_MAX) || (item.quotes[0] || 'Current state needs improvement.');
+    const safeBefore = capSentence(ai.before, 150) || (item.quotes[0] || 'Current state needs improvement.');
     const safeAction = capSentence(ai.action, 160) || `Improve ${item.theme} based on the live evidence.`;
 
     finalFixes.push({
@@ -238,7 +239,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
       evidence: item.quotes.slice(0, 3),
       action: safeAction, before: safeBefore, after: safeAfter,
       data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
-      industry: industry, // 🔥 stored so we know which lens was used
+      industry: industry,
     });
   }
 
