@@ -7,7 +7,7 @@ import { supabase } from '../../lib/supabaseClient';
 export default function Onboarding() {
   const [step, setStep] = useState(1);
   const [url, setUrl] = useState('');
-  const [industry, setIndustry] = useState('generic'); // 🔥 NEW
+  const [industry, setIndustry] = useState('generic');
   const [objectives, setObjectives] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
   const [verifying, setVerifying] = useState(false);
@@ -45,7 +45,6 @@ export default function Onboarding() {
     try {
       await new Promise(resolve => setTimeout(resolve, 2000));
 
-      // 🔥 Now sends industry to the backend
       const res = await fetch('/api/onboarding', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -74,14 +73,14 @@ export default function Onboarding() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-6">
+    <div className="min-h-screen bg-slate-50 flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-2xl">
         <div className="flex items-center gap-2 mb-8">
           <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-indigo-600 to-blue-600 flex items-center justify-center font-bold text-white text-sm">PI</div>
           <span className="font-semibold text-slate-900">ProductIntel</span>
         </div>
 
-        <div className="bg-white border border-slate-200 rounded-2xl p-8 shadow-sm">
+        <div className="bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 shadow-sm">
           <div className="flex gap-2 mb-8">
             {[1, 2, 3].map(n => (
               <div key={n} className={`h-1 flex-1 rounded-full ${n <= step ? 'bg-indigo-600' : 'bg-slate-200'}`} />
@@ -95,16 +94,15 @@ export default function Onboarding() {
 
               <label className="block text-sm font-medium text-slate-700 mb-1.5">Your product URL</label>
               <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://nabjo.com"
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition mb-4" />
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition mb-4" />
 
-              {/* 🔥 NEW: Industry Dropdown */}
               <label className="block text-sm font-medium text-slate-700 mb-1.5">What industry is this website?</label>
               <select value={industry} onChange={(e) => setIndustry(e.target.value)}
-                className="w-full px-3.5 py-2.5 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition bg-white mb-6">
+                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 transition bg-white mb-6">
                 <option value="generic">Generic / Not sure</option>
-                <option value="local">Local Service (Dentist, Plumber, Gym, Restaurant)</option>
-                <option value="ecommerce">E-Commerce (Shopify, WooCommerce)</option>
-                <option value="saas">SaaS / Tech / Software</option>
+                <option value="local">Local Service (Dentist, Plumber)</option>
+                <option value="ecommerce">E-Commerce (Shopify)</option>
+                <option value="saas">SaaS / Tech</option>
               </select>
 
               <button onClick={() => setStep(2)} disabled={!url} className="w-full bg-slate-900 hover:bg-slate-800 text-white font-medium py-2.5 rounded-lg transition disabled:opacity-50">Continue</button>
@@ -135,7 +133,7 @@ export default function Onboarding() {
             <div>
               <h1 className="text-2xl font-bold text-slate-900 mb-2">Verify Connection</h1>
               <p className="text-slate-600 mb-6">We are checking if <span className="font-mono text-indigo-600">{url}</span> is accessible and ready for analysis.</p>
-              
+
               <div className="bg-slate-50 border border-slate-200 rounded-lg p-6 text-center mb-6">
                 {verifying ? (
                   <div className="flex flex-col items-center">
