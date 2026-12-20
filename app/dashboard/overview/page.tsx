@@ -10,7 +10,6 @@ export default function Overview() {
   const [hour, setHour] = useState(new Date().getHours());
   const [loading, setLoading] = useState(true);
 
-  const [stats, setStats] = useState({ visitors: 0, pageviews: 0, topReferrer: 'N/A', topPage: 'N/A' });
   const [auditMetrics, setAuditMetrics] = useState<any>(null);
   const [auditLoading, setAuditLoading] = useState(false);
   const [imgFailed, setImgFailed] = useState<{ desktop: boolean; mobile: boolean }>({ desktop: false, mobile: false });
@@ -34,29 +33,6 @@ export default function Overview() {
     };
     loadData();
   }, []);
-
-  // 🔥 REAL, SCOPED, DEDUPED STATS
-  useEffect(() => {
-    const fetchStats = async () => {
-      if (!session?.userId || !onboarding?.url) {
-        setStats({ visitors: 0, pageviews: 0, topReferrer: 'N/A', topPage: 'N/A' });
-        return;
-      }
-      let origin;
-      try { origin = new URL(onboarding.url).origin; } catch { return; }
-
-      const { data: rpc } = await supabase.rpc('get_workspace_stats', { p_product_origin: origin });
-      if (rpc) {
-        setStats({
-          visitors: rpc.unique_visitors ?? 0,
-          pageviews: rpc.pageviews ?? 0,
-          topReferrer: rpc.top_referrer || 'Direct',
-          topPage: rpc.top_page ? new URL(rpc.top_page).pathname : 'N/A'
-        });
-      }
-    };
-    fetchStats();
-  }, [session?.userId, onboarding?.url]);
 
   useEffect(() => {
     if (onboarding?.url) {
@@ -97,26 +73,6 @@ export default function Overview() {
         {!onboarding?.url && (
           <Link href="/onboarding" className="bg-slate-900 hover:bg-slate-800 text-white text-sm font-medium px-4 py-2 rounded-lg transition">+ Connect Product</Link>
         )}
-      </div>
-
-      {/* 🔥 REAL KPI GRID */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8">
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500 mb-2">Total Unique Visitors</div>
-          <div className="text-2xl font-bold text-slate-900">{stats.visitors.toLocaleString()}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500 mb-2">Total Pageviews</div>
-          <div className="text-2xl font-bold text-slate-900">{stats.pageviews.toLocaleString()}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500 mb-2">Top Referrer</div>
-          <div className="text-lg font-bold text-slate-900 truncate">{stats.topReferrer}</div>
-        </div>
-        <div className="bg-white border border-slate-200 rounded-xl p-5">
-          <div className="text-xs text-slate-500 mb-2">Most Visited Page</div>
-          <div className="text-lg font-bold text-slate-900 truncate">{stats.topPage}</div>
-        </div>
       </div>
 
       {/* 🔥 VISUAL INSPECTION BLOCK */}
