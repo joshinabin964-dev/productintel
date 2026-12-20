@@ -49,6 +49,7 @@ export default function AIMarketStrategist() {
   const [isExporting, setIsExporting] = useState(false);
 
   const [aiStatus, setAiStatus] = useState('');
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -91,7 +92,7 @@ export default function AIMarketStrategist() {
     try {
       const res = await fetch(`/api/ai-strategist?sessionId=${id}`, { headers: { 'x-user-id': user.id } });
       const data = await res.json();
-      if (data.messages) { setMessages(data.messages); setSessionId(id); }
+      if (data.messages) { setMessages(data.messages); setSessionId(id); setMobileSidebarOpen(false); }
     } catch (e) { console.error(e); }
   };
 
@@ -116,6 +117,7 @@ export default function AIMarketStrategist() {
         setIsCached(false);
         setCachedMessage('');
         setActiveTab('simulator');
+        setMobileSidebarOpen(false);
         window.scrollTo({ top: 0, behavior: 'smooth' });
       }
     } catch (e) { console.error(e); }
@@ -315,10 +317,14 @@ export default function AIMarketStrategist() {
   const friendlySegments = getFriendlySegments();
 
   return (
-    <div className="flex h-[calc(100vh-80px)] bg-white relative">
+    <div className="min-h-[100dvh] bg-white relative flex flex-col lg:flex-row">
       <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
-      <div className={`border-r border-slate-200 bg-slate-50 flex flex-col shrink-0 transition-all duration-300 ${activeTab === 'simulator' ? 'w-64' : 'w-72'}`}>
+      {/* 🔥 MOBILE SIDEBAR OVERLAY */}
+      {mobileSidebarOpen && <div onClick={() => setMobileSidebarOpen(false)} className="lg:hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-30" />}
+
+      {/* 🔥 SIDEBAR: Slide-in drawer on mobile, fixed on desktop */}
+      <aside className={`${mobileSidebarOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 max-w-[85vw] border-r border-slate-200 bg-slate-50 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
         <div className="p-4 border-b border-slate-200 bg-white">
           <button 
             onClick={activeTab === 'chat' ? startNewSession : () => { setSimResult(null); setIsCached(false); setCachedMessage(''); }} 
@@ -368,27 +374,32 @@ export default function AIMarketStrategist() {
             </>
           )}
         </div>
-      </div>
+      </aside>
 
+      {/* 🔥 MAIN CONTENT */}
       <div className="flex-1 flex flex-col min-w-0 bg-white">
-        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-6 bg-white sticky top-0 z-10">
-          <div className="flex items-center gap-4">
-            <h1 className="text-lg font-bold text-slate-900">ProductIntel</h1>
+        {/* 🔥 HEADER: Stacked on mobile */}
+        <div className="h-16 border-b border-slate-200 flex items-center justify-between px-4 md:px-6 bg-white sticky top-0 z-20 print:hidden">
+          <div className="flex items-center gap-2 md:gap-4">
+            <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 transition">
+              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
+            </button>
+            <h1 className="text-base md:text-lg font-bold text-slate-900">ProductIntel</h1>
             <div className="flex bg-slate-100 p-1 rounded-lg">
-              <button onClick={() => setActiveTab('chat')} className={`px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'chat' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>💬 AI Strategist</button>
-              <button onClick={() => setActiveTab('simulator')} className={`px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'simulator' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🧪 Market Simulator</button>
+              <button onClick={() => setActiveTab('chat')} className={`px-3 md:px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'chat' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>💬 AI Strategist</button>
+              <button onClick={() => setActiveTab('simulator')} className={`px-3 md:px-4 py-1.5 text-xs font-bold rounded-md transition ${activeTab === 'simulator' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🧪 Market Simulator</button>
             </div>
           </div>
-          <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2 md:gap-4">
             <button 
               onClick={() => setShowCreditsModal(true)} 
-              className={`px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
+              className={`px-2 md:px-3 py-1.5 rounded-full text-xs font-bold border transition hover:scale-105 cursor-pointer ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}
             >
-              ⚡ {credits} Credits
+              ⚡ {credits}
             </button>
             {activeTab === 'chat' && (
               <>
-                <button onClick={() => fileInputRef.current?.click()} className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
+                <button onClick={() => fileInputRef.current?.click()} className="hidden sm:block px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition">📁 Upload</button>
                 <button onClick={handleExport} className="px-3 py-1.5 text-xs font-medium bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition">📄 Export</button>
               </>
             )}
@@ -397,11 +408,11 @@ export default function AIMarketStrategist() {
 
         {activeTab === 'chat' && (
           <div className="flex-1 flex flex-col overflow-hidden">
-            <div className="flex-1 overflow-y-auto p-6 space-y-6">
+            <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
               {messages.length === 0 && (
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-8 max-w-4xl mx-auto">
                   {SUGGESTED_ACTIONS.map((action, i) => (
-                    <button key={i} onClick={() => sendMessage(action)} className="text-left p-5 bg-white border border-slate-200 rounded-xl hover:border-indigo-300 hover:shadow-md transition group">
+                    <button key={i} onClick={() => sendMessage(action)} className="text-left p-4 md:p-5 bg-white border border-slate-200 rounded-xl hover:border-indigo-300 hover:shadow-md transition group">
                       <span className="text-sm font-medium text-slate-700 group-hover:text-indigo-700">{action}</span>
                     </button>
                   ))}
@@ -409,7 +420,7 @@ export default function AIMarketStrategist() {
               )}
               {messages.map((msg, i) => (
                 <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-                  <div className={`max-w-[85%] rounded-2xl p-5 sm:p-6 shadow-sm border ${msg.role === 'user' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
+                  <div className={`max-w-[90%] md:max-w-[85%] rounded-2xl p-4 sm:p-6 shadow-sm border ${msg.role === 'user' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
                     {msg.role === 'assistant' ? (
                       <div className="prose prose-slate max-w-none prose-sm">
                         <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content || (loading && i === messages.length - 1 ? 'Thinking...' : '')}</ReactMarkdown>
@@ -423,7 +434,7 @@ export default function AIMarketStrategist() {
               )}
               <div ref={messagesEndRef} />
             </div>
-            <div className="p-6 border-t border-slate-200 bg-white">
+            <div className="p-4 md:p-6 border-t border-slate-200 bg-white">
               <div className="max-w-4xl mx-auto relative bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition-shadow shadow-sm">
                 {aiStatus && (
                   <div className="absolute -top-10 left-0 right-0 flex justify-center pointer-events-none">
@@ -441,16 +452,16 @@ export default function AIMarketStrategist() {
         )}
 
         {activeTab === 'simulator' && (
-          <div className="flex-1 overflow-y-auto p-8 bg-slate-50">
-            <div className="max-w-6xl mx-auto space-y-8">
-              <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                <h2 className="text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
+          <div className="flex-1 overflow-y-auto p-4 md:p-8 bg-slate-50">
+            <div className="max-w-6xl mx-auto space-y-6 md:space-y-8">
+              <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
+                <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2">🧪 Launch 1,000 AI Customers <span className="text-xs font-normal text-slate-400 ml-2">(Costs 10 Credits)</span></h2>
                 <p className="text-sm text-slate-500 mb-6">We automatically extract your product info. No writing required.</p>
                 
-                <div className="flex gap-2 mb-4 bg-slate-100 p-1 rounded-lg w-fit">
-                  <button onClick={() => setSimMode('url')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'url' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🌐 Scrape URL</button>
-                  <button onClick={() => setSimMode('connected')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'connected' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>⚡ Connected Product</button>
-                  <button onClick={() => setSimMode('manual')} className={`px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'manual' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>📝 Paste Description</button>
+                <div className="flex gap-2 mb-4 bg-slate-100 p-1 rounded-lg w-fit flex-wrap">
+                  <button onClick={() => setSimMode('url')} className={`px-3 md:px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'url' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>🌐 Scrape URL</button>
+                  <button onClick={() => setSimMode('connected')} className={`px-3 md:px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'connected' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>⚡ Connected Product</button>
+                  <button onClick={() => setSimMode('manual')} className={`px-3 md:px-4 py-2 text-xs font-bold rounded-md transition ${simMode === 'manual' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>📝 Paste Description</button>
                 </div>
 
                 {simMode === 'url' && (
@@ -466,7 +477,7 @@ export default function AIMarketStrategist() {
                   <textarea value={simInput} onChange={(e) => setSimInput(e.target.value)} placeholder="Describe your product manually..." className="w-full p-4 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-indigo-500/20 text-sm" style={{ minHeight: '120px', height: '120px', resize: 'vertical' }} />
                 )}
 
-                <button onClick={runSimulation} disabled={simLoading || (simMode === 'url' && !simUrl) || (simMode === 'connected' && !connectedUrl) || (simMode === 'manual' && !simInput) || credits < 10} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2">
+                <button onClick={runSimulation} disabled={simLoading || (simMode === 'url' && !simUrl) || (simMode === 'connected' && !connectedUrl) || (simMode === 'manual' && !simInput) || credits < 10} className="mt-4 px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-xl transition disabled:opacity-50 flex items-center gap-2 w-full md:w-auto justify-center">
                   {simLoading ? `Simulating... ${simProgress}%` : '🚀 Launch Simulation'}
                 </button>
               </div>
@@ -515,29 +526,29 @@ export default function AIMarketStrategist() {
                     </div>
                   )}
                   
-                  <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
-                      <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score</div>
-                      <div className={`text-4xl font-black ${simResult.validation_score > 70 ? 'text-emerald-500' : simResult.validation_score > 40 ? 'text-amber-500' : 'text-red-500'}`}>{simResult.validation_score}<span className="text-lg text-slate-400">/100</span></div>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
+                      <div className="text-xs font-bold text-slate-400 uppercase mb-2">Validation Score <span className="text-[9px] text-slate-500 block">(Synthetic)</span></div>
+                      <div className={`text-3xl md:text-4xl font-black ${simResult.validation_score > 70 ? 'text-emerald-500' : simResult.validation_score > 40 ? 'text-amber-500' : 'text-red-500'}`}>{simResult.validation_score}<span className="text-lg text-slate-400">/100</span></div>
                     </div>
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Will Buy</div>
-                      <div className="text-4xl font-black text-emerald-600">{simResult.buy_percentage}%</div>
+                      <div className="text-3xl md:text-4xl font-black text-emerald-600">{simResult.buy_percentage}%</div>
                     </div>
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Maybe</div>
-                      <div className="text-4xl font-black text-amber-500">{simResult.maybe_percentage}%</div>
+                      <div className="text-3xl md:text-4xl font-black text-amber-500">{simResult.maybe_percentage}%</div>
                     </div>
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200 text-center">
                       <div className="text-xs font-bold text-slate-400 uppercase mb-2">Will Pass</div>
-                      <div className="text-4xl font-black text-red-500">{simResult.pass_percentage}%</div>
+                      <div className="text-3xl md:text-4xl font-black text-red-500">{simResult.pass_percentage}%</div>
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                      <h3 className="text-lg font-bold text-slate-900 mb-4">🥧 Market Sentiment</h3>
-                      <div className="h-64">
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
+                      <h3 className="text-base md:text-lg font-bold text-slate-900 mb-4">🥧 Market Sentiment</h3>
+                      <div className="h-48 md:h-64">
                         <ResponsiveContainer width="100%" height="100%">
                           <PieChart>
                             <Pie data={pieData} cx="50%" cy="50%" innerRadius={60} outerRadius={90} paddingAngle={5} dataKey="value">
@@ -552,9 +563,9 @@ export default function AIMarketStrategist() {
                       </div>
                     </div>
 
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
-                      <h3 className="text-lg font-bold text-slate-900 mb-4">📊 Purchase Confidence by Tribe</h3>
-                      <div className="h-64">
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
+                      <h3 className="text-base md:text-lg font-bold text-slate-900 mb-4">📊 Purchase Confidence by Tribe</h3>
+                      <div className="h-48 md:h-64">
                         <ResponsiveContainer width="100%" height="100%">
                           <BarChart data={barData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
                             <XAxis dataKey="name" tick={{ fontSize: 10 }} />
@@ -567,9 +578,9 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                  <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
+                      <h3 className="text-base md:text-lg font-bold text-slate-900">🧠 Psychological Friction Heatmap</h3>
                       <span className="text-xs text-slate-500">Across all 10 customer tribes</span>
                     </div>
                     <div className="space-y-4">
@@ -603,9 +614,9 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  <div className="bg-white p-6 rounded-2xl shadow-sm border border-slate-200">
+                  <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center justify-between mb-4">
-                      <h3 className="text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
+                      <h3 className="text-base md:text-lg font-bold text-slate-900">💣 Churn Triggers</h3>
                       <span className="text-xs text-slate-500">What makes each tribe cancel immediately</span>
                     </div>
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -619,8 +630,8 @@ export default function AIMarketStrategist() {
                   </div>
 
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-red-200">
-                      <h3 className="text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-red-200">
+                      <h3 className="text-base md:text-lg font-bold text-red-900 mb-1">🔴 Hostile Segments</h3>
                       <p className="text-xs text-red-600 mb-4">Actively skeptical — looking for reasons to say NO</p>
                       {hostileSegments.length === 0 ? <p className="text-xs text-slate-500">No hostile segments in this run.</p> : (
                         <div className="space-y-3">
@@ -639,8 +650,8 @@ export default function AIMarketStrategist() {
                       )}
                     </div>
 
-                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-emerald-200">
-                      <h3 className="text-lg font-bold text-emerald-900 mb-1">🟢 Friendly Segments</h3>
+                    <div className="bg-white p-4 md:p-6 rounded-2xl shadow-sm border border-emerald-200">
+                      <h3 className="text-base md:text-lg font-bold text-emerald-900 mb-1">🟢 Friendly Segments</h3>
                       <p className="text-xs text-emerald-600 mb-4">Open-minded — evaluating fairly</p>
                       {friendlySegments.length === 0 ? <p className="text-xs text-slate-500">No friendly segments in this run.</p> : (
                         <div className="space-y-3">
@@ -669,10 +680,10 @@ export default function AIMarketStrategist() {
                     </div>
                   </div>
 
-                  <div className="bg-white p-8 rounded-2xl shadow-sm border border-slate-200">
+                  <div className="bg-white p-4 md:p-8 rounded-2xl shadow-sm border border-slate-200">
                     <div className="flex items-center gap-2 mb-4">
-                      <h3 className="text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
-                      <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full uppercase">Ruthless Mode</span>
+                      <h3 className="text-base md:text-lg font-bold text-slate-900">📊 Adversarial VC Intelligence Report</h3>
+                      <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-0.5 rounded-full uppercase">AI-Generated · Ruthless Mode</span>
                     </div>
                     <div className="prose prose-slate max-w-none"><ReactMarkdown components={markdownComponents}>{simResult.final_report}</ReactMarkdown></div>
                   </div>
@@ -691,7 +702,7 @@ export default function AIMarketStrategist() {
 
       {showPaywall && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 text-center relative animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 md:p-8 text-center relative animate-in zoom-in-95 duration-200">
             <button onClick={() => setShowPaywall(false)} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
@@ -710,7 +721,7 @@ export default function AIMarketStrategist() {
 
       {showCreditsModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8 relative animate-in zoom-in-95 duration-200">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 md:p-8 relative animate-in zoom-in-95 duration-200">
             <button onClick={() => setShowCreditsModal(false)} className="absolute top-4 right-4 text-slate-400 hover:text-slate-600">
               <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M6 18L18 6M6 6l12 12" /></svg>
             </button>
@@ -744,20 +755,20 @@ export default function AIMarketStrategist() {
 
       {isExporting && (
         <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
-          <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-8 py-4 flex items-center justify-between shadow-sm no-print">
+          <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex items-center justify-between shadow-sm no-print">
             <div>
-              <h2 className="text-lg font-bold text-slate-900">Export Intelligence Report</h2>
+              <h2 className="text-base md:text-lg font-bold text-slate-900">Export Intelligence Report</h2>
               <p className="text-xs text-slate-500">Preview your document before saving as PDF</p>
             </div>
-            <div className="flex gap-3">
-              <button onClick={() => setIsExporting(false)} className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">Close</button>
-              <button onClick={handlePrint} className="px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
+            <div className="flex gap-2 md:gap-3">
+              <button onClick={() => setIsExporting(false)} className="px-3 md:px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition">Close</button>
+              <button onClick={handlePrint} className="px-3 md:px-4 py-2 text-sm font-medium text-white bg-indigo-600 rounded-lg hover:bg-indigo-700 transition flex items-center gap-2 shadow-sm">
                 <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M17 17h2a2 2 0 002-2v-4a2 2 0 00-2-2H5a2 2 0 00-2 2v4a2 2 0 002 2h2m2 4h6a2 2 0 002-2v-4a2 2 0 00-2-2H9a2 2 0 00-2 2v4a2 2 0 002 2zm8-12V5a2 2 0 00-2-2H9a2 2 0 00-2 2v4h10z" /></svg>
-                Download PDF
+                <span className="hidden sm:inline">Download PDF</span>
               </button>
             </div>
           </div>
-          <div id="printable-report" className="max-w-4xl mx-auto bg-white min-h-[297mm] my-8 p-12 shadow-lg print:shadow-none print:my-0 print:p-8">
+          <div id="printable-report" className="max-w-4xl mx-auto bg-white min-h-[297mm] my-4 md:my-8 p-6 md:p-12 shadow-lg print:shadow-none print:my-0 print:p-8">
             <div className="border-b-2 border-indigo-600 pb-6 mb-10">
               <div className="flex items-center justify-between mb-4">
                 <div className="flex items-center gap-3">
@@ -781,7 +792,7 @@ export default function AIMarketStrategist() {
             {simResult && (
               <div className="mb-12 break-inside-avoid">
                 <h3 className="text-xl font-bold text-slate-900 mb-6 border-b border-slate-200 pb-2">📊 Simulation Results</h3>
-                <div className="grid grid-cols-4 gap-4 mb-8">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4 mb-8">
                   <div className="p-4 bg-slate-50 rounded-lg text-center border border-slate-200">
                     <div className="text-xs text-slate-500 uppercase font-bold">Validation</div>
                     <div className="text-2xl font-black text-indigo-600">{simResult.validation_score}/100</div>
