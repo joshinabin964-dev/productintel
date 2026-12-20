@@ -1,8 +1,43 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-import { crawlKeyPages, searchWeb } from '../../../lib/enrich'; // 🔥 multi-page live crawl
+import { crawlKeyPages, searchWeb } from '../../../lib/enrich';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+
+// 🔥 INDUSTRY LENS: tells the AI what to hunt for per vertical.
+function industryLens(industry: string): string {
+  if (industry === 'local') {
+    return `INDUSTRY: LOCAL SERVICE (dentist, plumber, gym, restaurant, clinic).
+Critical checks (flag as HIGH if missing):
+- Is the phone number a CLICKABLE tel: link? (non-clickable = huge mobile leak)
+- Is the physical address + a map / service area shown?
+- Are hours of operation visible without scrolling?
+- Is there a booking/contact form, and is it short (<=4 fields)?
+- Are tap targets big enough for a thumb on mobile?
+Ignore SaaS-style pricing tables — local services rarely have them.`;
+  }
+  if (industry === 'ecommerce') {
+    return `INDUSTRY: E-COMMERCE (Shopify, WooCommerce).
+Critical checks (flag as HIGH if missing):
+- Is 'Add to Cart' visible above the fold on product pages?
+- Are shipping costs / free-shipping threshold shown BEFORE checkout?
+- Are trust badges (SSL, payment icons, return policy) near the buy button?
+- Are product reviews / ratings displayed?
+- Is the return/refund policy easy to find?
+Ignore blog content depth — e-com buyers care about the cart, not articles.`;
+  }
+  if (industry === 'saas') {
+    return `INDUSTRY: SAAS / TECH.
+Critical checks (flag as HIGH if missing):
+- Is there a clear one-line value proposition above the fold?
+- Is pricing transparent (or a clear 'talk to sales' path)?
+- Is there social proof (logos, testimonials, case studies)?
+- Is the primary CTA action-oriented (not just 'Learn More')?
+- Are key features scannable, not buried?`;
+  }
+  return `INDUSTRY: GENERIC.
+Standard checks: H1 hierarchy, CTA clarity, value proposition, trust signals, footer completeness.`;
+}
 
 // 🔥 1. GOOGLE PAGESPEED API (Real Technical/SEO Data)
 async function getPageSpeedData(url: string) {
@@ -56,19 +91,20 @@ async function getVisionAudit(url: string) {
   } catch (e) { return 'Vision audit failed.'; }
 }
 
-// 🔥 3. MULTI-PAGE SCRAPE + TEXT AI (Real Content/Copy Data — now sees Pricing/About/Features)
-async function getTextAudit(url: string) {
+// 🔥 3. MULTI-PAGE SCRAPE + TEXT AI (now industry-aware)
+async function getTextAudit(url: string, industry: string) {
   try {
-    // 🔥 REPLACED: single homepage scrape → 5-page live crawl (Home, Pricing, About, Features, Contact)
-    const text = await crawlKeyPages(url);
+    const text = await crawlKeyPages(url, industry); // 🔥 industry passed through
     if (!text || text.trim().length < 150) return "Scrape failed.";
     const cleanText = text.substring(0, 5500);
 
-    const prompt = `Analyze this website's text content. The text below may span MULTIPLE pages, each labeled like "--- PRICING (url) ---" or "--- ABOUT (url) ---".
-    Assess: 1. H1/H2 Hierarchy, 2. CTA clarity, 3. Value proposition, 4. Trust signals (testimonials, logos, certifications), 5. Footer completeness.
-    IMPORTANT: When you describe a finding, note WHICH page it came from (e.g. "on /pricing", "on /about", "on homepage"). If a page was not found, say so — do NOT invent content for a page you didn't see.
-    Output ONLY valid JSON:
-    {"hierarchy": "...", "cta": "...", "value_prop": "...", "trust": "...", "footer": "...", "content_score": <1-100>}`;
+    const prompt = `Analyze this website's text content. The text below may span MULTIPLE pages, each labeled like "--- SERVICES ---" or "--- ABOUT ---".
+${industryLens(industry)}
+
+Assess the items in the industry checks above.
+IMPORTANT: When you describe a finding, note WHICH page it came from (e.g. "on /services", "on /contact", "on homepage"). If a page was not found, say so — do NOT invent content for a page you didn't see.
+Output ONLY valid JSON:
+{"hierarchy": "...", "cta": "...", "value_prop": "...", "trust": "...", "footer": "...", "content_score": <1-100>}`;
 
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
@@ -99,17 +135,12 @@ function calculateScores(pageSpeed: any, visionData: any, textData: any) {
   const a11yScore = Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100);
   const visualScore = Math.min(100, Math.max(0, Number(visionData?.visual_score) || 50));
   const contentScore = Math.min(100, Math.max(0, Number(textData?.content_score) || 50));
-  
   const scores = {
-    ui: visualScore,
-    typography: visualScore,
+    ui: visualScore, typography: visualScore,
     ux: Math.round((visualScore + (pageSpeed ? 80 : 50)) / 2),
     responsive: visionData?.mobile ? 80 : 50,
-    seo: seoScore,
-    performance: perfScore,
-    accessibility: a11yScore,
-    security: 85,
-    content: contentScore,
+    seo: seoScore, performance: perfScore, accessibility: a11yScore,
+    security: 85, content: contentScore,
     total: Math.round((visualScore + contentScore + perfScore + seoScore + a11yScore) / 5)
   };
   return scores;
@@ -121,7 +152,6 @@ function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, sco
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
   const lcp = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
   const cls = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
-  
   const findings = [];
   if (perfScore < 50) findings.push({ page: 'Homepage', category: 'Performance', finding: `Low performance score (${perfScore}/100)`, risk: 'Critical', recommendation: 'Optimize images, reduce JS bundle size, enable caching.' });
   if (seoScore < 50) findings.push({ page: 'Homepage', category: 'SEO', finding: `Low SEO score (${seoScore}/100)`, risk: 'High', recommendation: 'Add meta descriptions, improve heading hierarchy, add alt text.' });
@@ -153,8 +183,7 @@ function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, sco
       '16_security': 'Assume HTTPS if site loads over HTTPS.',
       '17_ux': visionData?.nav || 'Data unavailable'
     },
-    findings,
-    scores,
+    findings, scores,
     summary: {
       strengths: [`Performance: ${perfScore}/100`, `SEO: ${seoScore}/100`],
       weaknesses: findings.filter(f => f.risk === 'Critical' || f.risk === 'High').map(f => f.finding),
@@ -171,19 +200,19 @@ export async function POST(request: NextRequest) {
   const { url } = await request.json();
   if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
 
-  // 🔥 COST SAFETY: Check 24h cache first
-  const { data: cachedAudit } = await supabaseAdmin
-    .from('website_audits')
-    .select('*')
-    .eq('user_id', userId)
-    .eq('target_url', url)
-    .order('created_at', { ascending: false })
-    .limit(1)
-    .single();
+  // 🔥 FETCH INDUSTRY from onboarding (the switch we just wired)
+  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('industry').eq('user_id', userId).single();
+  const industry = onboarding?.industry || 'generic';
 
-  if (cachedAudit?.created_at) {
+  // 🔥 COST SAFETY: 24h cache — now industry-aware so a lens change forces a re-run
+  const { data: cachedAudit } = await supabaseAdmin
+    .from('website_audits').select('*').eq('user_id', userId).eq('target_url', url)
+    .order('created_at', { ascending: false }).limit(1).single();
+
+  if (cachedAudit?.created_at && cachedAudit.audit_data) {
     const isFresh = (Date.now() - new Date(cachedAudit.created_at).getTime()) < CACHE_TTL_MS;
-    if (isFresh && cachedAudit.audit_data) {
+    const sameIndustry = cachedAudit.audit_data?.industry === industry; // 🔥 guard
+    if (isFresh && sameIndustry) {
       return NextResponse.json({ ...cachedAudit, cached: true, message: 'Loaded from 24h cache — 0 API calls used.' });
     }
   }
@@ -194,11 +223,11 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Insufficient credits (need 5 for full audit)', requiresUpgrade: true }, { status: 402 });
   }
 
-  // 1. Fire all three data sources in parallel
+  // 1. Fire all three data sources in parallel (text audit now gets industry)
   const [pageSpeed, visionRaw, textRaw] = await Promise.all([
     getPageSpeedData(url),
     getVisionAudit(url),
-    getTextAudit(url)
+    getTextAudit(url, industry)
   ]);
 
   const visionSkipped = visionRaw === '__VISION_SKIPPED__';
@@ -231,24 +260,25 @@ export async function POST(request: NextRequest) {
 
   // 4. Final Orchestrator: Map everything to the 21-Section Template
   const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page).
-  
-  REAL DATA:
-  - Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcp}, CLS: ${cls}, INP: ${inp}.` : 'NOT MEASURED (PageSpeed unavailable).'}
-  - Visual/UI [[2]]: ${visionSkipped ? 'NOT MEASURED (no vision model configured).' : (visionFailed ? 'NOT MEASURED (vision unavailable).' : JSON.stringify(visionData))}
-  - Content/Copy [[3]]: ${textFailed ? 'NOT MEASURED (text scrape failed).' : JSON.stringify(textData)}
 
-  Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
-  
-  For each finding, state which data source it came from ([[1]], [[2]], or [[3]]). The Text AI data covers multiple pages (homepage, /pricing, /about, /features, /contact) — when a finding is about pricing or trust, note the page (e.g. "on /pricing").
-  NEVER invent metrics or content for a page that was not found. If a source says NOT MEASURED, write "Not measured" and move on.
+${industryLens(industry)}
 
-  Output ONLY valid JSON matching this structure:
-  {
-    "sections": { "1_overview": "...", "2_ui": "...", "3_typography": "...", "4_color": "...", "5_spacing": "...", "6_header": "...", "7_hero": "...", "8_buttons": "...", "9_images": "...", "10_responsive": "...", "11_seo": "...", "12_performance": "...", "13_accessibility": "...", "14_content": "...", "15_footer": "...", "16_security": "...", "17_ux": "..." },
-    "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]" } ],
-    "scores": { "ui": ${scores.ui}, "typography": ${scores.typography}, "ux": ${scores.ux}, "responsive": ${scores.responsive}, "seo": ${scores.seo}, "performance": ${scores.performance}, "accessibility": ${scores.accessibility}, "security": ${scores.security}, "content": ${scores.content}, "total": ${scores.total} },
-    "summary": { "strengths": ["...", "..."], "weaknesses": ["...", "..."], "improvements": ["...", "..."], "conclusion": "..." }
-  }`;
+REAL DATA:
+- Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcp}, CLS: ${cls}, INP: ${inp}.` : 'NOT MEASURED (PageSpeed unavailable).'}
+- Visual/UI [[2]]: ${visionSkipped ? 'NOT MEASURED (no vision model configured).' : (visionFailed ? 'NOT MEASURED (vision unavailable).' : JSON.stringify(visionData))}
+- Content/Copy [[3]]: ${textFailed ? 'NOT MEASURED (text scrape failed).' : JSON.stringify(textData)}
+
+Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
+For each finding, state which data source it came from ([[1]], [[2]], or [[3]]) and which page it was on.
+NEVER invent metrics or content for a page that was not found. If a source says NOT MEASURED, write "Not measured" and move on.
+
+Output ONLY valid JSON matching this structure:
+{
+  "sections": { "1_overview": "...", "2_ui": "...", "3_typography": "...", "4_color": "...", "5_spacing": "...", "6_header": "...", "7_hero": "...", "8_buttons": "...", "9_images": "...", "10_responsive": "...", "11_seo": "...", "12_performance": "...", "13_accessibility": "...", "14_content": "...", "15_footer": "...", "16_security": "...", "17_ux": "..." },
+  "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]" } ],
+  "scores": { "ui": ${scores.ui}, "typography": ${scores.typography}, "ux": ${scores.ux}, "responsive": ${scores.responsive}, "seo": ${scores.seo}, "performance": ${scores.performance}, "accessibility": ${scores.accessibility}, "security": ${scores.security}, "content": ${scores.content}, "total": ${scores.total} },
+  "summary": { "strengths": ["...", "..."], "weaknesses": ["...", "..."], "improvements": ["...", "..."], "conclusion": "..." }
+}`;
 
   const orchestratorRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
     method: 'POST',
@@ -265,7 +295,7 @@ export async function POST(request: NextRequest) {
 
   finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated.";
   finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
-
+  finalReport.industry = industry; // 🔥 stored so cache + PDF know the lens used
   finalReport.scores = scores;
 
   // 5. Deduct credits
