@@ -62,12 +62,12 @@ export default function Overview() {
   if (loading) return <div className="p-8 text-center text-slate-500">Loading dashboard...</div>;
 
   return (
-    <div className="p-6 md:p-8 max-w-7xl mx-auto">
+    <div className="p-4 md:p-8 max-w-7xl mx-auto">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-8 gap-4">
+      <div className="flex flex-col md:flex-row md:items-center md:justify-between mb-6 md:mb-8 gap-4">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">{greeting}, {session?.name}.</h1>
-          <p className="text-slate-600 mt-1">
+          <h1 className="text-xl md:text-2xl font-bold text-slate-900">{greeting}, {session?.name}.</h1>
+          <p className="text-slate-600 text-sm md:text-base mt-1">
             {onboarding?.url ? `Tracking active for ${onboarding.url}.` : 'Let\'s get your first product connected.'}
           </p>
         </div>
@@ -85,7 +85,7 @@ export default function Overview() {
           </div>
         ) : auditMetrics ? (
           <div className="space-y-6 mb-8">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 md:gap-6">
               <div className="bg-white border border-slate-200 rounded-xl overflow-hidden shadow-sm">
                 <div className="bg-slate-50 px-4 py-3 border-b border-slate-200 flex items-center justify-between">
                   <h3 className="text-sm font-bold text-slate-900">Desktop Inspection</h3>
@@ -104,7 +104,8 @@ export default function Overview() {
                   <h3 className="text-sm font-bold text-slate-900">Mobile Inspection</h3>
                   <span className="text-[10px] uppercase font-bold text-slate-500">375px</span>
                 </div>
-                <div className="aspect-[9/16] max-h-[320px] bg-slate-100 flex items-center justify-center mx-auto w-full max-w-[220px] rounded-b-xl border-x border-b border-slate-200">
+                {/* 🔥 MOBILE FIX: Increased max-width so it looks substantial on phones */}
+                <div className="aspect-[9/16] max-h-[320px] bg-slate-100 flex items-center justify-center mx-auto w-full max-w-[260px] rounded-b-xl border-x border-b border-slate-200">
                   {auditMetrics.pageScreenshotMobile && !imgFailed.mobile ? (
                     <img src={auditMetrics.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" loading="lazy" onError={() => setImgFailed(p => ({ ...p, mobile: true }))} />
                   ) : (
@@ -114,9 +115,9 @@ export default function Overview() {
               </div>
             </div>
 
-            <div className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
+            <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-6 shadow-sm">
               <div className="flex items-center justify-between mb-4">
-                <h3 className="text-lg font-bold text-slate-900">Real Performance Metrics (Google PageSpeed)</h3>
+                <h3 className="text-base md:text-lg font-bold text-slate-900">Real Performance Metrics (Google PageSpeed)</h3>
                 {auditMetrics.lighthouseScore > 0 && (
                   <span className={`px-3 py-1 rounded-full text-xs font-bold border ${
                     auditMetrics.lighthouseScore >= 90 ? 'bg-emerald-100 text-emerald-800 border-emerald-200' :
@@ -125,20 +126,20 @@ export default function Overview() {
                   }`}>Accessibility: {auditMetrics.lighthouseScore}/100</span>
                 )}
               </div>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3 md:gap-4">
+                <div className="p-3 md:p-4 bg-slate-50 rounded-lg border border-slate-100">
                   <div className="text-xs text-slate-500 uppercase font-bold mb-1">LCP (Loading)</div>
                   <div className={`text-2xl font-bold ${getCWVColor(auditMetrics.coreWebVitals?.lcp || 0, 'lcp')}`}>
                     {auditMetrics.coreWebVitals?.lcp ? `${(auditMetrics.coreWebVitals.lcp / 1000).toFixed(1)}s` : 'N/A'}
                   </div>
                 </div>
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
+                <div className="p-3 md:p-4 bg-slate-50 rounded-lg border border-slate-100">
                   <div className="text-xs text-slate-500 uppercase font-bold mb-1">CLS (Stability)</div>
                   <div className={`text-2xl font-bold ${getCWVColor(auditMetrics.coreWebVitals?.cls || 0, 'cls')}`}>
                     {auditMetrics.coreWebVitals?.cls ? auditMetrics.coreWebVitals.cls.toFixed(2) : 'N/A'}
                   </div>
                 </div>
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100">
+                <div className="p-3 md:p-4 bg-slate-50 rounded-lg border border-slate-100">
                   <div className="text-xs text-slate-500 uppercase font-bold mb-1">INP (Responsiveness)</div>
                   <div className={`text-2xl font-bold ${getCWVColor(auditMetrics.coreWebVitals?.inp || 0, 'inp')}`}>
                     {auditMetrics.coreWebVitals?.inp ? `${auditMetrics.coreWebVitals.inp}ms` : 'N/A'}
