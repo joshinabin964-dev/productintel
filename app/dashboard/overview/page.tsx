@@ -52,6 +52,7 @@ export default function Overview() {
   const greeting = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
 
   const getCWVColor = (value: number, type: 'lcp' | 'cls' | 'inp') => {
+    if (!value) return 'text-slate-400'; // 🔥 FIX: unmeasured = grey, not green
     if (type === 'lcp') return value <= 2500 ? 'text-emerald-600' : value <= 4000 ? 'text-amber-600' : 'text-red-600';
     if (type === 'cls') return value <= 0.1 ? 'text-emerald-600' : value <= 0.25 ? 'text-amber-600' : 'text-red-600';
     if (type === 'inp') return value <= 200 ? 'text-emerald-600' : value <= 500 ? 'text-amber-600' : 'text-red-600';
