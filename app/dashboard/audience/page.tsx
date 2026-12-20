@@ -381,9 +381,10 @@ export default function AIMarketStrategist() {
         {/* 🔥 HEADER: mobile-optimized — no clipped Export */}
         <div className="h-16 border-b border-slate-200 flex items-center justify-between px-3 md:px-6 bg-white sticky top-0 z-20 print:hidden">
           <div className="flex items-center gap-2 md:gap-4 min-w-0">
-            <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 -ml-1 text-slate-600 hover:text-slate-900 transition flex-shrink-0">
-              <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M4 6h16M4 12h16M4 18h16"/></svg>
-            </button>
+ <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden flex items-center gap-1.5 px-2 py-1.5 -ml-1 text-slate-600 hover:text-slate-900 hover:bg-slate-100 rounded-lg transition flex-shrink-0">
+  <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+  <span className="text-[11px] font-bold uppercase tracking-wide">Sessions</span>
+</button>
             <h1 className="hidden md:block text-lg font-bold text-slate-900 whitespace-nowrap">ProductIntel</h1>
             <div className="flex bg-slate-100 p-1 rounded-lg flex-shrink-0">
               <button onClick={() => setActiveTab('chat')} className={`px-3 py-1.5 text-xs font-bold rounded-md transition whitespace-nowrap ${activeTab === 'chat' ? 'bg-white text-indigo-600 shadow-sm' : 'text-slate-500 hover:text-slate-700'}`}>
