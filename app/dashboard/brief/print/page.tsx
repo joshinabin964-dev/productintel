@@ -4,7 +4,9 @@ import { supabase } from '../../../../lib/supabaseClient';
 
 export default function BriefPrint() {
   const [brief, setBrief] = useState<any>(null);
-  const [fixes, setFixes] = useState<any>(null);
+  const [audit, setAudit] = useState<any>(null);
+  const [competitors, setCompetitors] = useState<any[]>([]);
+  const [crawl, setCrawl] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
@@ -18,23 +20,88 @@ export default function BriefPrint() {
       if (settings?.agency_name) setAgencyName(settings.agency_name);
       if (settings?.agency_logo) setAgencyLogo(settings.agency_logo);
 
-      const briefRes = await fetch('/api/brief', { headers: { 'x-user-id': user.id } });
-      const briefData = await briefRes.json();
-      if (briefRes.ok) setBrief(briefData);
+      const [briefRes, auditRes, compRes, onbRes] = await Promise.all([
+        fetch('/api/brief', { headers: { 'x-user-id': user.id } }),
+        fetch('/api/website-audit', { headers: { 'x-user-id': user.id } }),
+        fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } }),
+        fetch('/api/onboarding', { headers: { 'x-user-id': user.id } }).catch(() => null),
+      ]);
 
-      const fixesRes = await fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } });
-      const fixesData = await fixesRes.json();
-      if (fixesRes.ok) setFixes(fixesData);
+      if (briefRes.ok) setBrief(await briefRes.json());
+      if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
+      if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
+
+      let url = '';
+      if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; }
+      if (url) {
+        const cr = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
+        if (cr.ok) { const cd = await cr.json(); if (cd?.metrics) setCrawl(cd.metrics); }
+      }
 
       setLoading(false);
     };
     loadData();
   }, []);
 
+  useEffect(() => {
+    const url = audit?.target_url;
+    if (url && !crawl) {
+      fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) })
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.metrics) setCrawl(d.metrics); })
+        .catch(() => {});
+    }
+  }, [audit]);
+
   if (loading) return <div className="p-10 text-center">Loading report...</div>;
 
   const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   const brandLabel = agencyName || 'ProductIntel AI Consultancy';
+
+  // ---- REAL DATA DERIVATION (same as on-screen brief) ----
+  const scores = audit?.scores || audit?.audit_data?.scores || {};
+  const totalScore = scores.total || 0;
+  const findings = audit?.audit_data?.findings || [];
+  const sections = audit?.audit_data?.sections || {};
+
+  const matchFinding = (kws: string[]) => findings.find(f => {
+    const t = ((f.category || '') + ' ' + (f.finding || '')).toLowerCase();
+    return kws.some(k => t.includes(k));
+  });
+  const statusOf = (f: any): 'fail' | 'warn' | 'unknown' => {
+    if (!f) return 'unknown';
+    return (f.risk === 'Critical' || f.risk === 'High') ? 'fail' : 'warn';
+  };
+
+  const seoItems = [
+    { label: 'Meta Description', f: matchFinding(['meta', 'description']) },
+    { label: 'H1 Tag', f: matchFinding(['h1', 'heading']) },
+    { label: 'Image Alt Text', f: matchFinding(['alt', 'image alt']) },
+    { label: 'Heading Hierarchy', f: matchFinding(['heading hierarchy', 'h2', 'h3']) },
+  ];
+
+  const ctaFinding = matchFinding(['cta', 'call to action', 'button']);
+  const trustFinding = matchFinding(['trust', 'testimonial', 'badge', 'logo']);
+
+  const priorityCounts = findings.reduce((acc: any, f: any) => { acc[f.risk] = (acc[f.risk] || 0) + 1; return acc; }, {});
+  const pieData = [
+    { name: 'Critical', value: priorityCounts['Critical'] || 0, color: '#ef4444' },
+    { name: 'High', value: priorityCounts['High'] || 0, color: '#f59e0b' },
+    { name: 'Medium', value: priorityCounts['Medium'] || 0, color: '#3b82f6' },
+    { name: 'Low', value: priorityCounts['Low'] || 0, color: '#10b981' },
+  ].filter(d => d.value > 0);
+
+  const storyParagraphs = (brief?.story || '').replace(/\\n/g, '\n').split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
+
+  const Badge = ({ status }: { status: 'fail' | 'warn' | 'unknown' | 'pass' }) => {
+    const map = {
+      pass: { c: 'bg-emerald-100 text-emerald-700', t: '✓' },
+      fail: { c: 'bg-red-100 text-red-700', t: '✗' },
+      warn: { c: 'bg-amber-100 text-amber-700', t: '!' },
+      unknown: { c: 'bg-slate-100 text-slate-400', t: '–' },
+    }[status];
+    return <div className={`w-6 h-6 rounded-full flex items-center justify-center text-xs font-bold flex-shrink-0 ${map.c} print:border print:border-current`}>{map.t}</div>;
+  };
 
   return (
     <>
@@ -46,11 +113,14 @@ export default function BriefPrint() {
             -webkit-print-color-adjust: exact !important;
             print-color-adjust: exact !important; color-adjust: exact !important;
           }
+          .no-print { display: none !important; }
+          .page-break { break-after: page; }
+          .avoid-break { break-inside: avoid; }
         }
       `}</style>
 
       <div className="bg-gray-100 min-h-screen py-10 print:bg-white print:p-0 print:m-0">
-        <div className="max-w-[210mm] mx-auto mb-6 flex justify-between items-center print:hidden">
+        <div className="max-w-[210mm] mx-auto mb-6 flex justify-between items-center print:hidden no-print">
           <button onClick={() => window.history.back()} className="text-slate-600 hover:text-slate-900">← Back to Brief</button>
           <button onClick={() => window.print()} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-lg">
             🖨️ Save as PDF
@@ -60,7 +130,7 @@ export default function BriefPrint() {
         <div className="max-w-[210mm] mx-auto bg-white shadow-2xl print:shadow-none print:max-w-none">
           
           {/* PAGE 1: COVER */}
-          <div className="h-[297mm] p-12 flex flex-col justify-between border-b-4 border-indigo-600 print:border-b-4 print:border-indigo-600">
+          <div className="h-[297mm] p-12 flex flex-col justify-between border-b-4 border-indigo-600 print:border-b-4 print:border-indigo-600 page-break">
             <div>
               {agencyLogo && <img src={agencyLogo} alt="Agency Logo" className="h-16 mb-8 object-contain" />}
               <div className="text-xs font-bold text-indigo-600 tracking-[0.2em] uppercase mb-4">Confidential Strategy Report</div>
@@ -82,15 +152,22 @@ export default function BriefPrint() {
           </div>
 
           {/* PAGE 2: EXECUTIVE SUMMARY */}
-          <div className="p-12 min-h-[297mm] print:min-h-[297mm]">
+          <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">1. Executive Summary</h2>
-            <div className="space-y-6 text-lg text-slate-700 leading-relaxed">
-              {brief?.story?.replace(/\\n/g, '\n').split('\n').map((p: string, i: number) => (
-                p.trim() && <p key={i}>{p}</p>
-              ))}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center mb-8">
+              <div className="flex flex-col items-center justify-center">
+                <div className="relative w-32 h-32">
+                  <svg className="w-full h-full transform -rotate-90"><circle cx="64" cy="64" r="56" stroke="#e2e8f0" strokeWidth="12" fill="none" /><circle cx="64" cy="64" r="56" stroke={totalScore >= 70 ? '#10b981' : totalScore >= 40 ? '#f59e0b' : '#ef4444'} strokeWidth="12" fill="none" strokeDasharray={`${(totalScore / 100) * 351.86} 351.86`} strokeLinecap="round" /></svg>
+                  <div className="absolute inset-0 flex items-center justify-center"><span className="text-3xl font-black text-slate-900">{totalScore}</span></div>
+                </div>
+                <span className="text-xs font-bold text-slate-500 uppercase mt-2">Overall Health</span>
+              </div>
+              <div className="md:col-span-2 space-y-3">
+                {storyParagraphs.map((p: string, i: number) => <p key={i} className="text-sm md:text-base text-slate-700 leading-relaxed">{p}</p>)}
+              </div>
             </div>
             
-            <div className="mt-16 bg-slate-50 p-8 rounded-xl border border-slate-200">
+            <div className="mt-16 bg-slate-50 p-8 rounded-xl border border-slate-200 avoid-break">
               <h3 className="text-sm font-bold text-indigo-600 uppercase tracking-wider mb-4">The Proof (Data Sources)</h3>
               <ul className="space-y-3">
                 {brief?.proof?.map((point: string, i: number) => (
@@ -102,51 +179,164 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 3: NEXT 3 FIXES */}
-          <div className="p-12 min-h-[297mm] print:min-h-[297mm]">
-            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">2. The Next 3 High-Impact Fixes</h2>
-            <div className="space-y-8">
-              {fixes?.fixes?.map((fix: any, i: number) => (
-                <div key={i} className="border border-slate-200 rounded-xl p-6 break-inside-avoid">
-                  <div className="flex justify-between items-start mb-4">
-                    <h3 className="text-xl font-bold text-slate-900">Fix #{i + 1}: {fix.theme}</h3>
-                    <div className="flex gap-1">
-                      {fix.sources?.map((s: string) => (
-                        <span key={s} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded uppercase">{s}</span>
-                      ))}
-                    </div>
-                  </div>
-                  
-                  <div className="grid grid-cols-2 gap-4 mb-4">
-                    <div className="bg-red-50 p-4 rounded border border-red-100 print:bg-red-50 print:border-red-100">
-                      <div className="text-xs font-bold text-red-700 uppercase mb-1">❌ Current State</div>
-                      <p className="text-sm text-red-900">{fix.before}</p>
-                    </div>
-                    <div className="bg-emerald-50 p-4 rounded border border-emerald-100 print:bg-emerald-50 print:border-emerald-100">
-                      <div className="text-xs font-bold text-emerald-700 uppercase mb-1">✅ The Fix</div>
-                      <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
-                    </div>
-                  </div>
-                  
-                  {/* 🔥 NEW: Bracket Disclaimer for PDF */}
-                  {fix.after.includes('[') && (
-                    <p className="text-[10px] text-amber-600 mt-2 font-medium print:text-amber-700">
-                      ⚠️ Replace any [BRACKETED] text with your real data before publishing.
-                    </p>
-                  )}
+          {/* PAGE 3: WEBSITE PERFORMANCE + SEO */}
+          <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">2. Website Performance</h2>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-12">
+              {[
+                { label: 'Performance', score: scores.performance, color: 'bg-blue-500' },
+                { label: 'SEO', score: scores.seo, color: 'bg-emerald-500' },
+                { label: 'Accessibility', score: scores.accessibility, color: 'bg-purple-500' },
+              ].map((m, i) => (
+                <div key={i} className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
+                  <div className="flex justify-between items-center mb-2"><span className="text-xs font-bold text-slate-600 uppercase">{m.label}</span><span className="text-lg font-black text-slate-900">{m.score ?? 'N/A'}</span></div>
+                  <div className="w-full bg-slate-200 rounded-full h-2"><div className={`${m.color} h-2 rounded-full transition-all`} style={{ width: `${m.score || 0}%` }}></div></div>
+                </div>
+              ))}
+            </div>
 
-                  <p className="text-sm text-slate-600"><strong>Strategy:</strong> {fix.action}</p>
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">3. On-Page SEO Audit</h2>
+            <p className="text-xs text-slate-500 mb-6">✓/✗/! only appear where the audit flagged an issue. "–" = not assessed by this scan.</p>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {seoItems.map((it, i) => (
+                <div key={i} className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
+                  <Badge status={statusOf(it.f)} />
+                  <span className="text-sm font-medium text-slate-700">{it.label}</span>
+                  {it.f && <span className="ml-auto text-[10px] font-bold text-slate-400 uppercase">{it.f.risk}</span>}
                 </div>
               ))}
             </div>
           </div>
 
-          {/* PAGE 4: 4-WEEK PLAN */}
+          {/* PAGE 4: UI/UX + CONVERSION */}
+          <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">4. UI/UX Analysis</h2>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
+              <div className="avoid-break">
+                <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Desktop (1024px)</h3>
+                <div className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center">
+                  {crawl?.pageScreenshotDesktop ? <img src={crawl.pageScreenshotDesktop} alt="Desktop" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-sm p-4 text-center">Screenshot unavailable.</span>}
+                </div>
+                {sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && <p className="text-xs text-slate-600 mt-2">{sections['2_ui']}</p>}
+              </div>
+              <div className="avoid-break">
+                <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Mobile (375px)</h3>
+                <div className="aspect-[9/16] max-h-[300px] bg-slate-100 rounded-lg overflow-hidden border border-slate-200 mx-auto w-full max-w-[200px] flex items-center justify-center">
+                  {crawl?.pageScreenshotMobile ? <img src={crawl.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-xs p-4 text-center">Screenshot unavailable.</span>}
+                </div>
+                {sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && <p className="text-xs text-slate-600 mt-2">{sections['10_responsive']}</p>}
+              </div>
+            </div>
+
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">5. Conversion Optimization</h2>
+            <div className="mb-4 avoid-break">
+              <div className="flex justify-between text-xs font-bold text-slate-700 mb-1"><span>Content Score</span><span className="text-indigo-600">{scores.content ?? 'N/A'}/100</span></div>
+              <div className="w-full bg-slate-100 rounded-full h-2"><div className="bg-indigo-500 h-2 rounded-full" style={{ width: `${scores.content || 0}%` }}></div></div>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className={`p-3 rounded-lg border ${ctaFinding ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
+                <div className="text-xs font-bold text-slate-700 mb-1">CTA</div>
+                <div className="text-xs text-slate-600">{ctaFinding ? ctaFinding.finding : 'No CTA issue flagged in this scan.'}</div>
+              </div>
+              <div className={`p-3 rounded-lg border ${trustFinding ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
+                <div className="text-xs font-bold text-slate-700 mb-1">Trust Signals</div>
+                <div className="text-xs text-slate-600">{trustFinding ? trustFinding.finding : 'No trust-signal issue flagged in this scan.'}</div>
+              </div>
+            </div>
+          </div>
+
+          {/* PAGE 5: CONTENT + COMPETITOR */}
+          <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">6. Content Analysis</h2>
+            <div className="space-y-3 mb-12">
+              {sections['14_content'] && sections['14_content'] !== 'Data unavailable' && (
+                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break"><h3 className="text-sm font-bold text-slate-900 mb-1">Value Proposition</h3><p className="text-sm text-slate-700">{sections['14_content']}</p></div>
+              )}
+              {sections['15_footer'] && sections['15_footer'] !== 'Data unavailable' && (
+                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break"><h3 className="text-sm font-bold text-slate-900 mb-1">Footer</h3><p className="text-sm text-slate-700">{sections['15_footer']}</p></div>
+              )}
+              {(!sections['14_content'] || sections['14_content'] === 'Data unavailable') && (!sections['15_footer'] || sections['15_footer'] === 'Data unavailable') && (
+                <p className="text-sm text-slate-500">No content analysis captured — run a fresh audit with the text crawler enabled.</p>
+              )}
+            </div>
+
+            {competitors.length > 0 && (
+              <>
+                <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">7. Competitor Comparison</h2>
+                <div className="space-y-4">
+                  {competitors.slice(0, 3).map((comp, i) => (
+                    <div key={i} className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
+                      <div className="font-bold text-slate-900 mb-1 text-sm break-all">{comp.name || comp.url}</div>
+                      <div className="text-xs text-slate-600">{comp.analysis?.kill_shot || 'No strategic data available.'}</div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* PAGE 6: TECHNICAL + PRIORITY */}
+          <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">8. Technical & Mobile Audit</h2>
+            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-12">
+              {[
+                { label: 'HTTPS', status: (audit.target_url || '').startsWith('https') ? 'pass' : 'fail' },
+                { label: 'Fast Load', status: (scores.performance || 0) >= 50 ? 'pass' : (scores.performance || 0) > 0 ? 'warn' : 'unknown' },
+                { label: 'Mobile Friendly', status: 'unknown' },
+                { label: 'No Mixed Content', status: 'unknown' },
+              ].map((item, i) => (
+                <div key={i} className={`p-3 rounded-lg border text-center ${item.status === 'pass' ? 'bg-emerald-50 border-emerald-200' : item.status === 'fail' ? 'bg-red-50 border-red-200' : item.status === 'warn' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
+                  <div className={`text-lg font-bold mb-1 ${item.status === 'pass' ? 'text-emerald-700' : item.status === 'fail' ? 'text-red-700' : item.status === 'warn' ? 'text-amber-700' : 'text-slate-400'}`}>{item.status === 'pass' ? '✓' : item.status === 'fail' ? '✗' : item.status === 'warn' ? '!' : '–'}</div>
+                  <div className="text-xs font-medium text-slate-700">{item.label}</div>
+                  {item.status === 'unknown' && <div className="text-[9px] text-slate-400 mt-0.5">Not assessed</div>}
+                </div>
+              ))}
+            </div>
+
+            {findings.length > 0 && (
+              <>
+                <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">9. Priority Issues</h2>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
+                  <div className="h-48 avoid-break">
+                    <div className="flex items-center justify-center h-full">
+                      <div className="relative w-40 h-40">
+                        <svg className="w-full h-full transform -rotate-90">
+                          {pieData.map((entry, i) => {
+                            const total = pieData.reduce((sum, d) => sum + d.value, 0);
+                            const offset = pieData.slice(0, i).reduce((sum, d) => sum + d.value, 0);
+                            const dashArray = `${(entry.value / total) * 351.86} 351.86`;
+                            const dashOffset = -(offset / total) * 351.86;
+                            return <circle key={i} cx="80" cy="80" r="56" stroke={entry.color} strokeWidth="24" fill="none" strokeDasharray={dashArray} strokeDashoffset={dashOffset} />;
+                          })}
+                        </svg>
+                        <div className="absolute inset-0 flex items-center justify-center">
+                          <div className="text-center">
+                            <div className="text-2xl font-black text-slate-900">{findings.length}</div>
+                            <div className="text-[10px] text-slate-500 uppercase">Issues</div>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex justify-center gap-4 mt-4 text-[10px]">
+                      {pieData.map((d, i) => <div key={i} className="flex items-center gap-1"><div className="w-3 h-3 rounded" style={{ backgroundColor: d.color }}></div><span>{d.name}: {d.value}</span></div>)}
+                    </div>
+                  </div>
+                  <div className="space-y-2">
+                    {findings.slice(0, 3).map((f: any, i: number) => (
+                      <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg avoid-break"><div className="text-xs font-bold text-red-900 mb-1">{f.risk} Risk</div><div className="text-xs text-red-800">{f.finding}</div></div>
+                    ))}
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* PAGE 7: 30-DAY ACTION PLAN */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm]">
-            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">3. The 4-Week Execution Plan</h2>
+            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">10. 30-Day Action Plan</h2>
             <div className="space-y-8">
               {brief?.plan?.map((week: any, i: number) => (
-                <div key={i} className="flex gap-6 break-inside-avoid">
+                <div key={i} className="flex gap-6 avoid-break">
                   <div className="w-24 flex-shrink-0">
                     <div className="text-sm font-bold text-indigo-600 uppercase">{week.week}</div>
                   </div>
@@ -166,6 +356,7 @@ export default function BriefPrint() {
             
             <div className="mt-20 pt-8 border-t border-slate-200 text-center">
               <p className="text-xs text-slate-400">Prepared by {brandLabel}. Confidential.</p>
+              <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>
             </div>
           </div>
 
