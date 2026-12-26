@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v10-problem-only';
+const ENGINE_VERSION = 'v11-verify-only';
 const AFTER_MAX = 140;
 const COPY_READY_MAX = 100;
 
@@ -16,78 +16,74 @@ const THEME_TITLES: Record<string, string> = {
   'Checkout': 'Streamline checkout',
   'SEO': 'Fix heading & meta structure',
   'Content': 'Tighten your copy',
+  'Footer': 'Add footer navigation',
 };
 
 const THEME_KEYWORDS: Record<string, string[]> = {
-  'Performance': ['inp', 'lcp', 'cls', 'core web vitals', 'interaction to next paint', 'largest contentful', 'cumulative layout'],
-  'Speed': ['speed', 'load', 'performance', 'slow', 'optimize', 'image size', 'render', 'bundle'],
-  'CTA': ['cta', 'call to action', 'call-to-action', 'button', 'subscribe', 'sign up', 'signup', 'get started', 'try free', 'book now', 'contact'],
-  'Trust': ['trust', 'badge', 'testimonial', 'security', 'certification', 'guarantee', 'press mention'],
-  'Pricing': ['price', 'cost', 'expensive', 'plan', 'subscription', 'fee', 'billing'],
-  'Mobile': ['mobile', 'responsive', 'phone', 'tablet', 'viewport', 'tap target'],
-  'Checkout': ['checkout', 'cart', 'payment', 'purchase', 'shipping'],
-  'SEO': ['seo', 'meta', 'title', 'description', 'h1', 'heading', 'keyword', 'alt text'],
-  'Content': ['content', 'copy', 'text', 'blog', 'article', 'typo', 'value proposition'],
+  'Performance': ['inp', 'lcp', 'cls', 'core web vitals'],
+  'Speed': ['speed', 'load', 'performance', 'slow'],
+  'CTA': ['cta', 'call to action', 'button', 'subscribe', 'sign up'],
+  'Trust': ['trust', 'badge', 'testimonial', 'security', 'certification'],
+  'Pricing': ['price', 'cost', 'expensive', 'plan'],
+  'Mobile': ['mobile', 'responsive', 'viewport'],
+  'Checkout': ['checkout', 'cart', 'payment'],
+  'SEO': ['seo', 'meta', 'title', 'h1', 'heading'],
+  'Content': ['content', 'copy', 'text', 'blog'],
+  'Footer': ['footer', 'navigation', 'contact info', 'legal'],
 };
-const THEME_ORDER = ['Performance', 'Speed', 'CTA', 'Trust', 'Pricing', 'Mobile', 'Checkout', 'SEO', 'Content'];
 
 function industryLens(industry: string): string {
-  if (industry === 'local') return `This is a LOCAL SERVICE business. A good fix talks about: tap-to-call phone, visible hours + address + map, short booking form, thumb-friendly CTAs. Do NOT suggest SaaS pricing tables.`;
-  if (industry === 'ecommerce') return `This is an E-COMMERCE store. A good fix talks about: visible "Add to Cart", shipping shown before checkout, trust badges near buy button, product reviews. Do NOT suggest blog/SEO depth.`;
-  if (industry === 'saas') return `This is a SAAS / TECH product. A good fix talks about: one-line value prop, transparent pricing, social proof, action-oriented CTA.`;
-  return `This is a GENERIC website. Use standard conversion best practices: clear H1, visible CTA, trust signals, complete footer.`;
+  if (industry === 'local') return `LOCAL SERVICE: Focus on phone, address, hours, short forms.`;
+  if (industry === 'ecommerce') return `E-COMMERCE: Focus on cart, shipping, trust badges.`;
+  if (industry === 'saas') return `SAAS: Focus on value prop, pricing, social proof.`;
+  return `GENERIC: Focus on clear H1, CTA, trust, footer.`;
 }
 
 function findTheme(text: string): string {
   if (!text) return 'General';
   const lower = ' ' + text.toLowerCase() + ' ';
-  for (const theme of THEME_ORDER) {
-    for (const k of THEME_KEYWORDS[theme] || []) {
-      const re = new RegExp(`(^|[^a-z0-9])${k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}([^a-z0-9]|$)`, 'i');
+  for (const theme of Object.keys(THEME_KEYWORDS)) {
+    for (const k of THEME_KEYWORDS[theme]) {
+      const re = new RegExp(`(^|[^a-z0-9])${k}([^a-z0-9]|$)`, 'i');
       if (re.test(lower)) return theme;
     }
   }
   return 'General';
 }
 
-// 🔥 Detect CTAs from rendered HTML
-function detectCtas(homepageText: string): string[] {
-  if (!homepageText) return [];
+// 🔥 DETECTORS: Check if the feature actually exists on the live page
+function detectCtas(text: string): string[] {
+  if (!text) return [];
   const found = new Set<string>();
-  const sumMatch = homepageText.match(/BUTTONS:\s*(.+)/i);
+  // Check for BUTTONS line from our new enricher
+  const sumMatch = text.match(/BUTTONS:\s*(.+)/i);
   if (sumMatch) {
-    const raw = sumMatch[1].replace(/"none detected"/gi, '');
-    (raw.match(/"([^"]{2,50})"/g) || []).forEach(s => found.add(s.replace(/"/g, '')));
+    (sumMatch[1].match(/"([^"]{2,50})"/g) || []).forEach(s => found.add(s.replace(/"/g, '')));
   }
-  (homepageText.match(/\[([^\]\n]{2,40})\]\([^)]+\)/g) || []).forEach(m => {
+  // Check markdown links
+  (text.match(/\[([^\]\n]{2,40})\]\([^)]+\)/g) || []).forEach(m => {
     const label = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim();
     if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim|launch|discover)/i.test(label)) found.add(label);
   });
-  (homepageText.match(/<button[^>]*>([\s\S]*?)<\/button>/gi) || []).forEach(m => {
-    const t = m.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-    if (t && t.length <= 50) found.add(t);
-  });
-  return [...found].slice(0, 5);
+  return [...found];
 }
 
-function detectH1(homepageText: string): string {
-  const m = homepageText.match(/H1:\s*(.+)/i);
-  if (m) { const t = m[1].replace(/"none detected"/gi, '').trim(); if (t) return t; }
-  const md = homepageText.match(/^#\s+(.+)$/m);
+function detectH1(text: string): string {
+  const m = text.match(/H1:\s*(.+)/i);
+  if (m) { const t = m[1].replace(/"none detected"/gi, '').trim(); if (t && t !== 'none detected') return t; }
+  const md = text.match(/^#\s+(.+)$/m);
   if (md) return md[1].trim();
-  const h = homepageText.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
+  const h = text.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i);
   if (h) return h[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return '';
 }
 
-// 🔥 PROBLEM DETECTION: Only flag a theme if there's actually a problem
-function hasProblem(theme: string, detectedCtas: string[], detectedH1: string, homepageText: string): boolean {
-  if (theme === 'CTA') return detectedCtas.length === 0; // No CTA fix if buttons exist
-  if (theme === 'SEO') return !detectedH1; // No heading fix if H1 exists
-  if (theme === 'Trust') return !/testimonial|badge|certification|press mention|security seal/i.test(homepageText);
-  if (theme === 'Performance') return /inp.*poor|lcp.*poor|cls.*poor/i.test(homepageText);
-  // For other themes, assume problem exists (can't easily detect from crawl)
-  return true;
+function detectTrust(text: string): boolean {
+  return /testimonial|badge|certification|press mention|security seal|review/i.test(text);
+}
+
+function detectFooter(text: string): boolean {
+  return /<footer[\s>]/i.test(text) || /footer.*navigation|contact|legal/i.test(text.toLowerCase());
 }
 
 function stripLeak(s: string): string { return (s || '').replace(/^(ACTION|BEFORE|AFTER|COPY_READY)\s*:\s*/i, '').replace(/```/g, '').trim(); }
@@ -111,12 +107,12 @@ async function callGroq(prompt: string) {
         body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 800, response_format: { type: 'json_object' } }),
       });
       const data = await res.json();
-      if (data.error) { console.error('Groq error', model, data.error); continue; }
+      if (data.error) continue;
       const c = data?.choices?.[0]?.message?.content; if (!c) continue;
       const parsed = parseJsonFix(c);
-      if (!parsed.action && !parsed.before && !parsed.after && !parsed.copy_ready) { console.warn('empty payload', model); continue; }
+      if (!parsed.action && !parsed.before && !parsed.after && !parsed.copy_ready) continue;
       return parsed;
-    } catch (e) { console.error('Groq fetch error', model, e); continue; }
+    } catch (e) { continue; }
   }
   return { action: '', before: '', after: '', copy_ready: '' };
 }
@@ -131,6 +127,7 @@ export async function GET(request: NextRequest) {
 export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  
   const body = await request.json().catch(() => ({}));
   let productUrl = body.url || '';
   let industry = 'generic';
@@ -138,129 +135,93 @@ export async function POST(request: NextRequest) {
     const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
     productUrl = onboarding?.product_url || ''; industry = onboarding?.industry || 'generic';
   }
-  if (!productUrl) return NextResponse.json({ error: 'No URL provided and no onboarding URL found.' }, { status: 400 });
+  if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
+  // 1. Get Live Data
   const multiPageData = await crawlKeyPages(productUrl, industry).catch(() => '');
-  const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
   const pages: Record<string, string> = {};
   if (multiPageData) multiPageData.split('--- ').forEach(sec => { const m = sec.match(/^([A-Z]+) \(([^)]+)\) ---\n([\s\S]*)/); if (m) pages[m[1]] = m[3].trim(); });
-  const liveOk = Object.keys(pages).length > 0;
-
-  const detectedCtas = detectCtas(pages.HOMEPAGE || '');
-  const detectedH1 = detectH1(pages.HOMEPAGE || '');
-  console.log('v10 homepage len:', (pages.HOMEPAGE || '').length, 'ctas:', detectedCtas, 'h1:', detectedH1);
-
-  // 🔥 Build findings ONLY for themes with real problems
-  const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
   
-  // CTA: only flag if no buttons found
-  if (detectedCtas.length === 0) {
-    findings.push({ theme: 'CTA', source: 'Live Crawl', quote: 'No clear CTA buttons detected on the homepage.', severity: 3 });
-  }
+  const homepageText = pages.HOMEPAGE || '';
+  const detectedCtas = detectCtas(homepageText);
+  const detectedH1 = detectH1(homepageText);
+  const hasTrust = detectTrust(homepageText);
+  const hasFooter = detectFooter(homepageText);
+
+  // 2. Get Audit Findings (The "Complaints")
+  const { data: audit } = await supabaseAdmin.from('website_audits').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
+  const auditFindings = audit?.audit_data?.findings || [];
+
+  // 3. VERIFY: Filter out complaints that are actually fixed on the live site
+  const realProblems = [];
   
-  // SEO/H1: only flag if no H1 found
-  if (!detectedH1) {
-    findings.push({ theme: 'SEO', source: 'Live Crawl', quote: 'No H1 heading detected on the homepage.', severity: 2 });
-  }
-  
-  // Trust: only flag if no trust signals found
-  if (!/testimonial|badge|certification|press mention|security seal/i.test(pages.HOMEPAGE || '')) {
-    findings.push({ theme: 'Trust', source: 'Live Crawl', quote: 'No trust signals (testimonials, badges, certifications) detected on the homepage.', severity: 2 });
-  }
+  for (const finding of auditFindings) {
+    const theme = findTheme(finding.category + ' ' + finding.finding);
+    let isValidProblem = true;
 
-  // Spy data (optional)
-  const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
-  if (spy?.analysis?.fatal_flaws) {
-    spy.analysis.fatal_flaws.forEach((f: string) => {
-      const theme = findTheme(f);
-      if (hasProblem(theme, detectedCtas, detectedH1, pages.HOMEPAGE || '')) {
-        findings.push({ theme, source: 'Spy', quote: f, severity: 2 });
-      }
-    });
+    // 🔥 THE BRAIN CHECK: If the live site has it, it's not a problem anymore.
+    if (theme === 'CTA' && detectedCtas.length > 0) isValidProblem = false;
+    if (theme === 'SEO' && detectedH1) isValidProblem = false;
+    if (theme === 'Trust' && hasTrust) isValidProblem = false;
+    if (theme === 'Footer' && hasFooter) isValidProblem = false;
+
+    if (isValidProblem) {
+      realProblems.push({ theme, source: 'Audit', quote: finding.finding, severity: finding.risk === 'Critical' ? 3 : 2 });
+    }
   }
 
-  // Group by theme
-  const themeScores: Record<string, { sources: Set<string>; quotes: string[]; maxSeverity: number }> = {};
-  findings.forEach(f => {
-    if (!themeScores[f.theme]) themeScores[f.theme] = { sources: new Set(), quotes: [], maxSeverity: 0 };
-    themeScores[f.theme].sources.add(f.source); themeScores[f.theme].quotes.push(f.quote);
-    if (f.severity > themeScores[f.theme].maxSeverity) themeScores[f.theme].maxSeverity = f.severity;
-  });
-
-  const rankedThemes = Object.entries(themeScores)
-    .filter(([t]) => t !== 'General')
-    .map(([theme, d]) => ({ theme, score: d.sources.size * 10 + d.maxSeverity, sources: [...d.sources], quotes: d.quotes }))
-    .sort((a, b) => b.score - a.score).slice(0, 3);
-
-  if (rankedThemes.length === 0) {
-    return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], generated_at: new Date().toISOString(), live_data: liveOk, industry, message: 'No critical issues found. Your site looks good!' });
+  // If no problems found in audit, check live data for obvious missing things (fallback)
+  if (realProblems.length === 0) {
+    if (!hasTrust) realProblems.push({ theme: 'Trust', source: 'Live Crawl', quote: 'No trust signals found.', severity: 2 });
+    if (!hasFooter) realProblems.push({ theme: 'Footer', source: 'Live Crawl', quote: 'No footer found.', severity: 1 });
   }
 
-  function getThemeContext(theme: string): string {
-    let relevant: string[] = [];
-    const push = (k: string, v?: string, n?: number) => { if (v) relevant.push(`${k}:\n` + (n ? v.substring(0, n) : v)); };
-    if (theme === 'CTA' || theme === 'Mobile') { push('CONTACT PAGE', pages.CONTACT); push('HOMEPAGE', pages.HOMEPAGE, 900); }
-    else if (theme === 'Trust') { push('ABOUT PAGE', pages.ABOUT); push('HOMEPAGE', pages.HOMEPAGE, 900); }
-    else if (theme === 'Pricing') { push('PRICING PAGE', pages.PRICING); push('HOMEPAGE', pages.HOMEPAGE, 600); }
-    else if (theme === 'Checkout') { push('SHOP PAGE', pages.SHOP); push('HOMEPAGE', pages.HOMEPAGE, 700); }
-    else { push('HOMEPAGE', pages.HOMEPAGE, 1100); }
-    if (web) relevant.push(`LIVE WEB CONTEXT:\n${web.substring(0, 400)}`);
-    return relevant.join('\n\n') || 'No specific page data found.';
+  // Take top 3
+  const topProblems = realProblems.sort((a, b) => b.severity - a.severity).slice(0, 3);
+
+  if (topProblems.length === 0) {
+    return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], message: 'No critical issues found.' });
   }
 
+  // 4. Generate Fixes ONLY for real problems
   const finalFixes = [];
-  for (const item of rankedThemes) {
-    const realEvidence = item.quotes.slice(0, 3);
+  for (const problem of topProblems) {
+    const context = pages.HOMEPAGE ? `HOMEPAGE DATA:\n${pages.HOMEPAGE.substring(0, 1000)}` : 'No data.';
     
-    const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
-
-${industryLens(industry)}
-
-RELEVANT LIVE SITE DATA (ground truth):
-${getThemeContext(item.theme)}
-
-Evidence from scan: ${realEvidence.join('; ')}
-
-Write a JSON object with keys action, before, after, copy_ready:
-- action: one short strategy sentence (<=120 chars). Describe WHAT to change, not marketing copy.
-- before: one short sentence describing the BUSINESS IMPACT of the problem (<=150 chars). Explain what visitors lose or why this hurts conversions. Do NOT repeat the evidence.
-- after: ONE clear action describing WHAT TO CHANGE (<=${AFTER_MAX} chars). Example: "Add a high-contrast button labeled 'Start Selling for Free' above the fold." Do NOT write marketing slogans.
-- copy_ready: A SPECIFIC, PASTE-READY text element grounded ONLY in the real page content. If a claim, number, or promise is not found in the crawled data, use [BRACKETED] placeholder. NEVER invent "no risk", "guaranteed", or similar claims. <=${COPY_READY_MAX} chars.
-
-Rules: no HTML tags, no invented facts, no marketing slogans in "after". Return JSON only.`;
+    const prompt = `You are an elite conversion expert. The user has a REAL problem: "${problem.quote}" (Theme: ${problem.theme}).
+    
+    ${industryLens(industry)}
+    
+    ${context}
+    
+    Write a JSON object with keys action, before, after, copy_ready:
+    - action: Strategy sentence (<=120 chars).
+    - before: Business impact of THIS SPECIFIC PROBLEM (<=150 chars). E.g. "Visitors leave because they don't see social proof." Do NOT repeat the evidence.
+    - after: Clear action to fix it (<=${AFTER_MAX} chars). E.g. "Add a high-contrast button..." or "Add 3 customer testimonials...".
+    - copy_ready: A specific text element to fix it. If you need a fact/number not in the data, use [BRACKET]. NEVER invent claims like "no risk" or "guaranteed". <=${COPY_READY_MAX} chars.
+    
+    Rules: No HTML. No invented facts. Return JSON only.`;
 
     const ai = await callGroq(prompt);
-    const safeAfter = capSentence(ai.after, AFTER_MAX) || `Fix the ${item.theme.toLowerCase()} issue based on the live evidence.`;
-    const safeBefore = capSentence(ai.before, 150) || `This ${item.theme.toLowerCase()} issue may hurt conversions.`;
-    const safeAction = capSentence(ai.action, 160) || `Address the ${item.theme.toLowerCase()} issue.`;
-    const safeCopyReady = capSentence(ai.copy_ready, COPY_READY_MAX) || '';
-
+    
     finalFixes.push({
-      theme: item.theme,
-      title: THEME_TITLES[item.theme] || `Fix your ${item.theme.toLowerCase()}`,
-      sources: item.sources,
-      confidence: item.sources.length,
-      evidence: realEvidence,
-      action: safeAction,
-      before: safeBefore,
-      after: safeAfter,
-      copy_ready: safeCopyReady,
-      data_source: liveOk ? 'live-web-deep' : 'crawl-fallback',
-      industry,
+      theme: problem.theme,
+      title: THEME_TITLES[problem.theme] || `Fix ${problem.theme}`,
+      sources: [problem.source],
+      confidence: 1,
+      evidence: [problem.quote],
+      action: capSentence(ai.action, 160) || `Fix the ${problem.theme} issue.`,
+      before: capSentence(ai.before, 150) || `This ${problem.theme} issue hurts conversions.`,
+      after: capSentence(ai.after, AFTER_MAX) || `Address the ${problem.theme} issue.`,
+      copy_ready: capSentence(ai.copy_ready, COPY_READY_MAX) || '',
+      data_source: 'live-verified',
     });
   }
 
-  const plan = {
-    engine_version: ENGINE_VERSION,
-    fixes: finalFixes,
-    generated_at: new Date().toISOString(),
-    live_data: liveOk,
-    industry,
-    debug: { homepage_length: (pages.HOMEPAGE || '').length, detected_ctas: detectedCtas, detected_h1: detectedH1, pages_found: Object.keys(pages) },
-  };
+  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: true, industry };
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
-  const { error: saveErr } = await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
-  if (saveErr) console.error('growth_plans save failed:', saveErr.message);
+  await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+  
   return NextResponse.json(plan);
 }
