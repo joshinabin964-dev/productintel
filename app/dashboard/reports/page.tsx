@@ -40,8 +40,6 @@ export default function ExportVault() {
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
   const [clientName, setClientName] = useState('');
-  const [auditUrl, setAuditUrl] = useState('');
-  const [isAuditing, setIsAuditing] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
   useEffect(() => {
@@ -113,16 +111,6 @@ export default function ExportVault() {
     finally { setLoading(false); }
   };
 
-  const handleRunAudit = async () => {
-    if (!auditUrl.trim()) return;
-    setIsAuditing(true);
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const res = await fetch('/api/website-audit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ url: auditUrl }) });
-    if (res.ok) { setAuditUrl(''); await loadAllReports(); } else { alert('Audit failed. Check URL and try again.'); }
-    setIsAuditing(false);
-  };
-
   const filteredReports = filter === 'all' ? reports : reports.filter(r => r.type === filter);
 
   const handleDownload = async (report: UnifiedReport) => {
@@ -181,23 +169,17 @@ export default function ExportVault() {
           <p className="text-slate-400 text-xs mt-1">💡 Tip: in the print dialog, uncheck <strong>"Headers and footers"</strong> for a clean, fully-branded PDF.</p>
         </div>
         <button onClick={() => setShowSettings(!showSettings)} className="px-4 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition flex items-center gap-2">
-          ⚙️ {showSettings ? 'Hide Branding' : 'Branding & New Audit'}
+          ⚙️ {showSettings ? 'Hide Branding' : 'Branding Settings'}
         </button>
       </div>
 
       {showSettings && (
         <div className="bg-white border border-slate-200 rounded-xl p-5 mb-8 shadow-sm space-y-4">
           <h2 className="text-sm font-bold text-slate-900 uppercase tracking-wider">🏢 Agency Settings</h2>
-          <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <input type="text" value={agencyName} onChange={(e) => saveAgencyName(e.target.value)} placeholder="Agency Name" className="px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
             <input type="text" value={clientName} onChange={(e) => setClientName(e.target.value)} placeholder="Client Name (For Filename)" className="px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
             <input type="file" accept="image/*" onChange={handleLogoUpload} className="text-sm text-slate-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-indigo-50 file:text-indigo-700" />
-            <div className="flex gap-2">
-              <input type="text" value={auditUrl} onChange={(e) => setAuditUrl(e.target.value)} placeholder="https://client-website.com" className="flex-1 px-3 py-2 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
-              <button onClick={handleRunAudit} disabled={isAuditing} className="px-4 py-2 bg-indigo-600 text-white text-sm font-bold rounded-lg hover:bg-indigo-700 disabled:opacity-50 whitespace-nowrap">
-                {isAuditing ? 'Scanning...' : 'Run Audit'}
-              </button>
-            </div>
           </div>
         </div>
       )}
@@ -356,7 +338,9 @@ export default function ExportVault() {
                 <div style={{ display: 'flex', flexDirection: 'column', gap: '24px' }}>
                   <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>💰 Pricing Model</h3><p style={{ fontSize: '14px', color: '#1E293B', lineHeight: 1.6 }}>{exportingReport.rawData.analysis.pricing_summary}</p></div>
                   {exportingReport.rawData.analysis.core_features?.length > 0 && (<div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#4F46E5', marginBottom: '8px' }}>🔑 Core Features</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.analysis.core_features.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>)}
-                  <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>💣 Fatal Flaws</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.analysis.fatal_flaws?.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>
+                  {exportingReport.rawData.analysis.fatal_flaws?.length > 0 && (
+                    <div><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#DC2626', marginBottom: '8px' }}>💣 Fatal Flaws</h3><ul style={{ listStyleType: 'disc', marginLeft: '20px', color: '#1E293B', fontSize: '14px' }}>{exportingReport.rawData.analysis.fatal_flaws.map((f: string, i: number) => <li key={i}>{f}</li>)}</ul></div>
+                  )}
                   <div style={{ background: '#ECFDF5', padding: '24px', borderRadius: '12px', border: '2px solid #A7F3D0', marginTop: '24px' }}><h3 style={{ fontSize: '18px', fontWeight: 'bold', color: '#065F46', marginBottom: '8px' }}>⚔️ The Kill Shot</h3><p style={{ color: '#064E3B', fontWeight: '500', lineHeight: '1.6', fontSize: '14px' }}>{exportingReport.rawData.analysis.kill_shot}</p></div>
                 </div>
               </div>

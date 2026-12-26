@@ -3,8 +3,10 @@ import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { crawlKeyPages, searchWeb } from '../../../lib/enrich';
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+// 🔥 Bump this whenever the SCRAPER changes (e.g. Jina→Firecrawl). Forces a fresh
+// re-scrape instead of replaying a stale cached audit that missed JS-rendered content.
+const SCRAPER_VERSION = 'firecrawl-js-render-1';
 
-// 🔥 INDUSTRY LENS: tells the AI what to hunt for per vertical.
 function industryLens(industry: string): string {
   if (industry === 'local') {
     return `INDUSTRY: LOCAL SERVICE (dentist, plumber, gym, restaurant, clinic).
@@ -39,7 +41,6 @@ Critical checks (flag as HIGH if missing):
 Standard checks: H1 hierarchy, CTA clarity, value proposition, trust signals, footer completeness.`;
 }
 
-// 🔥 1. GOOGLE PAGESPEED API (Real Technical/SEO Data)
 async function getPageSpeedData(url: string) {
   try {
     const apiKey = process.env.PAGESPEED_API_KEY || '';
@@ -52,7 +53,6 @@ async function getPageSpeedData(url: string) {
   } catch (e) { return null; }
 }
 
-// 🔥 2. SCREENSHOT + VISION AI (Real UI/Visual Data)
 async function getVisionAudit(url: string) {
   const visionModel = process.env.GROQ_VISION_MODEL || '';
   if (!visionModel) return '__VISION_SKIPPED__';
@@ -61,7 +61,6 @@ async function getVisionAudit(url: string) {
     const microlinkData = await microlinkRes.json();
     const imgUrl = microlinkData?.data?.screenshot?.url;
     if (!imgUrl) return "Screenshot failed.";
-
     const prompt = `Analyze this website homepage screenshot against standard UI/UX design principles. 
     Provide a brief, factual assessment for these specific areas:
     1. Layout & Whitespace (Is it balanced? Max width consistent?)
@@ -70,10 +69,8 @@ async function getVisionAudit(url: string) {
     4. Hero Section (Clear H1? Visible CTA? Good image balance?)
     5. Navigation & Header (Clean? Functional looking?)
     6. Mobile Responsiveness (Does the layout look like it adapts well?)
-    
     Output ONLY valid JSON:
     {"layout": "...", "typography": "...", "color": "...", "hero": "...", "nav": "...", "mobile": "...", "visual_score": <1-100>}`;
-
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
@@ -91,21 +88,17 @@ async function getVisionAudit(url: string) {
   } catch (e) { return 'Vision audit failed.'; }
 }
 
-// 🔥 3. MULTI-PAGE SCRAPE + TEXT AI (now industry-aware)
 async function getTextAudit(url: string, industry: string) {
   try {
     const text = await crawlKeyPages(url, industry);
     if (!text || text.trim().length < 150) return "Scrape failed.";
     const cleanText = text.substring(0, 5500);
-
     const prompt = `Analyze this website's text content. The text below may span MULTIPLE pages, each labeled like "--- SERVICES ---" or "--- ABOUT ---".
 ${industryLens(industry)}
-
 Assess the items in the industry checks above.
 IMPORTANT: When you describe a finding, note WHICH page it came from (e.g. "on /services", "on /contact", "on homepage"). If a page was not found, say so — do NOT invent content for a page you didn't see.
 Output ONLY valid JSON:
 {"hierarchy": "...", "cta": "...", "value_prop": "...", "trust": "...", "footer": "...", "content_score": <1-100>}`;
-
     const groqRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
@@ -128,26 +121,23 @@ function extractObject(text: string): any {
   return null;
 }
 
-// 🔥 CWV VERDICT: Strict thresholds based on numericValue (ms)
+// 🔥 CWV VERDICT: strict thresholds from numericValue (ms)
 function getCwvVerdict(pageSpeed: any) {
   const lcpMs = pageSpeed?.audits?.['largest-contentful-paint']?.numericValue;
   const inpAudit = pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'];
   const inpMs = inpAudit?.numericValue;
   const clsVal = pageSpeed?.audits?.['cumulative-layout-shift']?.numericValue;
-
-  const getLcp = (ms) => ms < 2500 ? 'Good' : ms < 4000 ? 'Needs Improvement' : 'Poor';
-  const getInp = (ms) => ms < 200 ? 'Good' : ms < 500 ? 'Needs Improvement' : 'Poor';
-  const getCls = (val) => val < 0.1 ? 'Good' : val < 0.25 ? 'Needs Improvement' : 'Poor';
-
+  const getLcp = (ms: number) => ms < 2500 ? 'Good' : ms < 4000 ? 'Needs Improvement' : 'Poor';
+  const getInp = (ms: number) => ms < 200 ? 'Good' : ms < 500 ? 'Needs Improvement' : 'Poor';
+  const getCls = (val: number) => val < 0.1 ? 'Good' : val < 0.25 ? 'Needs Improvement' : 'Poor';
   return {
     lcp: lcpMs ? getLcp(lcpMs) : 'Unknown',
     inp: inpMs ? getInp(inpMs) : 'Unknown',
     cls: clsVal !== undefined ? getCls(clsVal) : 'Unknown',
-    isOptimized: (lcpMs && getLcp(lcpMs) === 'Good') && (inpMs && getInp(inpMs) === 'Good') && (clsVal !== undefined && getCls(clsVal) === 'Good')
+    isOptimized: !!(lcpMs && getLcp(lcpMs) === 'Good' && inpMs && getInp(inpMs) === 'Good' && clsVal !== undefined && getCls(clsVal) === 'Good')
   };
 }
 
-// 🔥 TRUST SWEEP: Deterministic scoring from REAL data only
 function calculateScores(pageSpeed: any, visionData: any, textData: any) {
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
@@ -165,7 +155,6 @@ function calculateScores(pageSpeed: any, visionData: any, textData: any) {
   return scores;
 }
 
-// 🔥 TRUST SWEEP: Deterministic fallback report
 function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, scores: any) {
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
@@ -179,8 +168,6 @@ function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, sco
     findings.push({ page: 'Homepage', category: 'Trust Signals', finding: 'No visible trust signals (testimonials, logos, certifications)', risk: 'Medium', recommendation: 'Add customer testimonials, partner logos, or security badges.' });
   }
   if (findings.length === 0) findings.push({ page: 'Homepage', category: 'General', finding: 'No critical issues detected in automated scan', risk: 'Low', recommendation: 'Continue monitoring performance and content quality.' });
-
-  // 🔥 FIX: Return null for missing sections instead of "Data unavailable"
   return {
     sections: {
       '1_overview': `Automated audit of the homepage. Performance: ${perfScore}/100, SEO: ${seoScore}/100.`,
@@ -214,7 +201,6 @@ function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, sco
 export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
   const { url } = await request.json();
   if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
 
@@ -228,7 +214,10 @@ export async function POST(request: NextRequest) {
   if (cachedAudit?.created_at && cachedAudit.audit_data) {
     const isFresh = (Date.now() - new Date(cachedAudit.created_at).getTime()) < CACHE_TTL_MS;
     const sameIndustry = cachedAudit.audit_data?.industry === industry;
-    if (isFresh && sameIndustry) {
+    // 🔥 only reuse cache if it was produced by the SAME scraper version. Old Jina/raw
+    // caches (which missed JS-rendered CTAs/H1s) are now ignored → forces a real scrape.
+    const sameScraper = cachedAudit.audit_data?.scraper_version === SCRAPER_VERSION;
+    if (isFresh && sameIndustry && sameScraper) {
       return NextResponse.json({ ...cachedAudit, cached: true, message: 'Loaded from 24h cache — 0 API calls used.' });
     }
   }
@@ -254,8 +243,6 @@ export async function POST(request: NextRequest) {
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
   const a11yScore = Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100);
-  
-  // 🔥 CWV VERDICT CALCULATION
   const cwv = getCwvVerdict(pageSpeed);
   const lcpDisplay = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
   const clsDisplay = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
@@ -267,26 +254,20 @@ export async function POST(request: NextRequest) {
 
   const scores = calculateScores(pageSpeed, visionData, textData);
 
-  // 🔥 FINAL PROMPT WITH STRICT RULES
   const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page).
-
 ${industryLens(industry)}
-
 REAL DATA:
 - Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcpDisplay} (${cwv.lcp}), CLS: ${clsDisplay} (${cwv.cls}), INP: ${inpDisplay} (${cwv.inp}).` : 'NOT AVAILABLE'}
 - Visual/UI [[2]]: ${visionSkipped ? 'NOT AVAILABLE' : (visionFailed ? 'NOT AVAILABLE' : JSON.stringify(visionData))}
 - Content/Copy [[3]]: ${textFailed ? 'NOT AVAILABLE' : JSON.stringify(textData)}
-
 CRITICAL RULES:
-1. CORE WEB VITALS: If ANY metric (LCP, INP, CLS) is "Poor" or "Needs Improvement", you MUST NOT use the word "optimized" or "excellent" for performance. Describe it accurately as "Needs Improvement" or "Poor".
-2. NO "NOT MEASURED": Do not output sections for data that is missing. If Vision data is missing, omit keys '2_ui', '3_typography', etc. from the JSON. Do not write "Not measured" or "Not assessed" as values. If a value is missing, omit the key entirely.
+1. CORE WEB VITALS: If ANY metric (LCP, INP, CLS) is "Poor" or "Needs Improvement", you MUST NOT use the word "optimized" or "excellent" for performance. Describe it accurately.
+2. NO "NOT MEASURED": Do not output sections for data that is missing. If Vision data is missing, omit keys '2_ui', '3_typography', etc. Do not write "Not measured" or "Not assessed" as values. Omit the key entirely.
 3. CTA/H1 DETECTION: When analyzing CTA and H1, look specifically at the 'BUTTONS/CTAs' and 'HEADINGS' lists in the text data. Do not claim a CTA is missing if it appears in the BUTTONS list.
 4. COMPETITOR FLAWS: If no flaws are found for a competitor, omit the "Fatal Flaws" section entirely. Do not write "No flaws identified".
-
 Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
 For each finding, state which data source it came from ([[1]], [[2]], or [[3]]) and which page it was on.
 NEVER invent metrics or content for a page that was not found.
-
 Output ONLY valid JSON matching this structure:
 {
   "sections": { "1_overview": "...", "2_ui": "...", "3_typography": "...", "4_color": "...", "5_spacing": "...", "6_header": "...", "7_hero": "...", "8_buttons": "...", "9_images": "...", "10_responsive": "...", "11_seo": "...", "12_performance": "...", "13_accessibility": "...", "14_content": "...", "15_footer": "...", "16_security": "...", "17_ux": "..." },
@@ -302,14 +283,12 @@ Output ONLY valid JSON matching this structure:
   });
   const orchData = await orchestratorRes.json();
   let finalReport = extractObject(orchData.choices?.[0]?.message?.content || '');
-
-  if (!finalReport) {
-    finalReport = buildFallbackReport(pageSpeed, visionData, textData, scores);
-  }
+  if (!finalReport) finalReport = buildFallbackReport(pageSpeed, visionData, textData, scores);
 
   finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated.";
   finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
   finalReport.industry = industry;
+  finalReport.scraper_version = SCRAPER_VERSION; // 🔥 stamped so cache invalidates on scraper change
   finalReport.scores = scores;
 
   await supabaseAdmin.from('profiles').update({ credits: profile.credits - 5 }).eq('id', userId);
