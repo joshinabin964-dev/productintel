@@ -2,8 +2,49 @@
 // Invisible accuracy layer: JS-rendered scraping (Firecrawl) + fallback chain.
 
 /**
+ * 🔥 Extract button and link text from raw HTML.
+ * This catches buttons that Firecrawl's markdown might strip or convert to plain text.
+ */
+function extractButtonsFromHtml(html: string): string[] {
+  if (!html) return [];
+  const found = new Set<string>();
+  
+  // Match <button>...</button>
+  const buttonMatches = html.match(/<button[^>]*>([^<]{2,50})<\/button>/gi) || [];
+  buttonMatches.forEach(m => {
+    const label = m.replace(/<[^>]+>/g, '').trim();
+    if (label) found.add(label);
+  });
+  
+  // Match <a> with role="button"
+  const roleMatches = html.match(/<a[^>]*role=["']button["'][^>]*>([^<]{2,50})<\/a>/gi) || [];
+  roleMatches.forEach(m => {
+    const label = m.replace(/<[^>]+>/g, '').trim();
+    if (label) found.add(label);
+  });
+  
+  // Match <a> with button-like classes (btn, cta, button)
+  const classMatches = html.match(/<a[^>]*class=["'][^"']*(?:btn|cta|button)[^"']*["'][^>]*>([^<]{2,50})<\/a>/gi) || [];
+  classMatches.forEach(m => {
+    const label = m.replace(/<[^>]+>/g, '').trim();
+    if (label) found.add(label);
+  });
+  
+  // Match <a> with action-verb text (start, browse, get, sign, etc.)
+  const actionLinks = html.match(/<a[^>]*>([^<]{2,50})<\/a>/gi) || [];
+  actionLinks.forEach(m => {
+    const label = m.replace(/<[^>]+>/g, '').trim();
+    if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim)/i.test(label)) {
+      found.add(label);
+    }
+  });
+  
+  return [...found].slice(0, 10);
+}
+
+/**
  * 🔥 PRIMARY: Firecrawl renders JavaScript (real headless browser) and returns the
- * hydrated page as markdown. This is what fixes the "no CTA / no H1" bug on SPAs.
+ * hydrated page as markdown + HTML. This fixes the "no CTA / no H1" bug on SPAs.
  * waitFor gives client-rendered React time to mount before extraction.
  */
 export async function scrapePage(url: string): Promise<string> {
@@ -18,15 +59,24 @@ export async function scrapePage(url: string): Promise<string> {
         },
         body: JSON.stringify({
           url,
-          formats: ['markdown'],
-          onlyMainContent: false,   // keep header/footer/buttons, not just article body
-          waitFor: 3000,            // wait for SPA hydration before scraping
+          formats: ['markdown', 'html'],  // 🔥 Get both for button extraction
+          onlyMainContent: false,         // keep header/footer/buttons, not just article body
+          waitFor: 3000,                  // wait for SPA hydration before scraping
           timeout: 30000,
         }),
       });
       const data = await res.json();
       const md = data?.data?.markdown;
-      if (md && md.length > 100) return md;
+      const html = data?.data?.html || data?.data?.rawHtml || '';
+      
+      if (md && md.length > 100) {
+        // 🔥 Extract real buttons from HTML and append as labeled section
+        const buttons = extractButtonsFromHtml(html);
+        if (buttons.length > 0) {
+          return md + '\n\nBUTTONS/CTAs:\n' + buttons.map(b => `- ${b}`).join('\n');
+        }
+        return md;
+      }
       console.warn('Firecrawl returned empty/short markdown for', url);
     } catch (e) {
       console.warn('Firecrawl failed:', e);
