@@ -1,40 +1,49 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useState } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
 export default function GrowthEngine() {
+  const [url, setUrl] = useState('');
   const [strategy, setStrategy] = useState<any>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-
-  useEffect(() => { loadStrategy(); }, []);
-
-  const loadStrategy = async () => {
-    setLoading(true);
-    const { data: { user } } = await supabase.auth.getUser();
-    if (!user) return;
-    const res = await fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } });
-    const data = await res.json();
-    if (res.ok && data) setStrategy(data);
-    setLoading(false);
-  };
+  const [runningAudit, setRunningAudit] = useState(false);
 
   const handleGenerate = async () => {
+    if (!url.trim()) { setError('Please enter a website URL'); return; }
     setGenerating(true);
     setError(null);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const res = await fetch('/api/growth-engine', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({})
+      body: JSON.stringify({ url: url.trim() })
     });
     const data = await res.json();
     if (res.ok) { setStrategy(data); }
-    else { setError(data.error || 'Generation failed. Run an Audit or Spy first.'); }
+    else { setError(data.error || 'Generation failed. Check the URL and try again.'); }
     setGenerating(false);
+  };
+
+  const handleRunFullAudit = async () => {
+    if (!url.trim()) return;
+    setRunningAudit(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) return;
+    const res = await fetch('/api/website-audit', {
+      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
+      body: JSON.stringify({ url: url.trim() })
+    });
+    if (res.ok) {
+      window.open('/dashboard/brief/print', '_blank');
+    } else {
+      const data = await res.json();
+      alert(data.error || 'Audit failed. Check the URL and try again.');
+    }
+    setRunningAudit(false);
   };
 
   const handleCopy = (text: string, index: number) => {
@@ -43,26 +52,39 @@ export default function GrowthEngine() {
     setTimeout(() => setCopiedIndex(null), 2000);
   };
 
-  if (loading) return <div className="p-8 text-center text-slate-500">Loading...</div>;
-
+  // 🔥 EMPTY STATE: URL input form
   if (!strategy || !strategy.fixes || strategy.fixes.length === 0) {
     return (
       <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
           <div className="text-6xl mb-4">🎯</div>
-          <h1 className="text-2xl font-bold text-slate-900 mb-2">Next 3 Fixes</h1>
+          <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top 3 Fixes</h1>
           <p className="text-slate-600 max-w-lg mx-auto mb-8">
-            We cross-reference your Audit, Simulator, Spy, and Reviews, then rank the problems by how many sources agree.
+            Paste any website URL. We'll scan it and show you the 3 highest-impact fixes — plain English, ready to copy.
           </p>
-          {error && <p className="text-red-600 text-sm mb-6">{error}</p>}
-          <button onClick={handleGenerate} disabled={generating} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center gap-2 mx-auto">
-            {generating ? 'Analyzing Data...' : '🔍 Find My Top 3 Fixes'}
-          </button>
+          <div className="max-w-xl mx-auto space-y-4">
+            <input
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              placeholder="https://your-website.com"
+              className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+            />
+            {error && <p className="text-red-600 text-sm">{error}</p>}
+            <button
+              onClick={handleGenerate}
+              disabled={generating}
+              className="w-full px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center justify-center gap-2"
+            >
+              {generating ? 'Scanning...' : '🔍 Find My Top 3 Fixes'}
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
+  // 🔥 RESULTS STATE: Top 3 Fixes + "Run Full Audit" upsell
   const sortedFixes = [...strategy.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0));
   const topFixes = sortedFixes.slice(0, 3);
   const otherFixes = sortedFixes.slice(3);
@@ -72,16 +94,31 @@ export default function GrowthEngine() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">🎯 Top 3 Fixes</h1>
-          <p className="text-slate-600 mt-1">Ranked by business impact — plain English, no jargon.</p>
+          <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{url}</span></p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
-            {strategy.engine_version || 'engine: OLD (stale deploy)'}
+            {strategy.engine_version || 'v7-cta-aware'}
           </span>
-          <button onClick={handleGenerate} disabled={generating} className="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">
-            {generating ? 'Re-analyzing...' : '🔄 Refresh'}
+          <button onClick={() => { setStrategy(null); setUrl(''); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
+            ↺ New Scan
           </button>
         </div>
+      </div>
+
+      {/* 🔥 UPSell: Run Full Audit */}
+      <div className="mb-8 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6 flex items-center justify-between">
+        <div>
+          <h3 className="text-lg font-bold text-slate-900 mb-1">Want the full 21-point deep dive?</h3>
+          <p className="text-sm text-slate-600">Get Core Web Vitals, SEO audit, competitor spy, UI/UX analysis, and a branded PDF report.</p>
+        </div>
+        <button
+          onClick={handleRunFullAudit}
+          disabled={runningAudit}
+          className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg whitespace-nowrap"
+        >
+          {runningAudit ? 'Running Audit...' : '🚀 Run Full Audit'}
+        </button>
       </div>
 
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
@@ -139,7 +176,6 @@ export default function GrowthEngine() {
               </p>
             )}
 
-            {/* 🔥 STRICT GATE: Only shows if a real paste-ready element exists */}
             {fix.copy_ready && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
                 <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
