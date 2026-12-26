@@ -8,7 +8,7 @@ export default function GrowthEngine() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null); // 🔥 NEW: For copy button feedback
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
 
   useEffect(() => { loadStrategy(); }, []);
 
@@ -37,7 +37,6 @@ export default function GrowthEngine() {
     setGenerating(false);
   };
 
-  // 🔥 NEW: Copy to clipboard handler
   const handleCopy = (text: string, index: number) => {
     navigator.clipboard.writeText(text);
     setCopiedIndex(index);
@@ -140,14 +139,14 @@ export default function GrowthEngine() {
               </p>
             )}
 
-                      {/* 🔥 NEW: Ready-to-copy fix box */}
-            {fix.after && (
+            {/* 🔥 STRICT GATE: Only shows if a real paste-ready element exists */}
+            {fix.copy_ready && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
                 <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
                   <span>📋</span> Ready-to-copy fix
                 </div>
                 <div className="text-sm font-mono text-emerald-400 break-words pr-10">
-                  {fix.copy_ready || fix.after}
+                  {fix.copy_ready}
                 </div>
                 <button
                   onClick={() => handleCopy(fix.copy_ready, i)}

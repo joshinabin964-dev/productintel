@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v4-oss';
+const ENGINE_VERSION = 'v5-copy'; // 🔥 bumped so you can CONFIRM the new code deployed via the badge
 const AFTER_MAX = 140;
-const COPY_READY_MAX = 100; // 🔥 NEW: cap for the paste-ready element
+const COPY_READY_MAX = 100;
 
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe', 'book', 'contact'],
@@ -17,7 +17,6 @@ const THEME_KEYWORDS: Record<string, string[]> = {
   'Content': ['content', 'copy', 'text', 'read', 'blog', 'article', 'typo']
 };
 
-// 🔥 INDUSTRY LENS (fix-focused): tells the AI what a GOOD fix looks like per vertical.
 function industryLens(industry: string): string {
   if (industry === 'local') {
     return `This is a LOCAL SERVICE business (dentist, plumber, gym, restaurant, clinic).
@@ -75,7 +74,7 @@ async function callGroq(prompt: string) {
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.3,
-          max_tokens: 700, // 🔥 bumped slightly so the extra copy_ready field isn't truncated
+          max_tokens: 700,
           response_format: { type: 'json_object' },
         }),
       });
@@ -83,7 +82,14 @@ async function callGroq(prompt: string) {
       if (data.error) { console.error('Groq error', model, data.error); continue; }
       const c = data?.choices?.[0]?.message?.content;
       if (!c) continue;
-      return parseJsonFix(c);
+      const parsed = parseJsonFix(c);
+      // 🔥 FIX: if the model returned content that FAILED to parse (all empty),
+      // treat it as a miss and fall through to the next model instead of poisoning the result.
+      if (!parsed.action && !parsed.before && !parsed.after && !parsed.copy_ready) {
+        console.warn('Groq returned non-JSON/empty payload from', model, '— trying next model');
+        continue;
+      }
+      return parsed;
     } catch (e) { console.error('Groq fetch error', model, e); continue; }
   }
   return { action: '', before: '', after: '', copy_ready: '' };
@@ -105,17 +111,14 @@ export async function POST(request: NextRequest) {
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
 
-  // 🔥 FETCH INDUSTRY from onboarding (the switch we wired)
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
   const productUrl = onboarding?.product_url || '';
   const industry = onboarding?.industry || 'generic';
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
-  // 🔥 SMART MULTI-PAGE CRAWL (now industry-aware)
   const multiPageData = await crawlKeyPages(productUrl, industry).catch(() => '');
   const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
-  
-  // Parse the multi-page data into a map for easy access
+
   const pages: Record<string, string> = {};
   if (multiPageData) {
     const sections = multiPageData.split('--- ');
@@ -127,7 +130,6 @@ export async function POST(request: NextRequest) {
   const liveOk = Object.keys(pages).length > 0;
   console.log('growth-engine live pages:', Object.keys(pages), 'industry:', industry);
 
-  // findings used ONLY to rank which themes matter
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
   if (audit?.audit_data?.findings) audit.audit_data.findings.forEach((f: any) => findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 }));
   if (sim?.segment_results) sim.segment_results.filter((s: any) => s.hostile).forEach((s: any) => findings.push({ theme: findTheme(s.objection), source: 'Simulator', quote: `${s.tribe}: ${s.objection}`, severity: 3 }));
@@ -147,11 +149,8 @@ export async function POST(request: NextRequest) {
 
   if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit, Simulator, Spy, or Review first.' }, { status: 400 });
 
-  // 🔥 SMART CONTEXT: Feed the AI only the pages relevant to the specific theme (industry-aware)
   function getThemeContext(theme: string): string {
     let relevant = [];
-    
-    // Industry-aware page mapping
     if (industry === 'local') {
       if (theme === 'CTA' || theme === 'Mobile') {
         if (pages.CONTACT) relevant.push("CONTACT PAGE:\n" + pages.CONTACT);
@@ -189,7 +188,6 @@ export async function POST(request: NextRequest) {
         if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
       }
     } else {
-      // Generic fallback
       if (theme === 'Pricing') {
         if (pages.PRICING) relevant.push("PRICING PAGE:\n" + pages.PRICING);
         if (pages.HOMEPAGE) relevant.push("HOMEPAGE (context):\n" + pages.HOMEPAGE.substring(0, 500));
@@ -203,14 +201,12 @@ export async function POST(request: NextRequest) {
         if (pages.HOMEPAGE) relevant.push("HOMEPAGE:\n" + pages.HOMEPAGE);
       }
     }
-    
     if (web) relevant.push(`LIVE WEB CONTEXT:\n${web.substring(0, 400)}`);
     return relevant.join('\n\n') || 'No specific page data found. Use general best practices.';
   }
 
   const finalFixes = [];
   for (const item of rankedThemes) {
-    // 🔥 UPDATED PROMPT: Forces AI to publish the crawler's exact finding + emit a paste-ready element
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
 
 ${industryLens(industry)}
@@ -232,7 +228,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
     const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live site data.`;
     const safeBefore = capSentence(ai.before, 150) || (item.quotes[0] || 'Current state needs improvement.');
     const safeAction = capSentence(ai.action, 160) || `Improve ${item.theme} based on the live evidence.`;
-    const safeCopyReady = capSentence(ai.copy_ready, COPY_READY_MAX) || ''; // 🔥 NEW: empty string if AI didn't produce one
+    const safeCopyReady = capSentence(ai.copy_ready, COPY_READY_MAX) || '';
 
     finalFixes.push({
       theme: item.theme,
@@ -240,7 +236,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
       sources: item.sources,
       confidence: item.sources.length,
       evidence: item.quotes.slice(0, 3),
-      action: safeAction, before: safeBefore, after: safeAfter, copy_ready: safeCopyReady, // 🔥 NEW field
+      action: safeAction, before: safeBefore, after: safeAfter, copy_ready: safeCopyReady,
       data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
       industry: industry,
     });
