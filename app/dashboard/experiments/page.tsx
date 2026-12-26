@@ -1,5 +1,5 @@
 'use client';
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
 export default function GrowthEngine() {
@@ -11,6 +11,17 @@ export default function GrowthEngine() {
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [runningAudit, setRunningAudit] = useState(false);
+
+  // 🔥 NEW: Auto-fill URL from onboarding on load
+  useEffect(() => {
+    const fetchOnboarding = async () => {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data } = await supabase.from('onboarding').select('product_url').eq('user_id', user.id).single();
+      if (data?.product_url) setUrl(data.product_url);
+    };
+    fetchOnboarding();
+  }, []);
 
   const handleGenerate = async () => {
     if (!url.trim()) { setError('Please enter a website URL'); return; }
@@ -100,7 +111,7 @@ export default function GrowthEngine() {
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
             {strategy.engine_version || 'v7-cta-aware'}
           </span>
-          <button onClick={() => { setStrategy(null); setUrl(''); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
+          <button onClick={() => { setStrategy(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
             ↺ New Scan
           </button>
         </div>
