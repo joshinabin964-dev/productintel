@@ -1,10 +1,75 @@
 // lib/enrich.ts
-// Invisible accuracy layer: richer scraping + live verification.
+// Invisible accuracy layer: Playwright headless browser + fallback chain.
+
+import { chromium } from 'playwright';
 
 /**
- * Scrapes a single webpage using a fallback chain.
+ * 🔥 NEW: Playwright-based scraper that renders JavaScript and waits for full load.
+ * Extracts headings, buttons, footer, and full text from the rendered DOM.
+ */
+export async function scrapePageWithPlaywright(url: string): Promise<string> {
+  let browser;
+  try {
+    browser = await chromium.launch({ headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'] });
+    const page = await browser.newPage();
+    
+    // Navigate and wait for full load
+    await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+    
+    // Wait a bit more for any lazy-loaded content
+    await page.waitForTimeout(2000);
+    
+    // Extract structured data from the rendered DOM
+    const renderedData = await page.evaluate(() => {
+      const headings = Array.from(document.querySelectorAll('h1, h2, h3'))
+        .map(el => el.textContent?.trim())
+        .filter(Boolean);
+      
+      const buttons = Array.from(document.querySelectorAll('button, a[role="button"], a.cta, [class*="cta"]'))
+        .map(el => el.textContent?.trim())
+        .filter(Boolean);
+      
+      const footer = document.querySelector('footer')?.textContent?.trim() || '';
+      const fullText = document.body?.innerText || '';
+      
+      return { headings, buttons, footer, fullText };
+    });
+    
+    await page.close();
+    
+    // Format the extracted data
+    const parts: string[] = [];
+    if (renderedData.headings.length > 0) {
+      parts.push(`HEADINGS:\n${renderedData.headings.map(h => `- ${h}`).join('\n')}`);
+    }
+    if (renderedData.buttons.length > 0) {
+      parts.push(`BUTTONS/CTAs:\n${renderedData.buttons.map(b => `- ${b}`).join('\n')}`);
+    }
+    if (renderedData.footer) {
+      parts.push(`FOOTER:\n${renderedData.footer}`);
+    }
+    if (renderedData.fullText) {
+      parts.push(`FULL TEXT:\n${renderedData.fullText.substring(0, 5000)}`);
+    }
+    
+    return parts.join('\n\n');
+  } catch (e) {
+    console.warn('Playwright scrape failed:', e);
+    return '';
+  } finally {
+    if (browser) await browser.close();
+  }
+}
+
+/**
+ * Scrapes a single webpage using Playwright first, then fallback chain.
  */
 export async function scrapePage(url: string): Promise<string> {
+  // 🔥 PRIMARY: Playwright (renders JavaScript)
+  const playwrightResult = await scrapePageWithPlaywright(url);
+  if (playwrightResult && playwrightResult.length > 100) return playwrightResult;
+
+  // FALLBACK 1: Jina
   try {
     const res = await fetch(`https://r.jina.ai/${url}`, {
       headers: { 'Authorization': `Bearer ${process.env.JINA_API_KEY}`, 'Accept': 'text/plain' },
@@ -15,6 +80,7 @@ export async function scrapePage(url: string): Promise<string> {
     }
   } catch (e) { console.warn('Jina failed:', e); }
 
+  // FALLBACK 2: Firecrawl
   if (process.env.FIRECRAWL_API_KEY) {
     try {
       const res = await fetch('https://api.firecrawl.dev/v1/scrape', {
@@ -27,6 +93,7 @@ export async function scrapePage(url: string): Promise<string> {
     } catch (e) { console.warn('Firecrawl failed:', e); }
   }
 
+  // FALLBACK 3: Raw fetch
   try {
     const res = await fetch(url);
     if (res.ok) return await res.text();
@@ -44,8 +111,7 @@ const INDUSTRY_PATHS: Record<string, string[]> = {
 };
 
 /**
- * 🔥 Smart Multi-Page Crawl — now industry-aware.
- * industry param is OPTIONAL so existing callers (growth-engine) keep working unchanged.
+ * 🔥 Smart Multi-Page Crawl — now industry-aware with Playwright.
  */
 export async function crawlKeyPages(baseUrl: string, industry: string = 'generic'): Promise<string> {
   const base = baseUrl.replace(/\/$/, '');
