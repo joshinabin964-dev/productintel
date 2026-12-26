@@ -94,7 +94,7 @@ async function getVisionAudit(url: string) {
 // 🔥 3. MULTI-PAGE SCRAPE + TEXT AI (now industry-aware)
 async function getTextAudit(url: string, industry: string) {
   try {
-    const text = await crawlKeyPages(url, industry); // 🔥 industry passed through
+    const text = await crawlKeyPages(url, industry);
     if (!text || text.trim().length < 150) return "Scrape failed.";
     const cleanText = text.substring(0, 5500);
 
@@ -128,7 +128,26 @@ function extractObject(text: string): any {
   return null;
 }
 
-// 🔥 TRUST SWEEP: Deterministic scoring from REAL data only (LLM cannot inflate scores)
+// 🔥 CWV VERDICT: Strict thresholds based on numericValue (ms)
+function getCwvVerdict(pageSpeed: any) {
+  const lcpMs = pageSpeed?.audits?.['largest-contentful-paint']?.numericValue;
+  const inpAudit = pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'];
+  const inpMs = inpAudit?.numericValue;
+  const clsVal = pageSpeed?.audits?.['cumulative-layout-shift']?.numericValue;
+
+  const getLcp = (ms) => ms < 2500 ? 'Good' : ms < 4000 ? 'Needs Improvement' : 'Poor';
+  const getInp = (ms) => ms < 200 ? 'Good' : ms < 500 ? 'Needs Improvement' : 'Poor';
+  const getCls = (val) => val < 0.1 ? 'Good' : val < 0.25 ? 'Needs Improvement' : 'Poor';
+
+  return {
+    lcp: lcpMs ? getLcp(lcpMs) : 'Unknown',
+    inp: inpMs ? getInp(inpMs) : 'Unknown',
+    cls: clsVal !== undefined ? getCls(clsVal) : 'Unknown',
+    isOptimized: (lcpMs && getLcp(lcpMs) === 'Good') && (inpMs && getInp(inpMs) === 'Good') && (clsVal !== undefined && getCls(clsVal) === 'Good')
+  };
+}
+
+// 🔥 TRUST SWEEP: Deterministic scoring from REAL data only
 function calculateScores(pageSpeed: any, visionData: any, textData: any) {
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
@@ -146,12 +165,10 @@ function calculateScores(pageSpeed: any, visionData: any, textData: any) {
   return scores;
 }
 
-// 🔥 TRUST SWEEP: Deterministic fallback report if orchestrator fails
+// 🔥 TRUST SWEEP: Deterministic fallback report
 function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, scores: any) {
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
-  const lcp = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
-  const cls = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
   const findings = [];
   if (perfScore < 50) findings.push({ page: 'Homepage', category: 'Performance', finding: `Low performance score (${perfScore}/100)`, risk: 'Critical', recommendation: 'Optimize images, reduce JS bundle size, enable caching.' });
   if (seoScore < 50) findings.push({ page: 'Homepage', category: 'SEO', finding: `Low SEO score (${seoScore}/100)`, risk: 'High', recommendation: 'Add meta descriptions, improve heading hierarchy, add alt text.' });
@@ -163,25 +180,26 @@ function buildFallbackReport(pageSpeed: any, visionData: any, textData: any, sco
   }
   if (findings.length === 0) findings.push({ page: 'Homepage', category: 'General', finding: 'No critical issues detected in automated scan', risk: 'Low', recommendation: 'Continue monitoring performance and content quality.' });
 
+  // 🔥 FIX: Return null for missing sections instead of "Data unavailable"
   return {
     sections: {
       '1_overview': `Automated audit of the homepage. Performance: ${perfScore}/100, SEO: ${seoScore}/100.`,
-      '2_ui': visionData?.layout || 'Data unavailable',
-      '3_typography': visionData?.typography || 'Data unavailable',
-      '4_color': visionData?.color || 'Data unavailable',
-      '5_spacing': visionData?.layout || 'Data unavailable',
-      '6_header': visionData?.nav || 'Data unavailable',
-      '7_hero': visionData?.hero || 'Data unavailable',
+      '2_ui': visionData?.layout || null,
+      '3_typography': visionData?.typography || null,
+      '4_color': visionData?.color || null,
+      '5_spacing': visionData?.layout || null,
+      '6_header': visionData?.nav || null,
+      '7_hero': visionData?.hero || null,
       '8_buttons': 'Check CTA visibility and contrast.',
       '9_images': 'Verify all images have alt text and are optimized.',
-      '10_responsive': visionData?.mobile || 'Data unavailable',
-      '11_seo': `SEO Score: ${seoScore}/100. LCP: ${lcp}, CLS: ${cls}.`,
-      '12_performance': `Performance Score: ${perfScore}/100. LCP: ${lcp}, CLS: ${cls}.`,
+      '10_responsive': visionData?.mobile || null,
+      '11_seo': `SEO Score: ${seoScore}/100.`,
+      '12_performance': `Performance Score: ${perfScore}/100.`,
       '13_accessibility': `Accessibility Score: ${Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100)}/100.`,
-      '14_content': textData?.value_prop || 'Data unavailable',
-      '15_footer': textData?.footer || 'Data unavailable',
+      '14_content': textData?.value_prop || null,
+      '15_footer': textData?.footer || null,
       '16_security': 'Assume HTTPS if site loads over HTTPS.',
-      '17_ux': visionData?.nav || 'Data unavailable'
+      '17_ux': visionData?.nav || null
     },
     findings, scores,
     summary: {
@@ -200,30 +218,26 @@ export async function POST(request: NextRequest) {
   const { url } = await request.json();
   if (!url) return NextResponse.json({ error: 'No URL provided' }, { status: 400 });
 
-  // 🔥 FETCH INDUSTRY from onboarding (the switch we just wired)
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('industry').eq('user_id', userId).single();
   const industry = onboarding?.industry || 'generic';
 
-  // 🔥 COST SAFETY: 24h cache — now industry-aware so a lens change forces a re-run
   const { data: cachedAudit } = await supabaseAdmin
     .from('website_audits').select('*').eq('user_id', userId).eq('target_url', url)
     .order('created_at', { ascending: false }).limit(1).single();
 
   if (cachedAudit?.created_at && cachedAudit.audit_data) {
     const isFresh = (Date.now() - new Date(cachedAudit.created_at).getTime()) < CACHE_TTL_MS;
-    const sameIndustry = cachedAudit.audit_data?.industry === industry; // 🔥 guard
+    const sameIndustry = cachedAudit.audit_data?.industry === industry;
     if (isFresh && sameIndustry) {
       return NextResponse.json({ ...cachedAudit, cached: true, message: 'Loaded from 24h cache — 0 API calls used.' });
     }
   }
 
-  // 🔥 CREDIT CHECK
   const { data: profile } = await supabaseAdmin.from('profiles').select('credits').eq('id', userId).single();
   if (!profile || profile.credits < 5) {
     return NextResponse.json({ error: 'Insufficient credits (need 5 for full audit)', requiresUpgrade: true }, { status: 402 });
   }
 
-  // 1. Fire all three data sources in parallel (text audit now gets industry)
   const [pageSpeed, visionRaw, textRaw] = await Promise.all([
     getPageSpeedData(url),
     getVisionAudit(url),
@@ -234,43 +248,44 @@ export async function POST(request: NextRequest) {
   const visionFailed = !visionSkipped && (visionRaw === 'Screenshot failed.' || visionRaw === 'Vision audit failed.');
   const textFailed = textRaw === 'Scrape failed.' || textRaw === 'Text audit failed.';
 
-  // 2. Extract JSON from AI responses
-  const visionData = (visionSkipped || visionFailed)
-    ? {}
-    : (extractObject(visionRaw) || { visual_score: 50, layout: 'N/A', typography: 'N/A', color: 'N/A', hero: 'N/A', nav: 'N/A', mobile: 'N/A' });
-  const textData = textFailed
-    ? {}
-    : (extractObject(textRaw) || { content_score: 50, hierarchy: 'N/A', cta: 'N/A', value_prop: 'N/A', trust: 'N/A', footer: 'N/A' });
+  const visionData = (visionSkipped || visionFailed) ? {} : (extractObject(visionRaw) || { visual_score: 50, layout: null, typography: null, color: null, hero: null, nav: null, mobile: null });
+  const textData = textFailed ? {} : (extractObject(textRaw) || { content_score: 50, hierarchy: null, cta: null, value_prop: null, trust: null, footer: null });
 
-  // 3. Extract real PageSpeed metrics
   const perfScore = Math.round((pageSpeed?.categories?.performance?.score || 0) * 100);
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
   const a11yScore = Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100);
-  const lcp = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
-  const cls = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
-  const inp = pageSpeed?.audits?.['interactive']?.displayValue || 'N/A';
+  
+  // 🔥 CWV VERDICT CALCULATION
+  const cwv = getCwvVerdict(pageSpeed);
+  const lcpDisplay = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
+  const clsDisplay = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
+  const inpDisplay = (pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'])?.displayValue || 'N/A';
 
-  // 🔥 FAIL-FAST: only if BOTH technical AND content failed (vision skipped is normal)
   if (!pageSpeed && textFailed) {
     return NextResponse.json({ error: 'PageSpeed and text scrape both failed. Check the URL is public and try again.' }, { status: 422 });
   }
 
-  // 🔥 TRUST SWEEP: Calculate scores deterministically (LLM cannot inflate)
   const scores = calculateScores(pageSpeed, visionData, textData);
 
-  // 4. Final Orchestrator: Map everything to the 21-Section Template
+  // 🔥 FINAL PROMPT WITH STRICT RULES
   const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page).
 
 ${industryLens(industry)}
 
 REAL DATA:
-- Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcp}, CLS: ${cls}, INP: ${inp}.` : 'NOT MEASURED (PageSpeed unavailable).'}
-- Visual/UI [[2]]: ${visionSkipped ? 'NOT MEASURED (no vision model configured).' : (visionFailed ? 'NOT MEASURED (vision unavailable).' : JSON.stringify(visionData))}
-- Content/Copy [[3]]: ${textFailed ? 'NOT MEASURED (text scrape failed).' : JSON.stringify(textData)}
+- Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcpDisplay} (${cwv.lcp}), CLS: ${clsDisplay} (${cwv.cls}), INP: ${inpDisplay} (${cwv.inp}).` : 'NOT AVAILABLE'}
+- Visual/UI [[2]]: ${visionSkipped ? 'NOT AVAILABLE' : (visionFailed ? 'NOT AVAILABLE' : JSON.stringify(visionData))}
+- Content/Copy [[3]]: ${textFailed ? 'NOT AVAILABLE' : JSON.stringify(textData)}
+
+CRITICAL RULES:
+1. CORE WEB VITALS: If ANY metric (LCP, INP, CLS) is "Poor" or "Needs Improvement", you MUST NOT use the word "optimized" or "excellent" for performance. Describe it accurately as "Needs Improvement" or "Poor".
+2. NO "NOT MEASURED": Do not output sections for data that is missing. If Vision data is missing, omit keys '2_ui', '3_typography', etc. from the JSON. Do not write "Not measured" or "Not assessed" as values. If a value is missing, omit the key entirely.
+3. CTA/H1 DETECTION: When analyzing CTA and H1, look specifically at the 'BUTTONS/CTAs' and 'HEADINGS' lists in the text data. Do not claim a CTA is missing if it appears in the BUTTONS list.
+4. COMPETITOR FLAWS: If no flaws are found for a competitor, omit the "Fatal Flaws" section entirely. Do not write "No flaws identified".
 
 Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
 For each finding, state which data source it came from ([[1]], [[2]], or [[3]]) and which page it was on.
-NEVER invent metrics or content for a page that was not found. If a source says NOT MEASURED, write "Not measured" and move on.
+NEVER invent metrics or content for a page that was not found.
 
 Output ONLY valid JSON matching this structure:
 {
@@ -288,20 +303,17 @@ Output ONLY valid JSON matching this structure:
   const orchData = await orchestratorRes.json();
   let finalReport = extractObject(orchData.choices?.[0]?.message?.content || '');
 
-  // 🔥 DETERMINISTIC FALLBACK: If orchestrator fails, use computed report
   if (!finalReport) {
     finalReport = buildFallbackReport(pageSpeed, visionData, textData, scores);
   }
 
   finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated.";
   finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
-  finalReport.industry = industry; // 🔥 stored so cache + PDF know the lens used
+  finalReport.industry = industry;
   finalReport.scores = scores;
 
-  // 5. Deduct credits
   await supabaseAdmin.from('profiles').update({ credits: profile.credits - 5 }).eq('id', userId);
 
-  // 6. Save to DB
   const { data: saved, error } = await supabaseAdmin.from('website_audits').insert({
     user_id: userId, target_url: url, audit_data: finalReport, scores: finalReport.scores
   }).select().single();
