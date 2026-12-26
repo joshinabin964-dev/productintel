@@ -48,7 +48,7 @@ export default function BriefPrint() {
         fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }),
       ]);
 
-      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json())); // 🔥 sanitized
+      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json()));
       if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
       if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
       if (fixesRes.ok) setFixes(await fixesRes.json());
@@ -205,10 +205,14 @@ export default function BriefPrint() {
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">1. Executive Summary</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center mb-8">
+              {/* 🔥 FIX: Stray 79 number — changed to flex container so it doesn't float away in print */}
               <div className="flex flex-col items-center justify-center">
-                <div className="relative w-32 h-32">
-                  <svg className="w-full h-full transform -rotate-90"><circle cx="64" cy="64" r="56" stroke="#e2e8f0" strokeWidth="12" fill="none" /><circle cx="64" cy="64" r="56" stroke={totalScore >= 70 ? '#10b981' : totalScore >= 40 ? '#f59e0b' : '#ef4444'} strokeWidth="12" fill="none" strokeDasharray={`${(totalScore / 100) * 351.86} 351.86`} strokeLinecap="round" /></svg>
-                  <div className="absolute inset-0 flex items-center justify-center"><span className="text-3xl font-black text-slate-900">{totalScore}</span></div>
+                <div className="relative w-32 h-32 flex items-center justify-center">
+                  <svg className="absolute w-full h-full transform -rotate-90">
+                    <circle cx="64" cy="64" r="56" stroke="#e2e8f0" strokeWidth="12" fill="none" />
+                    <circle cx="64" cy="64" r="56" stroke={totalScore >= 70 ? '#10b981' : totalScore >= 40 ? '#f59e0b' : '#ef4444'} strokeWidth="12" fill="none" strokeDasharray={`${(totalScore / 100) * 351.86} 351.86`} strokeLinecap="round" />
+                  </svg>
+                  <span className="relative text-3xl font-black text-slate-900">{totalScore}</span>
                 </div>
                 <span className="text-xs font-bold text-slate-500 uppercase mt-2">Overall Health</span>
               </div>
@@ -315,23 +319,37 @@ export default function BriefPrint() {
 
           {/* PAGE 5: UI/UX + CONVERSION */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
-            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">4. UI/UX Analysis</h2>
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
-              <div className="avoid-break">
-                <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Desktop (1024px)</h3>
-                <div className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center">
-                  {crawl?.pageScreenshotDesktop ? <img src={crawl.pageScreenshotDesktop} alt="Desktop" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-sm p-4 text-center">Screenshot unavailable.</span>}
-                </div>
-                {sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && <p className="text-xs text-slate-600 mt-2">{sections['2_ui']}</p>}
-              </div>
-              <div className="avoid-break">
-                <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Mobile (375px)</h3>
-                <div className="aspect-[9/16] max-h-[300px] bg-slate-100 rounded-lg overflow-hidden border border-slate-200 mx-auto w-full max-w-[200px] flex items-center justify-center">
-                  {crawl?.pageScreenshotMobile ? <img src={crawl.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-xs p-4 text-center">Screenshot unavailable.</span>}
-                </div>
-                {sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && <p className="text-xs text-slate-600 mt-2">{sections['10_responsive']}</p>}
-              </div>
-            </div>
+            {/* 🔥 FIX: Hide UI/UX section entirely if no screenshots or text data exist */}
+            {(() => {
+              const hasDesktop = crawl?.pageScreenshotDesktop || (sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && !/not measured/i.test(sections['2_ui']));
+              const hasMobile = crawl?.pageScreenshotMobile || (sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && !/not measured/i.test(sections['10_responsive']));
+              if (!hasDesktop && !hasMobile) return null;
+              return (
+                <>
+                  <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">4. UI/UX Analysis</h2>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
+                    {hasDesktop && (
+                      <div className="avoid-break">
+                        <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Desktop (1024px)</h3>
+                        <div className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center">
+                          {crawl?.pageScreenshotDesktop ? <img src={crawl.pageScreenshotDesktop} alt="Desktop" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-sm p-4 text-center">Screenshot unavailable.</span>}
+                        </div>
+                        {sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && !/not measured/i.test(sections['2_ui']) && <p className="text-xs text-slate-600 mt-2">{sections['2_ui']}</p>}
+                      </div>
+                    )}
+                    {hasMobile && (
+                      <div className="avoid-break">
+                        <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Mobile (375px)</h3>
+                        <div className="aspect-[9/16] max-h-[300px] bg-slate-100 rounded-lg overflow-hidden border border-slate-200 mx-auto w-full max-w-[200px] flex items-center justify-center">
+                          {crawl?.pageScreenshotMobile ? <img src={crawl.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-xs p-4 text-center">Screenshot unavailable.</span>}
+                        </div>
+                        {sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && !/not measured/i.test(sections['10_responsive']) && <p className="text-xs text-slate-600 mt-2">{sections['10_responsive']}</p>}
+                      </div>
+                    )}
+                  </div>
+                </>
+              );
+            })()}
 
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">5. Conversion Optimization</h2>
             <div className="mb-4 avoid-break">
@@ -390,12 +408,13 @@ export default function BriefPrint() {
                               <ul className="list-disc ml-4 text-xs text-slate-700 space-y-0.5">{feats.map((f: string, j: number) => <li key={j}>{f}</li>)}</ul>
                             ) : <p className="text-xs text-slate-400">Not stated.</p>}
                           </div>
-                          <div className="md:col-span-2">
-                            <div className="text-xs font-bold text-red-600 uppercase mb-1">💣 Fatal Flaws</div>
-                            {flaws.length > 0 ? (
+                          {/* 🔥 FIX: Only render Fatal Flaws if there are actual flaws */}
+                          {flaws.length > 0 && (
+                            <div className="md:col-span-2">
+                              <div className="text-xs font-bold text-red-600 uppercase mb-1">💣 Fatal Flaws</div>
                               <div className="grid grid-cols-1 md:grid-cols-2 gap-2">{flaws.map((f: string, j: number) => <div key={j} className="bg-red-50 border border-red-100 p-2 rounded text-xs text-red-800">⚠️ {f}</div>)}</div>
-                            ) : <p className="text-xs text-slate-400">No flaws identified.</p>}
-                          </div>
+                            </div>
+                          )}
                           {a.kill_shot && (
                             <div className="md:col-span-2 bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
                               <div className="text-xs font-bold text-emerald-800 uppercase mb-1">⚔️ The Kill Shot</div>
@@ -413,21 +432,31 @@ export default function BriefPrint() {
 
           {/* PAGE 7: TECHNICAL + PRIORITY */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
-            <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">8. Technical & Mobile Audit</h2>
-            <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-12">
-              {[
+            {/* 🔥 FIX: Hide "Not assessed" badges and hide section if all are unknown */}
+            {(() => {
+              const techItems = [
                 { label: 'HTTPS', status: (audit.target_url || '').startsWith('https') ? 'pass' : 'fail' },
                 { label: 'Fast Load', status: (scores.performance || 0) >= 50 ? 'pass' : (scores.performance || 0) > 0 ? 'warn' : 'unknown' },
                 { label: 'Mobile Friendly', status: 'unknown' },
                 { label: 'No Mixed Content', status: 'unknown' },
-              ].map((item, i) => (
-                <div key={i} className={`p-3 rounded-lg border text-center ${item.status === 'pass' ? 'bg-emerald-50 border-emerald-200' : item.status === 'fail' ? 'bg-red-50 border-red-200' : item.status === 'warn' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
-                  <div className={`text-lg font-bold mb-1 ${item.status === 'pass' ? 'text-emerald-700' : item.status === 'fail' ? 'text-red-700' : item.status === 'warn' ? 'text-amber-700' : 'text-slate-400'}`}>{item.status === 'pass' ? '✓' : item.status === 'fail' ? '✗' : item.status === 'warn' ? '!' : '–'}</div>
-                  <div className="text-xs font-medium text-slate-700">{item.label}</div>
-                  {item.status === 'unknown' && <div className="text-[9px] text-slate-400 mt-0.5">Not assessed</div>}
-                </div>
-              ))}
-            </div>
+              ].filter(item => item.status !== 'unknown');
+
+              if (techItems.length === 0) return null;
+
+              return (
+                <>
+                  <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">8. Technical & Mobile Audit</h2>
+                  <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-12">
+                    {techItems.map((item, i) => (
+                      <div key={i} className={`p-3 rounded-lg border text-center ${item.status === 'pass' ? 'bg-emerald-50 border-emerald-200' : item.status === 'fail' ? 'bg-red-50 border-red-200' : item.status === 'warn' ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
+                        <div className={`text-lg font-bold mb-1 ${item.status === 'pass' ? 'text-emerald-700' : item.status === 'fail' ? 'text-red-700' : item.status === 'warn' ? 'text-amber-700' : 'text-slate-400'}`}>{item.status === 'pass' ? '✓' : item.status === 'fail' ? '✗' : item.status === 'warn' ? '!' : '–'}</div>
+                        <div className="text-xs font-medium text-slate-700">{item.label}</div>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              );
+            })()}
 
             {findings.length > 0 && (
               <>
