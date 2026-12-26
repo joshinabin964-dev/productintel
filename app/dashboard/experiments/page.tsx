@@ -8,6 +8,7 @@ export default function GrowthEngine() {
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null); // 🔥 NEW: For copy button feedback
 
   useEffect(() => { loadStrategy(); }, []);
 
@@ -36,6 +37,13 @@ export default function GrowthEngine() {
     setGenerating(false);
   };
 
+  // 🔥 NEW: Copy to clipboard handler
+  const handleCopy = (text: string, index: number) => {
+    navigator.clipboard.writeText(text);
+    setCopiedIndex(index);
+    setTimeout(() => setCopiedIndex(null), 2000);
+  };
+
   if (loading) return <div className="p-8 text-center text-slate-500">Loading...</div>;
 
   if (!strategy || !strategy.fixes || strategy.fixes.length === 0) {
@@ -56,7 +64,6 @@ export default function GrowthEngine() {
     );
   }
 
-  // 🔥 NEW: Sort by confidence (impact) and split into Top 3 and the rest
   const sortedFixes = [...strategy.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0));
   const topFixes = sortedFixes.slice(0, 3);
   const otherFixes = sortedFixes.slice(3);
@@ -102,7 +109,6 @@ export default function GrowthEngine() {
               </div>
             </div>
 
-            {/* 🔥 NEW: Why it matters (Plain English) */}
             <div className="bg-amber-50 rounded-lg p-4 mb-4 border border-amber-100">
               <div className="text-xs font-bold text-amber-800 mb-2 uppercase flex items-center gap-1">
                 <span>💡</span> Why this matters to your business
@@ -110,7 +116,6 @@ export default function GrowthEngine() {
               <p className="text-sm text-amber-900 font-medium">{fix.before}</p>
             </div>
 
-            {/* Evidence */}
             <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
               <div className="text-xs font-bold text-slate-500 mb-2 uppercase">Evidence from your page</div>
               <ul className="space-y-2">
@@ -122,7 +127,6 @@ export default function GrowthEngine() {
               </ul>
             </div>
 
-            {/* 🔥 NEW: What to do next */}
             <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
               <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
                 <span>✅</span> What to do next
@@ -136,6 +140,29 @@ export default function GrowthEngine() {
               </p>
             )}
 
+            {/* 🔥 NEW: Ready-to-copy fix box */}
+            {fix.copy_ready && (
+              <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
+                <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
+                  <span>📋</span> Ready-to-copy fix
+                </div>
+                <div className="text-sm font-mono text-emerald-400 break-words pr-10">
+                  {fix.copy_ready}
+                </div>
+                <button
+                  onClick={() => handleCopy(fix.copy_ready, i)}
+                  className="absolute top-4 right-4 p-2 bg-slate-700 hover:bg-slate-600 text-white rounded transition flex items-center justify-center"
+                  title="Copy to clipboard"
+                >
+                  {copiedIndex === i ? (
+                    <span className="text-xs font-bold text-emerald-400">Copied!</span>
+                  ) : (
+                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
+                  )}
+                </button>
+              </div>
+            )}
+
             <div className="mt-4 pt-4 border-t border-slate-100">
               <p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p>
             </div>
@@ -143,7 +170,6 @@ export default function GrowthEngine() {
         ))}
       </div>
 
-      {/* 🔥 NEW: "See all issues" collapsible section */}
       {otherFixes.length > 0 && (
         <div className="mt-8">
           <button 
