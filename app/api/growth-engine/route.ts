@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v5-copy'; // 🔥 bumped so you can CONFIRM the new code deployed via the badge
+const ENGINE_VERSION = 'v6-real-only';
 const AFTER_MAX = 140;
 const COPY_READY_MAX = 100;
 
@@ -83,8 +83,6 @@ async function callGroq(prompt: string) {
       const c = data?.choices?.[0]?.message?.content;
       if (!c) continue;
       const parsed = parseJsonFix(c);
-      // 🔥 FIX: if the model returned content that FAILED to parse (all empty),
-      // treat it as a miss and fall through to the next model instead of poisoning the result.
       if (!parsed.action && !parsed.before && !parsed.after && !parsed.copy_ready) {
         console.warn('Groq returned non-JSON/empty payload from', model, '— trying next model');
         continue;
@@ -106,10 +104,9 @@ export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
+  // 🔥 ONLY fetch real website data. Simulator/Reviews removed — they're PMF tools, not audit tools.
   const { data: audit } = await supabaseAdmin.from('website_audits').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
-  const { data: sim } = await supabaseAdmin.from('simulations').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
   const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
-  const { data: review } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).not('review_analysis', 'is', null).order('created_at', { ascending: false }).limit(1).single();
 
   const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
   const productUrl = onboarding?.product_url || '';
@@ -130,11 +127,10 @@ export async function POST(request: NextRequest) {
   const liveOk = Object.keys(pages).length > 0;
   console.log('growth-engine live pages:', Object.keys(pages), 'industry:', industry);
 
+  // 🔥 ONLY real findings: Audit + Spy. No Simulator personas, no competitor reviews.
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
   if (audit?.audit_data?.findings) audit.audit_data.findings.forEach((f: any) => findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 }));
-  if (sim?.segment_results) sim.segment_results.filter((s: any) => s.hostile).forEach((s: any) => findings.push({ theme: findTheme(s.objection), source: 'Simulator', quote: `${s.tribe}: ${s.objection}`, severity: 3 }));
   if (spy?.analysis?.fatal_flaws) spy.analysis.fatal_flaws.forEach((f: string) => findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 }));
-  if (review?.review_analysis?.what_users_hate) review.review_analysis.what_users_hate.forEach((h: any) => findings.push({ theme: findTheme(typeof h === 'string' ? h : h.text), source: 'Reviews', quote: typeof h === 'string' ? h : h.text, severity: 2 }));
 
   const themeScores: Record<string, { sources: Set<string>; quotes: string[]; maxSeverity: number }> = {};
   findings.forEach(f => {
@@ -147,7 +143,7 @@ export async function POST(request: NextRequest) {
     .map(([theme, d]) => ({ theme, score: d.sources.size * 10 + d.maxSeverity, sources: [...d.sources], quotes: d.quotes }))
     .sort((a, b) => b.score - a.score).slice(0, 3);
 
-  if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit, Simulator, Spy, or Review first.' }, { status: 400 });
+  if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit or Spy first.' }, { status: 400 });
 
   function getThemeContext(theme: string): string {
     let relevant = [];
