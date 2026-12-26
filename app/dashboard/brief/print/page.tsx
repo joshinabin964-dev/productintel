@@ -7,9 +7,15 @@ export default function BriefPrint() {
   const [audit, setAudit] = useState<any>(null);
   const [competitors, setCompetitors] = useState<any[]>([]);
   const [crawl, setCrawl] = useState<any>(null);
+  const [fixes, setFixes] = useState<any>(null); // 🔥 NEW: Top 3 Fixes
   const [loading, setLoading] = useState(true);
+  
+  // 🔥 NEW: Editable fields for the cover page
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
+  const [preparedBy, setPreparedBy] = useState('');
+  const [preparedFor, setPreparedFor] = useState('');
+  const [productUrl, setProductUrl] = useState('');
 
   useEffect(() => {
     const loadData = async () => {
@@ -17,22 +23,24 @@ export default function BriefPrint() {
       if (!user) return;
 
       const { data: settings } = await supabase.from('agency_settings').select('*').eq('user_id', user.id).single();
-      if (settings?.agency_name) setAgencyName(settings.agency_name);
+      if (settings?.agency_name) { setAgencyName(settings.agency_name); setPreparedBy(settings.agency_name); }
       if (settings?.agency_logo) setAgencyLogo(settings.agency_logo);
 
-      const [briefRes, auditRes, compRes, onbRes] = await Promise.all([
+      const [briefRes, auditRes, compRes, onbRes, fixesRes] = await Promise.all([
         fetch('/api/brief', { headers: { 'x-user-id': user.id } }),
         fetch('/api/website-audit', { headers: { 'x-user-id': user.id } }),
         fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } }),
         fetch('/api/onboarding', { headers: { 'x-user-id': user.id } }).catch(() => null),
+        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }), // 🔥 Fetch Top 3 Fixes
       ]);
 
       if (briefRes.ok) setBrief(await briefRes.json());
       if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
       if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
+      if (fixesRes.ok) setFixes(await fixesRes.json()); // 🔥 Save Fixes
 
       let url = '';
-      if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; }
+      if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; setProductUrl(url); }
       if (url) {
         const cr = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
         if (cr.ok) { const cd = await cr.json(); if (cd?.metrics) setCrawl(cd.metrics); }
@@ -56,7 +64,7 @@ export default function BriefPrint() {
   if (loading) return <div className="p-10 text-center">Loading report...</div>;
 
   const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
-  const brandLabel = agencyName || 'ProductIntel AI Consultancy';
+  const brandLabel = preparedBy || agencyName || 'ProductIntel AI Consultancy';
 
   // ---- REAL DATA DERIVATION (same as on-screen brief) ----
   const scores = audit?.scores || audit?.audit_data?.scores || {};
@@ -120,11 +128,33 @@ export default function BriefPrint() {
       `}</style>
 
       <div className="bg-gray-100 min-h-screen py-10 print:bg-white print:p-0 print:m-0">
-        <div className="max-w-[210mm] mx-auto mb-6 flex justify-between items-center print:hidden no-print">
-          <button onClick={() => window.history.back()} className="text-slate-600 hover:text-slate-900">← Back to Brief</button>
-          <button onClick={() => window.print()} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-lg">
-            🖨️ Save as PDF
-          </button>
+        
+        {/* 🔥 NON-PRINT TOOLBAR: Editable fields for the PDF */}
+        <div className="max-w-[210mm] mx-auto mb-6 no-print">
+          <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200 flex flex-col md:flex-row gap-4 items-end mb-4">
+            <div className="flex-1 w-full">
+              <label className="text-xs font-bold text-slate-500 uppercase">Prepared By (Your Name/Agency)</label>
+              <input 
+                value={preparedBy} 
+                onChange={e => setPreparedBy(e.target.value)} 
+                className="w-full mt-1 p-2 border border-slate-300 rounded text-sm" 
+                placeholder="e.g. John Doe Consulting"
+              />
+            </div>
+            <div className="flex-1 w-full">
+              <label className="text-xs font-bold text-slate-500 uppercase">Prepared For (Client Name)</label>
+              <input 
+                value={preparedFor} 
+                onChange={e => setPreparedFor(e.target.value)} 
+                className="w-full mt-1 p-2 border border-slate-300 rounded text-sm" 
+                placeholder="e.g. Acme Corp"
+              />
+            </div>
+            <button onClick={() => window.print()} className="px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg shadow-lg whitespace-nowrap">
+              🖨️ Save as PDF
+            </button>
+          </div>
+          <button onClick={() => window.history.back()} className="text-slate-600 hover:text-slate-900 text-sm">← Back to Brief</button>
         </div>
 
         <div className="max-w-[210mm] mx-auto bg-white shadow-2xl print:shadow-none print:max-w-none">
@@ -137,7 +167,7 @@ export default function BriefPrint() {
               <h1 className="text-5xl font-extrabold text-slate-900 leading-tight mb-6">
                 Strategic Growth &<br />Conversion Audit
               </h1>
-              <p className="text-xl text-slate-600">Prepared for your product's next phase of scaling.</p>
+              <p className="text-xl text-slate-600">Prepared for {preparedFor || 'your product'}'s next phase of scaling.</p>
             </div>
             <div className="space-y-4">
               <div className="flex justify-between border-t border-slate-200 pt-4">
@@ -145,8 +175,16 @@ export default function BriefPrint() {
                 <span className="text-sm font-medium text-slate-900">{today}</span>
               </div>
               <div className="flex justify-between border-t border-slate-200 pt-4">
+                <span className="text-sm font-bold text-slate-500 uppercase">Website Audited</span>
+                <span className="text-sm font-medium text-slate-900 break-all text-right max-w-[60%]">{productUrl || audit?.target_url || '—'}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-4">
                 <span className="text-sm font-bold text-slate-500 uppercase">Prepared By</span>
                 <span className="text-sm font-medium text-slate-900">{brandLabel}</span>
+              </div>
+              <div className="flex justify-between border-t border-slate-200 pt-4">
+                <span className="text-sm font-bold text-slate-500 uppercase">Prepared For</span>
+                <span className="text-sm font-medium text-slate-900">{preparedFor || '—'}</span>
               </div>
             </div>
           </div>
@@ -179,7 +217,62 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 3: WEBSITE PERFORMANCE + SEO */}
+          {/* 🔥 NEW PAGE 3: TOP 3 PRIORITY FIXES */}
+          {fixes?.fixes && fixes.fixes.length > 0 && (
+            <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
+              <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">Top 3 Priority Fixes</h2>
+              <p className="text-sm text-slate-600 mb-8">Ranked by business impact. Each fix includes evidence from your live site and a ready-to-copy asset.</p>
+              
+              <div className="space-y-8">
+                {fixes.fixes.slice(0, 3).map((fix: any, i: number) => (
+                  <div key={i} className="avoid-break border border-slate-200 rounded-xl p-6 bg-white shadow-sm">
+                    <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
+                      <h3 className="text-xl font-bold text-slate-900">Fix #{i + 1}: {fix.title}</h3>
+                      <div className="flex gap-1 flex-wrap justify-end">
+                        {fix.sources?.map((s: string) => (
+                          <span key={s} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded uppercase">{s}</span>
+                        ))}
+                      </div>
+                    </div>
+                    
+                    <div className="mb-4">
+                      <div className="text-xs font-bold text-amber-800 uppercase mb-1 flex items-center gap-1">
+                        <span>💡</span> Why this matters to your business
+                      </div>
+                      <p className="text-sm text-slate-700 bg-amber-50 p-3 rounded border border-amber-100">{fix.before}</p>
+                    </div>
+
+                    <div className="mb-4">
+                      <div className="text-xs font-bold text-slate-500 uppercase mb-1">Evidence from your page</div>
+                      <ul className="list-disc ml-5 text-sm text-slate-700 space-y-1">
+                        {fix.evidence?.map((quote: string, j: number) => <li key={j}>"{quote}"</li>)}
+                      </ul>
+                    </div>
+
+                    <div className="mb-4">
+                      <div className="text-xs font-bold text-emerald-800 uppercase mb-1 flex items-center gap-1">
+                        <span>✅</span> Recommended Action
+                      </div>
+                      <p className="text-sm font-bold text-slate-900 bg-emerald-50 p-3 rounded border border-emerald-100">{fix.after}</p>
+                    </div>
+
+                    {fix.copy_ready && (
+                      <div>
+                        <div className="text-xs font-bold text-slate-500 uppercase mb-1 flex items-center gap-1">
+                          <span>📋</span> Ready-to-Copy Asset
+                        </div>
+                        <div className="bg-slate-900 text-emerald-400 font-mono text-sm p-3 rounded border border-slate-700 break-words">
+                          {fix.copy_ready}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* PAGE 4 (was 3): WEBSITE PERFORMANCE + SEO */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">2. Website Performance</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-12">
@@ -208,7 +301,7 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 4: UI/UX + CONVERSION */}
+          {/* PAGE 5 (was 4): UI/UX + CONVERSION */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">4. UI/UX Analysis</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
@@ -245,7 +338,7 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 5: CONTENT + COMPETITOR */}
+          {/* PAGE 6 (was 5): CONTENT + COMPETITOR */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">6. Content Analysis</h2>
             <div className="space-y-3 mb-12">
@@ -275,7 +368,7 @@ export default function BriefPrint() {
             )}
           </div>
 
-          {/* PAGE 6: TECHNICAL + PRIORITY */}
+          {/* PAGE 7 (was 6): TECHNICAL + PRIORITY */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">8. Technical & Mobile Audit</h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-12">
@@ -331,7 +424,7 @@ export default function BriefPrint() {
             )}
           </div>
 
-          {/* PAGE 7: 30-DAY ACTION PLAN */}
+          {/* PAGE 8 (was 7): 30-DAY ACTION PLAN */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm]">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">10. 30-Day Action Plan</h2>
             <div className="space-y-8">
@@ -355,7 +448,7 @@ export default function BriefPrint() {
             </div>
             
             <div className="mt-20 pt-8 border-t border-slate-200 text-center">
-              <p className="text-xs text-slate-400">Prepared by {brandLabel}. Confidential.</p>
+              <p className="text-xs text-slate-400">Prepared by {brandLabel} for {preparedFor || 'Client'}. Confidential.</p>
               <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>
             </div>
           </div>
