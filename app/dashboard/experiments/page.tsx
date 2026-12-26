@@ -7,6 +7,7 @@ export default function GrowthEngine() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [showAllIssues, setShowAllIssues] = useState(false);
 
   useEffect(() => { loadStrategy(); }, []);
 
@@ -55,12 +56,17 @@ export default function GrowthEngine() {
     );
   }
 
+  // 🔥 NEW: Sort by confidence (impact) and split into Top 3 and the rest
+  const sortedFixes = [...strategy.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0));
+  const topFixes = sortedFixes.slice(0, 3);
+  const otherFixes = sortedFixes.slice(3);
+
   return (
     <div className="p-6 md:p-8 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">🎯 Next 3 Fixes</h1>
-          <p className="text-slate-600 mt-1">Ranked by evidence strength — more modules agreeing = higher confidence.</p>
+          <h1 className="text-2xl font-bold text-slate-900">🎯 Top 3 Fixes</h1>
+          <p className="text-slate-600 mt-1">Ranked by business impact — plain English, no jargon.</p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
@@ -75,11 +81,11 @@ export default function GrowthEngine() {
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
 
       <div className="space-y-6">
-        {strategy.fixes.map((fix: any, i: number) => (
+        {topFixes.map((fix: any, i: number) => (
           <div key={i} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm">
             <div className="flex items-start justify-between mb-4">
               <div>
-                <div className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-1">Fix #{i + 1}: {fix.theme}</div>
+                <div className="text-xs font-bold text-indigo-600 uppercase tracking-wider mb-1">Fix #{i + 1}</div>
                 <h3 className="text-xl font-bold text-slate-900">{fix.title}</h3>
               </div>
               <div className="flex flex-col items-end gap-1">
@@ -96,8 +102,17 @@ export default function GrowthEngine() {
               </div>
             </div>
 
+            {/* 🔥 NEW: Why it matters (Plain English) */}
+            <div className="bg-amber-50 rounded-lg p-4 mb-4 border border-amber-100">
+              <div className="text-xs font-bold text-amber-800 mb-2 uppercase flex items-center gap-1">
+                <span>💡</span> Why this matters to your business
+              </div>
+              <p className="text-sm text-amber-900 font-medium">{fix.before}</p>
+            </div>
+
+            {/* Evidence */}
             <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
-              <div className="text-xs font-bold text-slate-500 mb-2 uppercase">The Evidence</div>
+              <div className="text-xs font-bold text-slate-500 mb-2 uppercase">Evidence from your page</div>
               <ul className="space-y-2">
                 {fix.evidence.map((quote: string, j: number) => (
                   <li key={j} className="text-sm text-slate-700 flex gap-2">
@@ -107,22 +122,14 @@ export default function GrowthEngine() {
               </ul>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="bg-red-50 rounded-lg p-4 border border-red-100">
-                <div className="text-xs font-bold text-red-700 mb-1 uppercase flex items-center gap-1">
-                  <span>❌</span> Current (Bad)
-                </div>
-                <p className="text-sm font-medium text-red-900">{fix.before}</p>
+            {/* 🔥 NEW: What to do next */}
+            <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
+              <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
+                <span>✅</span> What to do next
               </div>
-              <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
-                <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
-                  <span>✅</span> The Fix (Copy This)
-                </div>
-                <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
-              </div>
+              <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
             </div>
             
-            {/* 🔥 NEW: Bracket Disclaimer */}
             {fix.after.includes('[') && (
               <p className="text-[10px] text-amber-600 mt-3 flex items-center gap-1 font-medium">
                 ⚠️ Replace any [BRACKETED] text with your real data before publishing.
@@ -135,6 +142,48 @@ export default function GrowthEngine() {
           </div>
         ))}
       </div>
+
+      {/* 🔥 NEW: "See all issues" collapsible section */}
+      {otherFixes.length > 0 && (
+        <div className="mt-8">
+          <button 
+            onClick={() => setShowAllIssues(!showAllIssues)}
+            className="w-full py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center justify-center gap-2 shadow-sm"
+          >
+            {showAllIssues ? 'Hide additional issues' : `See all issues (${otherFixes.length})`}
+            <svg className={`w-4 h-4 transition-transform ${showAllIssues ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
+          </button>
+          {showAllIssues && (
+            <div className="mt-4 space-y-4">
+              {otherFixes.map((fix: any, i: number) => (
+                <div key={i} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm opacity-90">
+                  <div className="flex items-start justify-between mb-4">
+                    <div>
+                      <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Additional Issue</div>
+                      <h3 className="text-lg font-bold text-slate-900">{fix.title}</h3>
+                    </div>
+                    <div className="flex gap-1 flex-wrap justify-end">
+                      {fix.sources.map((source: string) => (
+                        <span key={source} className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-1 rounded-full uppercase">
+                          {source}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                  <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
+                    <div className="text-xs font-bold text-slate-500 mb-2 uppercase">The Problem</div>
+                    <p className="text-sm text-slate-700">{fix.before}</p>
+                  </div>
+                  <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
+                    <div className="text-xs font-bold text-emerald-700 mb-1 uppercase">The Fix</div>
+                    <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
