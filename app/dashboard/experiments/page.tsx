@@ -140,14 +140,14 @@ export default function GrowthEngine() {
               </p>
             )}
 
-            {/* 🔥 NEW: Ready-to-copy fix box */}
-            {fix.copy_ready && (
+                      {/* 🔥 NEW: Ready-to-copy fix box */}
+            {fix.after && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
                 <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
                   <span>📋</span> Ready-to-copy fix
                 </div>
                 <div className="text-sm font-mono text-emerald-400 break-words pr-10">
-                  {fix.copy_ready}
+                  {fix.copy_ready || fix.after}
                 </div>
                 <button
                   onClick={() => handleCopy(fix.copy_ready, i)}

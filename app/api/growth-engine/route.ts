@@ -4,6 +4,7 @@ import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
 const ENGINE_VERSION = 'v4-oss';
 const AFTER_MAX = 140;
+const COPY_READY_MAX = 100; // 🔥 NEW: cap for the paste-ready element
 
 const THEME_KEYWORDS: Record<string, string[]> = {
   'CTA': ['button', 'cta', 'call to action', 'click', 'link', 'action', 'subscribe', 'book', 'contact'],
@@ -43,7 +44,7 @@ function findTheme(text: string): string {
 }
 
 function stripLeak(s: string): string {
-  return (s || '').replace(/^(ACTION|BEFORE|AFTER)\s*:\s*/i, '').replace(/```/g, '').trim();
+  return (s || '').replace(/^(ACTION|BEFORE|AFTER|COPY_READY)\s*:\s*/i, '').replace(/```/g, '').trim();
 }
 
 function capSentence(s: string, max = AFTER_MAX): string {
@@ -59,8 +60,8 @@ function parseJsonFix(content: string) {
   try {
     const t = (content || '').replace(/```json/gi, '').replace(/```/g, '').trim();
     const j = JSON.parse(t);
-    return { action: j.action || '', before: j.before || '', after: j.after || '' };
-  } catch { return { action: '', before: '', after: '' }; }
+    return { action: j.action || '', before: j.before || '', after: j.after || '', copy_ready: j.copy_ready || '' };
+  } catch { return { action: '', before: '', after: '', copy_ready: '' }; }
 }
 
 async function callGroq(prompt: string) {
@@ -74,7 +75,7 @@ async function callGroq(prompt: string) {
           model,
           messages: [{ role: 'user', content: prompt }],
           temperature: 0.3,
-          max_tokens: 600,
+          max_tokens: 700, // 🔥 bumped slightly so the extra copy_ready field isn't truncated
           response_format: { type: 'json_object' },
         }),
       });
@@ -85,7 +86,7 @@ async function callGroq(prompt: string) {
       return parseJsonFix(c);
     } catch (e) { console.error('Groq fetch error', model, e); continue; }
   }
-  return { action: '', before: '', after: '' };
+  return { action: '', before: '', after: '', copy_ready: '' };
 }
 
 export async function GET(request: NextRequest) {
@@ -209,7 +210,7 @@ export async function POST(request: NextRequest) {
 
   const finalFixes = [];
   for (const item of rankedThemes) {
-    // 🔥 UPDATED PROMPT: Forces AI to publish the crawler's exact finding
+    // 🔥 UPDATED PROMPT: Forces AI to publish the crawler's exact finding + emit a paste-ready element
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
 
 ${industryLens(industry)}
@@ -219,10 +220,11 @@ ${getThemeContext(item.theme)}
 
 Evidence hint: ${item.quotes[0]}
 
-Write a JSON object with keys action, before, after:
+Write a JSON object with keys action, before, after, copy_ready:
 - action: one short strategy sentence (<=120 chars).
 - before: one short sentence describing the CURRENT bad state. MUST start with "Crawler found: " and state exactly what the live data showed on the specific page (e.g., "Crawler found: No clickable tel: link on /contact page, only plain text."). <=150 chars.
 - after: ONE short, paste-ready line of real marketing copy the client can use, <=${AFTER_MAX} chars. It must be a COMPLETE sentence the client only lightly edits. If a specific proper noun or number is genuinely unknown, put a single [BRACKET] for ONLY that detail inside the otherwise-complete sentence.
+- copy_ready: A SPECIFIC, PASTE-READY text element the client can drop directly into their site. Pick the single most useful one for this theme — e.g. a new H1 headline, a meta description, a button label, or a trust-badge line. It MUST be grounded ONLY in the real page content above. If a fact is genuinely unknown, use a [BRACKETED] slot for just that detail. NEVER invent numbers, prices, or claims. <=${COPY_READY_MAX} chars.
 
 Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. Return JSON only.`;
 
@@ -230,6 +232,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
     const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live site data.`;
     const safeBefore = capSentence(ai.before, 150) || (item.quotes[0] || 'Current state needs improvement.');
     const safeAction = capSentence(ai.action, 160) || `Improve ${item.theme} based on the live evidence.`;
+    const safeCopyReady = capSentence(ai.copy_ready, COPY_READY_MAX) || ''; // 🔥 NEW: empty string if AI didn't produce one
 
     finalFixes.push({
       theme: item.theme,
@@ -237,7 +240,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts, no multi-sentence dumps. 
       sources: item.sources,
       confidence: item.sources.length,
       evidence: item.quotes.slice(0, 3),
-      action: safeAction, before: safeBefore, after: safeAfter,
+      action: safeAction, before: safeBefore, after: safeAfter, copy_ready: safeCopyReady, // 🔥 NEW field
       data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
       industry: industry,
     });
