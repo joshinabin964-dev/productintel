@@ -64,7 +64,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeId = pathname.split('/').pop() || 'overview';
 
   return (
-    <div className="min-h-[100dvh] bg-slate-50 flex">
+    // 🔥 print:block/h-auto/min-h-0 → stop the flex viewport from clipping the printed pages
+    <div className="min-h-[100dvh] bg-slate-50 flex print:block print:h-auto print:min-h-0">
       {/* 🔥 FIX: h-[100dvh] instead of h-screen so footer stays visible on mobile */}
       <aside className={`${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
         <div className="h-16 flex items-center gap-2 px-6 border-b border-slate-200 flex-shrink-0">
@@ -114,7 +115,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {mobileOpen && <div onClick={() => setMobileOpen(false)} className="lg:hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-30 transition-opacity" />}
 
-      <div className="flex-1 flex flex-col min-w-0 h-[100dvh]">
+      {/* 🔥 print:h-auto/flex-none → release the fixed viewport height so print sees full content */}
+      <div className="flex-1 flex flex-col min-w-0 h-[100dvh] print:h-auto print:flex-none">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 lg:px-6 sticky top-0 z-20 print:hidden flex-shrink-0">
           <div className="flex items-center gap-3">
             <button onClick={() => setMobileOpen(true)} className="lg:hidden p-2 -ml-2 text-slate-600 hover:text-slate-900 transition">
@@ -140,7 +142,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
                       <div className="text-xs text-slate-500 truncate">{session.email}</div>
                     </div>
                     <button onClick={() => { setProfileOpen(false); router.push('/dashboard/settings'); }} className="w-full text-left px-4 py-2 text-sm text-slate-700 hover:bg-slate-50 flex items-center gap-2">
-                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                      <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c1.756-.426 1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065zM15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                       Settings
                     </button>
                     <button onClick={async () => {
@@ -157,7 +159,8 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain">{children}</main>
+        {/* 🔥 print:overflow-visible → the real fix; the scroll box was clipping the print to 1 page */}
+        <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain print:overflow-visible print:min-h-0 print:flex-none">{children}</main>
       </div>
     </div>
   );
