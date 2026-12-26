@@ -2,12 +2,9 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
-const BUCKET = 'agency_logos'; // must match the bucket you created
-
 export default function AgencySettings() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
-  const [uploading, setUploading] = useState(false);
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
   const [userId, setUserId] = useState<string | null>(null);
@@ -21,6 +18,7 @@ export default function AgencySettings() {
       setUserId(user.id);
       const { data, error: err } = await supabase
         .from('agency_settings').select('*').eq('user_id', user.id).single();
+      // PGRST116 = no row yet (normal on first visit)
       if (err && err.code !== 'PGRST116') setError('Could not load settings: ' + err.message);
       if (data) { setAgencyName(data.agency_name || ''); setAgencyLogo(data.agency_logo || null); }
       setLoading(false);
@@ -28,23 +26,18 @@ export default function AgencySettings() {
     load();
   }, []);
 
-  const handleUpload = async (file: File) => {
-    if (!userId) return;
+  // 🔥 NEW: read file as base64 data URL — NO storage bucket involved
+  const handleUpload = (file: File) => {
+    setError(''); setNotice('');
     if (!file.type.startsWith('image/')) { setError('Please choose an image file.'); return; }
     if (file.size > 2 * 1024 * 1024) { setError('Logo must be under 2MB.'); return; }
-    setUploading(true); setError(''); setNotice('');
-    try {
-      const ext = file.name.split('.').pop() || 'png';
-      const path = `logos/${userId}.${ext}?t=${Date.now()}`;
-      const { error: upErr } = await supabase.storage
-        .from(BUCKET).upload(path, file, { upsert: true, contentType: file.type });
-      if (upErr) throw upErr;
-      const { data: pub } = supabase.storage.from(BUCKET).getPublicUrl(path);
-      setAgencyLogo(pub.publicUrl);
-      setNotice('Logo uploaded. Hit Save to apply.');
-    } catch (e: any) {
-      setError('Upload failed: ' + (e?.message || 'Is the "' + BUCKET + '" bucket created and public?'));
-    } finally { setUploading(false); }
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      setAgencyLogo(reader.result as string);
+      setNotice('Logo attached. Hit Save to apply it to your PDFs.');
+    };
+    reader.onerror = () => setError('Could not read that file. Try another image.');
+    reader.readAsDataURL(file);
   };
 
   const removeLogo = () => { setAgencyLogo(null); setNotice('Logo removed. Hit Save to apply.'); };
@@ -93,14 +86,14 @@ export default function AgencySettings() {
             </div>
             <div className="flex-1">
               <label className="inline-block px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold rounded-lg cursor-pointer transition">
-                {uploading ? 'Uploading...' : agencyLogo ? 'Replace Logo' : 'Upload Logo'}
-                <input type="file" accept="image/*" className="hidden" disabled={uploading}
+                {agencyLogo ? 'Replace Logo' : 'Upload Logo'}
+                <input type="file" accept="image/*" className="hidden"
                   onChange={e => { const f = e.target.files?.[0]; if (f) handleUpload(f); e.target.value = ''; }} />
               </label>
               {agencyLogo && (
                 <button onClick={removeLogo} className="ml-2 text-sm text-red-600 hover:text-red-700 font-medium">Remove</button>
               )}
-              <p className="text-[11px] text-slate-400 mt-2">PNG or SVG, under 2MB. Shows top-left of the PDF cover.</p>
+              <p className="text-[11px] text-slate-400 mt-2">PNG or SVG, under 2MB. Saved with your profile — no external storage needed.</p>
             </div>
           </div>
         </div>
