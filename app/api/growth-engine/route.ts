@@ -2,11 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePage, searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v7-cta-aware';
+const ENGINE_VERSION = 'v8-standalone-live';
 const AFTER_MAX = 140;
 const COPY_READY_MAX = 100;
 
-// 🔥 Proper display titles (kills "Fix your cta")
 const THEME_TITLES: Record<string, string> = {
   'CTA': 'Improve your call-to-action',
   'Trust': 'Add trust signals',
@@ -19,10 +18,8 @@ const THEME_TITLES: Record<string, string> = {
   'Content': 'Tighten your copy',
 };
 
-// 🔥 Word-boundary keyword sets. Removed bare 'action'/'link'/'click'/'read' that caused
-// "Inter-action" → CTA collisions. Performance/Speed checked BEFORE CTA.
 const THEME_KEYWORDS: Record<string, string[]> = {
-  'Performance': ['inp', 'lcp', 'cls', 'core web vitals', 'interaction to next paint', 'largest contentful', 'cumulative layout', 'first input'],
+  'Performance': ['inp', 'lcp', 'cls', 'core web vitals', 'interaction to next paint', 'largest contentful', 'cumulative layout'],
   'Speed': ['speed', 'load', 'performance', 'slow', 'optimize', 'image size', 'render', 'bundle'],
   'CTA': ['cta', 'call to action', 'call-to-action', 'button', 'subscribe', 'sign up', 'signup', 'get started', 'try free', 'book now', 'contact'],
   'Trust': ['trust', 'badge', 'testimonial', 'security', 'certification', 'guarantee', 'press mention'],
@@ -54,24 +51,37 @@ function findTheme(text: string): string {
   return 'General';
 }
 
-// 🔥 Deterministic CTA detection from the rendered page (markdown links OR raw HTML buttons).
-// If the page HAS buttons, we never claim "no CTA" and never say "add a button."
+// 🔥 Aggressive CTA detection from rendered HTML/Markdown
 function detectCtas(homepageText: string): string[] {
   if (!homepageText) return [];
   const found = new Set<string>();
-  // Firecrawl markdown links: [Label](url)
+  
+  // 1. Markdown links: [Label](url)
   const mdLinks = homepageText.match(/\[([^\]\n]{2,40})\]\([^)]+\)/g) || [];
   mdLinks.forEach(m => {
     const label = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim();
-    if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim)/i.test(label)) found.add(label);
+    if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim|launch|discover)/i.test(label)) {
+      found.add(label);
+    }
   });
-  // Raw HTML fallback: <button>..</button> or <a>..</a>
-  const html = homepageText.match(/<(?:button|a)[^>]*>([^<]{2,40})<\/(?:button|a)>/gi) || [];
-  html.forEach(m => {
+  
+  // 2. Raw HTML buttons: <button>...</button>
+  const htmlButtons = homepageText.match(/<button[^>]*>([^<]{2,50})<\/button>/gi) || [];
+  htmlButtons.forEach(m => {
     const label = m.replace(/<[^>]+>/g, '').trim();
-    if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim)/i.test(label)) found.add(label);
+    if (label) found.add(label);
   });
-  return [...found].slice(0, 4);
+
+  // 3. Raw HTML links with button classes or roles
+  const htmlLinks = homepageText.match(/<a[^>]*>([^<]{2,50})<\/a>/gi) || [];
+  htmlLinks.forEach(m => {
+    const label = m.replace(/<[^>]+>/g, '').trim();
+    if (/^(start|browse|get|sign|try|book|contact|buy|join|create|request|see|view|shop|explore|claim|launch|discover)/i.test(label)) {
+      found.add(label);
+    }
+  });
+  
+  return [...found].slice(0, 5);
 }
 
 function stripLeak(s: string): string {
@@ -100,7 +110,7 @@ async function callGroq(prompt: string) {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST',
         headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 700, response_format: { type: 'json_object' } }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 800, response_format: { type: 'json_object' } }),
       });
       const data = await res.json();
       if (data.error) { console.error('Groq error', model, data.error); continue; }
@@ -125,14 +135,25 @@ export async function POST(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data: audit } = await supabaseAdmin.from('website_audits').select('*').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
-  const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
-  const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
+  const body = await request.json().catch(() => ({}));
+  const url = body.url || '';
 
-  const productUrl = onboarding?.product_url || '';
-  const industry = onboarding?.industry || 'generic';
+  // 🔥 Fallback to onboarding if no URL provided
+  let productUrl = url;
+  let industry = 'generic';
+  if (!productUrl) {
+    const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
+    productUrl = onboarding?.product_url || '';
+    industry = onboarding?.industry || 'generic';
+  }
+
+  if (!productUrl) {
+    return NextResponse.json({ error: 'No URL provided and no onboarding URL found.' }, { status: 400 });
+  }
+
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
+  // 🔥 LIVE SCRAPE ONLY. No audit cache.
   const multiPageData = await crawlKeyPages(productUrl, industry).catch(() => '');
   const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
 
@@ -147,72 +168,92 @@ export async function POST(request: NextRequest) {
 
   // 🔥 Detect real CTAs from the rendered homepage
   const detectedCtas = detectCtas(pages.HOMEPAGE || '');
-  console.log('growth-engine live pages:', Object.keys(pages), 'industry:', industry, 'detectedCtas:', detectedCtas);
+  console.log('growth-engine live pages:', Object.keys(pages), 'detectedCtas:', detectedCtas);
 
-  // 🔥 ONLY real findings: Audit + Spy (no Simulator/Reviews — PMF tools, not audit tools)
+  // 🔥 Build findings ONLY from live data + Spy (no old audit trash)
   const findings: { theme: string; source: string; quote: string; severity: number }[] = [];
-  if (audit?.audit_data?.findings) audit.audit_data.findings.forEach((f: any) => findings.push({ theme: findTheme(f.category + ' ' + f.finding), source: 'Audit', quote: f.finding, severity: f.risk === 'Critical' ? 3 : f.risk === 'High' ? 2 : 1 }));
-  if (spy?.analysis?.fatal_flaws) spy.analysis.fatal_flaws.forEach((f: string) => findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 }));
+  
+  // 1. Live CTA detection
+  if (detectedCtas.length > 0) {
+    findings.push({ theme: 'CTA', source: 'Live Crawl', quote: `Crawler found CTA buttons: ${detectedCtas.join(', ')}`, severity: 1 });
+  } else {
+    findings.push({ theme: 'CTA', source: 'Live Crawl', quote: 'Crawler found no clear CTA buttons on the homepage.', severity: 3 });
+  }
 
+  // 2. Live H1 detection (simple regex on homepage text)
+  const hasH1 = /<h1[^>]*>[\s\S]*?<\/h1>/gi.test(pages.HOMEPAGE || '') || /^# .+$/m.test(pages.HOMEPAGE || '');
+  if (!hasH1) {
+    findings.push({ theme: 'SEO', source: 'Live Crawl', quote: 'Crawler found no H1 heading on the homepage.', severity: 2 });
+  }
+
+  // 3. Spy data (optional, only if available)
+  const { data: spy } = await supabaseAdmin.from('competitor_analyses').select('*').eq('user_id', userId).eq('status', 'completed').order('created_at', { ascending: false }).limit(1).single();
+  if (spy?.analysis?.fatal_flaws) {
+    spy.analysis.fatal_flaws.forEach((f: string) => findings.push({ theme: findTheme(f), source: 'Spy', quote: f, severity: 2 }));
+  }
+
+  // Group by theme
   const themeScores: Record<string, { sources: Set<string>; quotes: string[]; maxSeverity: number }> = {};
   findings.forEach(f => {
     if (!themeScores[f.theme]) themeScores[f.theme] = { sources: new Set(), quotes: [], maxSeverity: 0 };
     themeScores[f.theme].sources.add(f.source); themeScores[f.theme].quotes.push(f.quote);
     if (f.severity > themeScores[f.theme].maxSeverity) themeScores[f.theme].maxSeverity = f.severity;
   });
+
   const rankedThemes = Object.entries(themeScores)
     .filter(([t]) => t !== 'General')
     .map(([theme, d]) => ({ theme, score: d.sources.size * 10 + d.maxSeverity, sources: [...d.sources], quotes: d.quotes }))
     .sort((a, b) => b.score - a.score).slice(0, 3);
 
-  if (rankedThemes.length === 0) return NextResponse.json({ error: 'No findings yet. Run an Audit or Spy first.' }, { status: 400 });
+  if (rankedThemes.length === 0) {
+    // Fallback if no findings
+    rankedThemes.push({ theme: 'Content', score: 1, sources: ['Live Crawl'], quotes: ['General content review needed.'] });
+  }
 
   function getThemeContext(theme: string): string {
     let relevant: string[] = [];
     const push = (k: string, v?: string, n?: number) => { if (v) relevant.push(`${k}:\n` + (n ? v.substring(0, n) : v)); };
-    if (theme === 'CTA' || theme === 'Mobile') { push('CONTACT PAGE', pages.CONTACT); push('HOMEPAGE', pages.HOMEPAGE, 700); }
-    else if (theme === 'Trust') { push('ABOUT PAGE', pages.ABOUT); push('HOMEPAGE', pages.HOMEPAGE, 700); }
-    else if (theme === 'Pricing') { push('PRICING PAGE', pages.PRICING); push('HOMEPAGE', pages.HOMEPAGE, 500); }
-    else if (theme === 'Checkout') { push('SHOP PAGE', pages.SHOP); push('HOMEPAGE', pages.HOMEPAGE, 600); }
-    else { push('HOMEPAGE', pages.HOMEPAGE); }
+    if (theme === 'CTA' || theme === 'Mobile') { push('CONTACT PAGE', pages.CONTACT); push('HOMEPAGE', pages.HOMEPAGE, 800); }
+    else if (theme === 'Trust') { push('ABOUT PAGE', pages.ABOUT); push('HOMEPAGE', pages.HOMEPAGE, 800); }
+    else if (theme === 'Pricing') { push('PRICING PAGE', pages.PRICING); push('HOMEPAGE', pages.HOMEPAGE, 600); }
+    else if (theme === 'Checkout') { push('SHOP PAGE', pages.SHOP); push('HOMEPAGE', pages.HOMEPAGE, 700); }
+    else { push('HOMEPAGE', pages.HOMEPAGE, 1000); }
     if (web) relevant.push(`LIVE WEB CONTEXT:\n${web.substring(0, 400)}`);
-    return relevant.join('\n\n') || 'No specific page data found. Use general best practices.';
+    return relevant.join('\n\n') || 'No specific page data found.';
   }
 
   const finalFixes = [];
   for (const item of rankedThemes) {
     const ctaPresent = item.theme === 'CTA' && detectedCtas.length > 0;
-
-    // 🔥 If a CTA exists, override the (possibly stale) "no CTA" finding with real button names.
-    const realEvidence = ctaPresent
-      ? [`Crawler found CTA buttons on the rendered homepage: ${detectedCtas.map(b => `"${b}"`).join(', ')}.`]
-      : item.quotes.slice(0, 3);
+    const realEvidence = item.quotes.slice(0, 3);
 
     const ctaDirective = ctaPresent
-      ? `IMPORTANT: This page ALREADY HAS CTA buttons: ${detectedCtas.map(b => `"${b}"`).join(', ')}. Do NOT say "add a button" or "no CTA". The fix must IMPROVE the existing CTAs (clearer wording, higher contrast, better placement, stronger verb). The copy_ready must be an improved version of an EXISTING button label.`
+      ? `CRITICAL: This page ALREADY HAS CTA buttons: ${detectedCtas.map(b => `"${b}"`).join(', ')}. Do NOT say "add a button" or "no CTA". The fix must IMPROVE the existing CTAs (clearer wording, higher contrast, better placement). The copy_ready must be an improved version of an EXISTING button label.`
       : `The page has no clear CTA; the fix may recommend adding one.`;
 
     const prompt = `You are an elite conversion copywriter. Write ONE fix for the "${item.theme}" problem on ${brand}.
 
 ${industryLens(industry)}
 
-RELEVANT LIVE SITE DATA (ground truth — use this to write the fix):
+RELEVANT LIVE SITE DATA (ground truth):
 ${getThemeContext(item.theme)}
 
 ${ctaDirective}
 
+Evidence from scan: ${realEvidence.join('; ')}
+
 Write a JSON object with keys action, before, after, copy_ready:
 - action: one short strategy sentence (<=120 chars).
-- before: one short sentence describing the CURRENT state. MUST start with "Crawler found: " and state exactly what the live data showed (e.g. ${ctaPresent ? `"Crawler found: CTAs present as ${detectedCtas.map(b => `"${b}"`).join(', ')} but contrast/wording can be improved."` : `"Crawler found: No clickable tel: link on /contact page, only plain text."`}). <=150 chars.
-- after: ONE short, paste-ready line of real marketing copy the client can use, <=${AFTER_MAX} chars. If a fact is genuinely unknown, use a single [BRACKET] for ONLY that detail.
-- copy_ready: A SPECIFIC, PASTE-READY text element grounded ONLY in the real page content above. ${ctaPresent ? 'Improve an EXISTING button label (e.g. a clearer, higher-contrast version of one of the detected buttons).' : 'Pick the single most useful element: new H1, meta description, button label, or trust-badge line.'} NEVER invent numbers, prices, or claims. <=${COPY_READY_MAX} chars.
+- before: one short sentence describing the CURRENT state. MUST start with "Crawler found: " and state exactly what the live data showed. <=150 chars.
+- after: ONE short, paste-ready line of real marketing copy, <=${AFTER_MAX} chars.
+- copy_ready: A SPECIFIC, PASTE-READY text element grounded ONLY in the real page content. ${ctaPresent ? 'Improve an EXISTING button label.' : 'Pick the single most useful element.'} NEVER invent numbers or claims. <=${COPY_READY_MAX} chars.
 
-Rules: no HTML tags, no {{tokens}}, no invented facts. Return JSON only.`;
+Rules: no HTML tags, no invented facts. Return JSON only.`;
 
     const ai = await callGroq(prompt);
-    const safeAfter = capSentence(ai.after, AFTER_MAX) || (ctaPresent ? `Make the existing CTAs (${detectedCtas[0]}) higher-contrast and action-led.` : `Improve ${item.theme} using the live site data.`);
-    const safeBefore = capSentence(ai.before, 150) || (ctaPresent ? `Crawler found: CTAs present as ${detectedCtas.map(b => `"${b}"`).join(', ')} but wording/contrast can be improved.` : (item.quotes[0] || 'Current state needs improvement.'));
-    const safeAction = capSentence(ai.action, 160) || (ctaPresent ? 'Improve existing CTA clarity and contrast rather than adding new buttons.' : `Improve ${item.theme} based on the live evidence.`);
+    const safeAfter = capSentence(ai.after, AFTER_MAX) || `Improve ${item.theme} using the live site data.`;
+    const safeBefore = capSentence(ai.before, 150) || (realEvidence[0] || 'Current state needs improvement.');
+    const safeAction = capSentence(ai.action, 160) || `Improve ${item.theme} based on the live evidence.`;
     const safeCopyReady = capSentence(ai.copy_ready, COPY_READY_MAX) || '';
 
     finalFixes.push({
@@ -224,7 +265,7 @@ Rules: no HTML tags, no {{tokens}}, no invented facts. Return JSON only.`;
       action: safeAction, before: safeBefore, after: safeAfter, copy_ready: safeCopyReady,
       cta_present: ctaPresent,
       detected_ctas: detectedCtas,
-      data_source: liveOk ? 'live-web-deep' : 'audit-fallback',
+      data_source: liveOk ? 'live-web-deep' : 'crawl-fallback',
       industry,
     });
   }
