@@ -12,7 +12,7 @@ export default function GrowthEngine() {
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [runningAudit, setRunningAudit] = useState(false);
 
-  // 🔥 NEW: Auto-fill URL from onboarding on load
+  // 🔥 Auto-fill URL from onboarding on load
   useEffect(() => {
     const fetchOnboarding = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -71,7 +71,7 @@ export default function GrowthEngine() {
           <div className="text-6xl mb-4">🎯</div>
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top 3 Fixes</h1>
           <p className="text-slate-600 max-w-lg mx-auto mb-8">
-            Paste any website URL. We'll scan it and show you the 3 highest-impact fixes — plain English, ready to copy.
+            Paste any website URL. We'll scan it and show you the highest-impact fixes — plain English, ready to copy.
           </p>
           <div className="max-w-xl mx-auto space-y-4">
             <input
@@ -87,7 +87,7 @@ export default function GrowthEngine() {
               disabled={generating}
               className="w-full px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center justify-center gap-2"
             >
-              {generating ? 'Scanning...' : '🔍 Find My Top 3 Fixes'}
+              {generating ? 'Scanning...' : '🔍 Find My Top Fixes'}
             </button>
           </div>
         </div>
@@ -104,12 +104,12 @@ export default function GrowthEngine() {
     <div className="p-6 md:p-8 max-w-5xl mx-auto">
       <div className="flex items-center justify-between mb-8">
         <div>
-          <h1 className="text-2xl font-bold text-slate-900">🎯 Top 3 Fixes</h1>
+          <h1 className="text-2xl font-bold text-slate-900">🎯 Top Fixes</h1>
           <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{url}</span></p>
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
-            {strategy.engine_version || 'v7-cta-aware'}
+            {strategy.engine_version || 'v13-plain-truth'}
           </span>
           <button onClick={() => { setStrategy(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
             ↺ New Scan
@@ -117,7 +117,7 @@ export default function GrowthEngine() {
         </div>
       </div>
 
-      {/* 🔥 UPSell: Run Full Audit */}
+      {/* 🔥 Upsell: Run Full Audit */}
       <div className="mb-8 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6 flex items-center justify-between">
         <div>
           <h3 className="text-lg font-bold text-slate-900 mb-1">Want the full 21-point deep dive?</h3>
@@ -150,8 +150,9 @@ export default function GrowthEngine() {
                     </span>
                   ))}
                 </div>
+                {/* 🔥 FIXED: Grammar for singular/plural */}
                 <span className="text-[10px] text-slate-400 font-medium">
-                  {fix.confidence ?? '?'} source{fix.confidence > 1 ? 's' : ''} agree
+                  {fix.confidence ?? '?'} {fix.confidence === 1 ? 'source agrees' : 'sources agree'}
                 </span>
               </div>
             </div>
@@ -187,6 +188,7 @@ export default function GrowthEngine() {
               </p>
             )}
 
+            {/* 🔥 This box automatically hides if copy_ready is empty (e.g. for Speed/Performance fixes) */}
             {fix.copy_ready && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
                 <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">

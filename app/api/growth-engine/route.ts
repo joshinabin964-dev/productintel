@@ -2,26 +2,28 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { searchWeb, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v12-live-only';
-const AFTER_MAX = 140;
+const ENGINE_VERSION = 'v13-plain-truth';
+const AFTER_MAX = 160;
 const COPY_READY_MAX = 100;
 
 const THEME_TITLES: Record<string, string> = {
   'CTA': 'Improve your call-to-action',
   'Trust': 'Add trust signals',
   'Performance': 'Improve Core Web Vitals',
+  'Speed': 'Improve load & interaction speed',
   'SEO': 'Fix heading & meta structure',
   'Footer': 'Add footer navigation',
+  'Content': 'Tighten your copy',
 };
 
 function industryLens(industry: string): string {
-  if (industry === 'local') return `LOCAL SERVICE: phone tap-to-call, visible hours+address, short form, thumb CTAs.`;
-  if (industry === 'ecommerce') return `E-COMMERCE: visible Add-to-Cart, shipping before checkout, trust badges, reviews.`;
-  if (industry === 'saas') return `SAAS: one-line value prop, transparent pricing, social proof, action CTA.`;
-  return `GENERIC: clear H1, visible CTA, trust signals, complete footer.`;
+  if (industry === 'local') return `LOCAL SERVICE: tap-to-call phone, visible hours+address, short form, big thumb CTAs.`;
+  if (industry === 'ecommerce') return `E-COMMERCE: visible Add-to-Cart, shipping shown before checkout, real reviews.`;
+  if (industry === 'saas') return `SAAS: one-line value prop, transparent pricing, real social proof, action CTA.`;
+  return `GENERIC: clear H1, visible CTA, real third-party trust proof, complete footer.`;
 }
 
-// ---- Live detectors (operate on the RENDERED homepage text) ----
+// ---- Live detectors (run on the RENDERED homepage) ----
 function detectCtas(text: string): string[] {
   if (!text) return [];
   const found = new Set<string>();
@@ -45,10 +47,15 @@ function detectH1(text: string): string {
   if (h) return h[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   return '';
 }
-function detectTrust(text: string): boolean { return /testimonial|badge|certification|press mention|security seal|review/i.test(text); }
-function detectFooter(text: string): boolean { return /<footer[\s>]/i.test(text) || /footer.*navigation|contact|legal/i.test(text.toLowerCase()); }
+// Third-party proof ONLY. The page's own "reputation badges"/"scam-proof" are self-claims, not proof.
+function detectTrust(text: string): boolean {
+  return /testimonial|customer (quote|review|logos)|press (mention|featured)|as (seen|featured) in|certified by|award[- ]winning|trustpilot|clutch|g2\.io|4\.8 stars|reviews?\(\d/i.test(text);
+}
+function detectFooter(text: string): boolean {
+  return /<footer[\s>]/i.test(text) || /privacy policy|terms of service|terms & conditions|©|copyright/i.test(text.toLowerCase());
+}
 
-// ---- LIVE PageSpeed (no stored audit) ----
+// ---- LIVE PageSpeed ----
 async function getLivePageSpeed(url: string) {
   try {
     const key = process.env.PAGESPEED_API_KEY || '';
@@ -65,10 +72,22 @@ async function getLivePageSpeed(url: string) {
   } catch { return null; }
 }
 
-// ---- Honesty scrub: never let an invented claim survive if it isn't on the page ----
+// ---- Plain-English scrub: kill dev jargon, never leave a half-technical tip ----
+const JARGON = /code[- ]splitting|server[- ]side caching|critical rendering path|lazy[- ]?load|defer|non-?critical assets|javascript payload|bundle size|minif|hhydrat|render-blocking/i;
+function plainify(s: string, theme: string): string {
+  const t = (s || '').trim();
+  if (!t || JARGON.test(t)) {
+    if (theme === 'Performance' || theme === 'Speed') return "Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.";
+    if (theme === 'CTA') return "Add one bold button near the top that says exactly what to do, like 'Start Selling for Free'.";
+    if (theme === 'SEO') return "Give the page one clear main heading that says what you sell.";
+    return `Fix the ${theme.toLowerCase()} issue using plain, simple wording.`;
+  }
+  return t;
+}
+// Never let an invented claim survive if it isn't on the page.
 function scrubInvented(s: string, page: string): string {
   if (!s) return s;
-  const risky = /no risk|no hassle|guaranteed|100%|award[- ]winning|featured in (top|leading)|trusted by (leading|top)|millions of|world'?s (best|first)/i;
+  const risky = /no risk|no hassle|guaranteed|100%|award[- ]winning|featured in (top|leading)|trusted by (leading|top)|millions of|world'?s (best|first)|\b\d+% (off|save|discount)\b/i;
   if (risky.test(s) && !risky.test(page)) return s.replace(risky, '[Add a real, verified claim here]');
   return s;
 }
@@ -90,7 +109,7 @@ async function callGroq(prompt: string) {
     try {
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
         method: 'POST', headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 800, response_format: { type: 'json_object' } }),
+        body: JSON.stringify({ model, messages: [{ role: 'user', content: prompt }], temperature: 0.3, max_tokens: 700, response_format: { type: 'json_object' } }),
       });
       const data = await res.json(); if (data.error) continue;
       const c = data?.choices?.[0]?.message?.content; if (!c) continue;
@@ -123,49 +142,90 @@ export async function POST(request: NextRequest) {
   if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
   const brand = productUrl.replace(/^https?:\/\//, '').split('/')[0] || 'this product';
 
-  // 1. LIVE crawl
   const multiPageData = await crawlKeyPages(productUrl, industry).catch(() => '');
   const pages: Record<string, string> = {};
   if (multiPageData) multiPageData.split('--- ').forEach(sec => { const m = sec.match(/^([A-Z]+) \(([^)]+)\) ---\n([\s\S]*)/); if (m) pages[m[1]] = m[3].trim(); });
   const homepageText = pages.HOMEPAGE || '';
-  const liveOk = homepageText.length > 200; // guard: don't fabricate "missing" when the scrape failed
+  const liveOk = homepageText.length > 200;
 
-  // 2. LIVE PageSpeed
   const ps = await getLivePageSpeed(productUrl);
 
-  // 3. Build problems ONLY from live truth. A feature that exists = no card.
-  const realProblems: { theme: string; source: string; quote: string; severity: number }[] = [];
   const ctas = detectCtas(homepageText);
   const h1 = detectH1(homepageText);
+  const hasTrust = detectTrust(homepageText);
+  const hasFooter = detectFooter(homepageText);
 
+  // Problems ONLY from live truth. Feature exists = no card.
+  const realProblems: { theme: string; source: string; quote: string; severity: number }[] = [];
   if (ps) {
     const inpPoor = ps.inp != null && ps.inp > 500;
     const lcpPoor = ps.lcp != null && ps.lcp > 4000;
     const clsPoor = ps.cls != null && ps.cls > 0.25;
     if (inpPoor || lcpPoor || clsPoor) {
       const bits: string[] = [];
-      if (inpPoor) bits.push(`INP ${(ps.inp! / 1000).toFixed(1)}s (Poor)`);
-      if (lcpPoor) bits.push(`LCP ${(ps.lcp! / 1000).toFixed(1)}s (Poor)`);
-      if (clsPoor) bits.push(`CLS ${ps.cls!.toFixed(2)} (Poor)`);
-      realProblems.push({ theme: 'Performance', source: 'Live Scan', quote: bits.join(', ') + ' on mobile.', severity: 3 });
+      if (inpPoor) bits.push(`INP ${(ps.inp! / 1000).toFixed(1)}s (slow)`);
+      if (lcpPoor) bits.push(`LCP ${(ps.lcp! / 1000).toFixed(1)}s (slow)`);
+      if (clsPoor) bits.push(`layout shifts (${ps.cls!.toFixed(2)})`);
+      realProblems.push({ theme: 'Performance', source: 'Live speed test', quote: bits.join(', ') + ' on mobile.', severity: 3 });
     }
   }
   if (liveOk) {
-    if (ctas.length === 0) realProblems.push({ theme: 'CTA', source: 'Live Crawl', quote: 'No clear CTA button detected on the rendered homepage.', severity: 3 });
-    if (!h1) realProblems.push({ theme: 'SEO', source: 'Live Crawl', quote: 'No H1 heading detected on the rendered homepage.', severity: 2 });
-    if (!detectTrust(homepageText)) realProblems.push({ theme: 'Trust', source: 'Live Crawl', quote: 'No trust signals (testimonials, badges, certifications) detected.', severity: 2 });
-    if (!detectFooter(homepageText)) realProblems.push({ theme: 'Footer', source: 'Live Crawl', quote: 'No footer with navigation/contact/legal detected.', severity: 1 });
+    if (ctas.length === 0) realProblems.push({ theme: 'CTA', source: 'Live page scan', quote: 'No clear call-to-action button found on the page.', severity: 3 });
+    if (!h1) realProblems.push({ theme: 'SEO', source: 'Live page scan', quote: 'No main heading (H1) found on the page.', severity: 2 });
+    if (!hasTrust) realProblems.push({ theme: 'Trust', source: 'Live page scan', quote: 'No third-party proof found (no customer quotes, press mentions, or real certifications).', severity: 2 });
+    if (!hasFooter) realProblems.push({ theme: 'Footer', source: 'Live page scan', quote: 'No footer with contact or legal links found.', severity: 1 });
   }
 
   const topProblems = realProblems.sort((a, b) => b.severity - a.severity).slice(0, 3);
   if (topProblems.length === 0) {
-    return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], message: liveOk ? 'No critical issues found — your site looks healthy.' : 'Could not read the page. Check the URL is public and try again.', debug: { liveOk, ctas, h1, ps } });
+    return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], message: liveOk ? 'No critical issues found — your site looks healthy.' : 'Could not read the page. Check the URL is public and try again.', debug: { liveOk, ctas, h1, hasTrust, hasFooter, ps } });
   }
 
   const web = await searchWeb(`${brand} official site pricing features reviews`, 3).catch(() => '');
 
+  // Deterministic, honest content for the risky themes. AI only for CTA/SEO/Content.
+  const DETERMINISTIC: Record<string, { before: string; after: string; copy: string }> = {
+    'Performance': {
+      before: "Visitors on phones feel the page lag when they tap, so some leave before they buy.",
+      after: "Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.",
+      copy: "", // speed has no pasteable text -> box hidden
+    },
+    'Speed': {
+      before: "A slow page makes people give up before they see what you sell.",
+      after: "Ask your developer to shrink large images and cut scripts that aren't needed right away.",
+      copy: "",
+    },
+    'Trust': {
+      before: "New visitors see your claims but no proof from real customers, so they hesitate.",
+      after: "Add genuine customer quotes and only the real security or verification marks you actually have. Do not add badges, awards, or press logos you don't own.",
+      copy: "[Add a real customer quote here]",
+    },
+    'Footer': {
+      before: "Visitors can't find contact details or legal pages, which lowers trust and hurts sales.",
+      after: "Add a simple footer at the bottom of every page with links to your key pages and legal info.",
+      copy: "About · Contact · Privacy Policy · Terms of Service",
+    },
+  };
+
   const finalFixes = [];
   for (const p of topProblems) {
+    const det = DETERMINISTIC[p.theme];
+    if (det) {
+      finalFixes.push({
+        theme: p.theme,
+        title: THEME_TITLES[p.theme] || `Fix your ${p.theme.toLowerCase()}`,
+        sources: [p.source],
+        confidence: 1,
+        evidence: [p.quote],
+        action: `Address the ${p.theme.toLowerCase()} issue.`,
+        before: det.before,
+        after: det.after,
+        copy_ready: det.copy,
+        data_source: 'live-only',
+      });
+      continue;
+    }
+    // AI themes (CTA / SEO / Content)
     const ctx = (pages.HOMEPAGE ? `HOMEPAGE:\n${pages.HOMEPAGE.substring(0, 900)}` : 'No data.') + (web ? `\nWEB:\n${web.substring(0, 300)}` : '');
     const prompt = `You are an elite conversion expert. The user has a REAL, verified problem: "${p.quote}" (Theme: ${p.theme}).
 
@@ -176,10 +236,9 @@ ${ctx}
 Write JSON with keys action, before, after, copy_ready:
 - action: strategy sentence (<=120 chars), about THIS theme only.
 - before: business impact in one plain sentence (<=150 chars) — what a visitor loses. Do NOT repeat the evidence.
-- after: a clear ACTION describing what to change (<=${AFTER_MAX} chars), not marketing copy. About THIS theme only.
-- copy_ready: a paste-ready text element grounded ONLY in the page above. If a fact/number/claim is not present, use [BRACKET]. NEVER invent claims. <=${COPY_READY_MAX} chars.
-Rules: no HTML, no invented facts, every field about ${p.theme}. Return JSON only.`;
-
+- after: a clear ACTION in plain English a non-technical person understands (<=${AFTER_MAX} chars). NO technical jargon (no "code splitting", "caching", "defer", "lazy-load"). About THIS theme only.
+- copy_ready: text the user can paste directly onto their site, grounded ONLY in the page above. If a fact/number/claim is not present, use [BRACKET]. Never a slogan, never a problem description. <=${COPY_READY_MAX} chars.
+Rules: no HTML, no invented facts. Return JSON only.`;
     const ai = await callGroq(prompt);
     finalFixes.push({
       theme: p.theme,
@@ -187,15 +246,15 @@ Rules: no HTML, no invented facts, every field about ${p.theme}. Return JSON onl
       sources: [p.source],
       confidence: 1,
       evidence: [p.quote],
-      action: capSentence(scrubInvented(ai.action, homepageText), 160) || `Address the ${p.theme.toLowerCase()} issue.`,
-      before: capSentence(scrubInvented(ai.before, homepageText), 150) || `This ${p.theme.toLowerCase()} issue hurts conversions.`,
-      after: capSentence(scrubInvented(ai.after, homepageText), AFTER_MAX) || `Fix the ${p.theme.toLowerCase()} issue based on the live scan.`,
+      action: capSentence(plainify(scrubInvented(ai.action, homepageText), p.theme), 160) || `Address the ${p.theme.toLowerCase()} issue.`,
+      before: capSentence(plainify(scrubInvented(ai.before, homepageText), p.theme), 150) || `This ${p.theme.toLowerCase()} issue hurts conversions.`,
+      after: capSentence(plainify(scrubInvented(ai.after, homepageText), p.theme), AFTER_MAX) || `Fix the ${p.theme.toLowerCase()} issue in simple terms.`,
       copy_ready: capSentence(scrubInvented(ai.copy_ready, homepageText), COPY_READY_MAX) || '',
       data_source: 'live-only',
     });
   }
 
-  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: liveOk, industry, debug: { liveOk, ctas, h1, ps } };
+  const plan = { engine_version: ENGINE_VERSION, fixes: finalFixes, generated_at: new Date().toISOString(), live_data: liveOk, industry, debug: { liveOk, ctas, h1, hasTrust, hasFooter, ps } };
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
   await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   return NextResponse.json(plan);
