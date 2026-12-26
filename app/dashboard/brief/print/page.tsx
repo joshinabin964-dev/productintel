@@ -2,15 +2,29 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../../lib/supabaseClient';
 
+// 🔥 NEW: citation sanitizer (keeps [BRACKETED] slots, strips [[1]] junk)
+const stripCitations = (s: string) => (s || '')
+  .replace(/\s*\(\s*source\s*\[\[\d+\]\]\s*\)/gi, '')
+  .replace(/\s*\(\s*source\s*\[\d+\]\s*\)/gi, '')
+  .replace(/\[\[\d+\]\]/g, '')
+  .replace(/\[\d+\]/g, '');
+const sanitizeBrief = (b: any) => {
+  if (!b) return b;
+  const out = { ...b };
+  if (out.story) out.story = stripCitations(out.story);
+  if (Array.isArray(out.proof)) out.proof = out.proof.map(stripCitations);
+  if (Array.isArray(out.plan)) out.plan = out.plan.map((w: any) => ({ ...w, actions: Array.isArray(w.actions) ? w.actions.map(stripCitations) : w.actions }));
+  return out;
+};
+
 export default function BriefPrint() {
   const [brief, setBrief] = useState<any>(null);
   const [audit, setAudit] = useState<any>(null);
   const [competitors, setCompetitors] = useState<any[]>([]);
   const [crawl, setCrawl] = useState<any>(null);
-  const [fixes, setFixes] = useState<any>(null); // 🔥 NEW: Top 3 Fixes
+  const [fixes, setFixes] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   
-  // 🔥 NEW: Editable fields for the cover page
   const [agencyName, setAgencyName] = useState('');
   const [agencyLogo, setAgencyLogo] = useState<string | null>(null);
   const [preparedBy, setPreparedBy] = useState('');
@@ -31,13 +45,13 @@ export default function BriefPrint() {
         fetch('/api/website-audit', { headers: { 'x-user-id': user.id } }),
         fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } }),
         fetch('/api/onboarding', { headers: { 'x-user-id': user.id } }).catch(() => null),
-        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }), // 🔥 Fetch Top 3 Fixes
+        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }),
       ]);
 
-      if (briefRes.ok) setBrief(await briefRes.json());
+      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json())); // 🔥 sanitized
       if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
       if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
-      if (fixesRes.ok) setFixes(await fixesRes.json()); // 🔥 Save Fixes
+      if (fixesRes.ok) setFixes(await fixesRes.json());
 
       let url = '';
       if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; setProductUrl(url); }
@@ -66,7 +80,6 @@ export default function BriefPrint() {
   const today = new Date().toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric' });
   const brandLabel = preparedBy || agencyName || 'ProductIntel AI Consultancy';
 
-  // ---- REAL DATA DERIVATION (same as on-screen brief) ----
   const scores = audit?.scores || audit?.audit_data?.scores || {};
   const totalScore = scores.total || 0;
   const findings = audit?.audit_data?.findings || [];
@@ -129,7 +142,6 @@ export default function BriefPrint() {
 
       <div className="bg-gray-100 min-h-screen py-10 print:bg-white print:p-0 print:m-0">
         
-        {/* 🔥 NON-PRINT TOOLBAR: Editable fields for the PDF */}
         <div className="max-w-[210mm] mx-auto mb-6 no-print">
           <div className="bg-white p-4 rounded-lg shadow-sm border border-slate-200 flex flex-col md:flex-row gap-4 items-end mb-4">
             <div className="flex-1 w-full">
@@ -217,7 +229,7 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* 🔥 NEW PAGE 3: TOP 3 PRIORITY FIXES */}
+          {/* PAGE 3: TOP 3 PRIORITY FIXES */}
           {fixes?.fixes && fixes.fixes.length > 0 && (
             <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
               <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">Top 3 Priority Fixes</h2>
@@ -272,7 +284,7 @@ export default function BriefPrint() {
             </div>
           )}
 
-          {/* PAGE 4 (was 3): WEBSITE PERFORMANCE + SEO */}
+          {/* PAGE 4: WEBSITE PERFORMANCE + SEO */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">2. Website Performance</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 mb-12">
@@ -301,7 +313,7 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 5 (was 4): UI/UX + CONVERSION */}
+          {/* PAGE 5: UI/UX + CONVERSION */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">4. UI/UX Analysis</h2>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-6 mb-12">
@@ -338,7 +350,7 @@ export default function BriefPrint() {
             </div>
           </div>
 
-          {/* PAGE 6 (was 5): CONTENT + COMPETITOR */}
+          {/* PAGE 6: CONTENT + COMPETITOR (expanded) */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">6. Content Analysis</h2>
             <div className="space-y-3 mb-12">
@@ -356,19 +368,50 @@ export default function BriefPrint() {
             {competitors.length > 0 && (
               <>
                 <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">7. Competitor Comparison</h2>
-                <div className="space-y-4">
-                  {competitors.slice(0, 3).map((comp, i) => (
-                    <div key={i} className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
-                      <div className="font-bold text-slate-900 mb-1 text-sm break-all">{comp.name || comp.url}</div>
-                      <div className="text-xs text-slate-600">{comp.analysis?.kill_shot || 'No strategic data available.'}</div>
-                    </div>
-                  ))}
+                <div className="space-y-5">
+                  {competitors.slice(0, 3).map((comp, i) => {
+                    const a = comp.analysis || {};
+                    const feats = Array.isArray(a.core_features) ? a.core_features.filter((f: string) => f && !/not stated|not publicly/i.test(f)) : [];
+                    const flaws = Array.isArray(a.fatal_flaws) ? a.fatal_flaws.filter((f: string) => f && !/not stated/i.test(f)) : [];
+                    return (
+                      <div key={i} className="p-4 md:p-5 bg-slate-50 rounded-xl border border-slate-200 avoid-break">
+                        <div className="font-bold text-slate-900 mb-3 text-sm md:text-base break-all">{comp.name || comp.url}</div>
+                        {a.data_source === 'search-fallback' && (
+                          <div className="mb-3 p-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-[10px]">📡 Direct site access blocked — built from public articles/reviews.</div>
+                        )}
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div>
+                            <div className="text-xs font-bold text-indigo-600 uppercase mb-1">💰 Pricing Model</div>
+                            <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-100">{a.pricing_summary || 'Not publicly available.'}</p>
+                          </div>
+                          <div>
+                            <div className="text-xs font-bold text-indigo-600 uppercase mb-1">🔑 Core Features</div>
+                            {feats.length > 0 ? (
+                              <ul className="list-disc ml-4 text-xs text-slate-700 space-y-0.5">{feats.map((f: string, j: number) => <li key={j}>{f}</li>)}</ul>
+                            ) : <p className="text-xs text-slate-400">Not stated.</p>}
+                          </div>
+                          <div className="md:col-span-2">
+                            <div className="text-xs font-bold text-red-600 uppercase mb-1">💣 Fatal Flaws</div>
+                            {flaws.length > 0 ? (
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">{flaws.map((f: string, j: number) => <div key={j} className="bg-red-50 border border-red-100 p-2 rounded text-xs text-red-800">⚠️ {f}</div>)}</div>
+                            ) : <p className="text-xs text-slate-400">No flaws identified.</p>}
+                          </div>
+                          {a.kill_shot && (
+                            <div className="md:col-span-2 bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
+                              <div className="text-xs font-bold text-emerald-800 uppercase mb-1">⚔️ The Kill Shot</div>
+                              <p className="text-xs text-emerald-900 font-medium">{a.kill_shot}</p>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               </>
             )}
           </div>
 
-          {/* PAGE 7 (was 6): TECHNICAL + PRIORITY */}
+          {/* PAGE 7: TECHNICAL + PRIORITY */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">8. Technical & Mobile Audit</h2>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-12">
@@ -424,7 +467,7 @@ export default function BriefPrint() {
             )}
           </div>
 
-          {/* PAGE 8 (was 7): 30-DAY ACTION PLAN */}
+          {/* PAGE 8: 30-DAY ACTION PLAN */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm]">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">10. 30-Day Action Plan</h2>
             <div className="space-y-8">
