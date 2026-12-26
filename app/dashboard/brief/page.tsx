@@ -3,13 +3,30 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 
+// 🔥 NEW: citation sanitizer
+const stripCitations = (s: string) => (s || '')
+  .replace(/\s*\(\s*source\s*\[\[\d+\]\]\s*\)/gi, '')
+  .replace(/\s*\(\s*source\s*\[\d+\]\s*\)/gi, '')
+  .replace(/\[\[\d+\]\]/g, '')
+  .replace(/\[\d+\]/g, '');
+const sanitizeBrief = (b: any) => {
+  if (!b) return b;
+  const out = { ...b };
+  if (out.story) out.story = stripCitations(out.story);
+  if (Array.isArray(out.proof)) out.proof = out.proof.map(stripCitations);
+  if (Array.isArray(out.plan)) out.plan = out.plan.map((w: any) => ({ ...w, actions: Array.isArray(w.actions) ? w.actions.map(stripCitations) : w.actions }));
+  return out;
+};
+
 export default function ConsultantBrief() {
   const [brief, setBrief] = useState<any>(null);
   const [audit, setAudit] = useState<any>(null);
   const [competitors, setCompetitors] = useState<any[]>([]);
   const [crawl, setCrawl] = useState<any>(null);
+  const [fixes, setFixes] = useState<any>(null); // 🔥 NEW
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null); // 🔥 NEW
 
   useEffect(() => { loadData(); }, []);
 
@@ -18,20 +35,21 @@ export default function ConsultantBrief() {
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setLoading(false); return; }
     try {
-      const [briefRes, auditRes, compRes, onbRes] = await Promise.all([
+      const [briefRes, auditRes, compRes, onbRes, fixesRes] = await Promise.all([
         fetch('/api/brief', { headers: { 'x-user-id': user.id } }),
         fetch('/api/website-audit', { headers: { 'x-user-id': user.id } }),
         fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } }),
         fetch('/api/onboarding', { headers: { 'x-user-id': user.id } }).catch(() => null),
+        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }).catch(() => null), // 🔥 NEW
       ]);
-      if (briefRes.ok) setBrief(await briefRes.json());
+      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json())); // 🔥 sanitized
       if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
       if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
+      if (fixesRes && fixesRes.ok) { const f = await fixesRes.json(); if (f?.fixes) setFixes(f); } // 🔥 NEW
 
-      // pull live screenshots for UI/UX section (real, from crawl)
       let url = '';
       if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; }
-      if (!url && auditRes.ok) url = ''; // filled below after state set
+      if (!url && auditRes.ok) url = '';
       if (url) {
         const cr = await fetch('/api/crawl', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) });
         if (cr.ok) { const cd = await cr.json(); if (cd?.metrics) setCrawl(cd.metrics); }
@@ -40,7 +58,6 @@ export default function ConsultantBrief() {
     finally { setLoading(false); }
   };
 
-  // second pass: if we have the audit url but missed crawl, grab screenshots
   useEffect(() => {
     const url = audit?.target_url;
     if (url && !crawl) {
@@ -57,19 +74,23 @@ export default function ConsultantBrief() {
     if (!user) return;
     const res = await fetch('/api/brief', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({}) });
     const data = await res.json();
-    if (res.ok) setBrief(data); else alert(data.error || 'Generation failed. Run an Audit or Spy first.');
+    if (res.ok) setBrief(sanitizeBrief(data)); else alert(data.error || 'Generation failed. Run an Audit or Spy first.');
     setGenerating(false);
+  };
+
+  const handleCopy = (text: string, index: number) => { // 🔥 NEW
+    navigator.clipboard.writeText(text);
+    setCopiedIndex(index);
+    setTimeout(() => setCopiedIndex(null), 2000);
   };
 
   if (loading) return <div className="p-8 text-center text-slate-500">Loading Brief...</div>;
 
-  // ---- REAL DATA DERIVATION ----
   const scores = audit?.scores || audit?.audit_data?.scores || {};
   const totalScore = scores.total || 0;
   const findings = audit?.audit_data?.findings || [];
   const sections = audit?.audit_data?.sections || {};
 
-  // find a finding whose category/finding text matches any keyword
   const matchFinding = (kws: string[]) => findings.find(f => {
     const t = ((f.category || '') + ' ' + (f.finding || '')).toLowerCase();
     return kws.some(k => t.includes(k));
@@ -79,7 +100,6 @@ export default function ConsultantBrief() {
     return (f.risk === 'Critical' || f.risk === 'High') ? 'fail' : 'warn';
   };
 
-  // SEO items: only mark fail/warn if the audit actually flagged it; else "Not assessed"
   const seoItems = [
     { label: 'Meta Description', f: matchFinding(['meta', 'description']) },
     { label: 'H1 Tag', f: matchFinding(['h1', 'heading']) },
@@ -100,6 +120,8 @@ export default function ConsultantBrief() {
   ].filter(d => d.value > 0);
 
   const storyParagraphs = (brief?.story || '').replace(/\\n/g, '\n').split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
+
+  const topFixes = fixes?.fixes ? [...fixes.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 3) : []; // 🔥 NEW
 
   const Badge = ({ status }: { status: 'fail' | 'warn' | 'unknown' | 'pass' }) => {
     const map = {
@@ -155,6 +177,54 @@ export default function ConsultantBrief() {
         </div>
       )}
 
+      {/* 🔥 NEW: TOP 3 PRIORITY FIXES */}
+      {topFixes.length > 0 && (
+        <div className="bg-white border-2 border-indigo-200 rounded-xl p-4 md:p-8 shadow-sm">
+          <div className="flex items-center justify-between mb-2">
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2">🔥 Top 3 Priority Fixes</h2>
+            <span className="text-[10px] font-bold text-indigo-700 bg-indigo-100 px-2 py-1 rounded-full uppercase">Ranked by impact</span>
+          </div>
+          <p className="text-xs text-slate-500 mb-6">Plain English. Each fix is grounded in your live page, with a paste-ready asset.</p>
+          <div className="space-y-5">
+            {topFixes.map((fix: any, i: number) => (
+              <div key={i} className="border border-slate-200 rounded-xl p-4 md:p-5 bg-slate-50/50">
+                <div className="flex items-start justify-between gap-2 mb-3">
+                  <h3 className="text-base md:text-lg font-bold text-slate-900">Fix #{i + 1}: {fix.title}</h3>
+                  <div className="flex gap-1 flex-wrap justify-end flex-shrink-0">
+                    {fix.sources?.map((s: string) => <span key={s} className="text-[9px] font-bold bg-indigo-100 text-indigo-700 px-1.5 py-0.5 rounded uppercase">{s}</span>)}
+                  </div>
+                </div>
+                <div className="bg-amber-50 border border-amber-100 rounded-lg p-3 mb-3">
+                  <div className="text-[10px] font-bold text-amber-800 uppercase mb-1">💡 Why this matters to your business</div>
+                  <p className="text-sm text-amber-900">{fix.before}</p>
+                </div>
+                {fix.evidence?.length > 0 && (
+                  <div className="bg-white border border-slate-100 rounded-lg p-3 mb-3">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">Evidence from your page</div>
+                    <ul className="list-disc ml-4 text-xs text-slate-700 space-y-1">
+                      {fix.evidence.map((q: string, j: number) => <li key={j}>"{q}"</li>)}
+                    </ul>
+                  </div>
+                )}
+                <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-3 mb-3">
+                  <div className="text-[10px] font-bold text-emerald-700 uppercase mb-1">✅ What to do next</div>
+                  <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
+                </div>
+                {fix.copy_ready && (
+                  <div className="bg-slate-900 rounded-lg p-3 relative">
+                    <div className="text-[10px] font-bold text-slate-400 uppercase mb-1">📋 Ready-to-copy asset</div>
+                    <div className="text-sm font-mono text-emerald-400 break-words pr-10">{fix.copy_ready}</div>
+                    <button onClick={() => handleCopy(fix.copy_ready, i)} className="absolute top-3 right-3 p-1.5 bg-slate-700 hover:bg-slate-600 text-white rounded transition" title="Copy">
+                      {copiedIndex === i ? <span className="text-[10px] font-bold text-emerald-400">✓</span> : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>}
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* 2. WEBSITE PERFORMANCE */}
       {scores && Object.keys(scores).length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
@@ -174,7 +244,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 3. ON-PAGE SEO AUDIT — derived from real findings, never fakes a pass */}
+      {/* 3. ON-PAGE SEO AUDIT */}
       {audit && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">3.</span> On-Page SEO Audit</h2>
@@ -191,7 +261,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 4. UI/UX ANALYSIS — real screenshots + real vision text */}
+      {/* 4. UI/UX ANALYSIS */}
       {audit && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">4.</span> UI/UX Analysis</h2>
@@ -214,7 +284,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 5. CONVERSION OPTIMIZATION — real content score + real CTA/trust findings */}
+      {/* 5. CONVERSION OPTIMIZATION */}
       {audit && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
@@ -238,7 +308,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 6. CONTENT ANALYSIS — real orchestrator content/footer text */}
+      {/* 6. CONTENT ANALYSIS */}
       {audit && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">6.</span> Content Analysis</h2>
@@ -256,22 +326,56 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 7. COMPETITOR COMPARISON */}
+      {/* 🔥 UPDATED: 7. COMPETITOR COMPARISON — full teardown */}
       {competitors.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">7.</span> Competitor Comparison</h2>
-          <div className="space-y-4">
-            {competitors.slice(0, 3).map((comp, i) => (
-              <div key={i} className="p-4 bg-slate-50 rounded-lg border border-slate-100">
-                <div className="font-bold text-slate-900 mb-1 text-sm break-all">{comp.name || comp.url}</div>
-                <div className="text-xs text-slate-600">{comp.analysis?.kill_shot || 'No strategic data available.'}</div>
-              </div>
-            ))}
+          <div className="flex items-center justify-between mb-6">
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">7.</span> Competitor Comparison</h2>
+            <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full uppercase">AI Synthesis of Live Search</span>
+          </div>
+          <div className="space-y-5">
+            {competitors.slice(0, 3).map((comp, i) => {
+              const a = comp.analysis || {};
+              const feats = Array.isArray(a.core_features) ? a.core_features.filter((f: string) => f && !/not stated|not publicly/i.test(f)) : [];
+              const flaws = Array.isArray(a.fatal_flaws) ? a.fatal_flaws.filter((f: string) => f && !/not stated/i.test(f)) : [];
+              return (
+                <div key={i} className="p-4 md:p-5 bg-slate-50 rounded-xl border border-slate-200">
+                  <div className="font-bold text-slate-900 mb-3 text-sm md:text-base break-all">{comp.name || comp.url}</div>
+                  {a.data_source === 'search-fallback' && (
+                    <div className="mb-3 p-2 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg text-[10px]">📡 Direct site access blocked — built from public articles/reviews.</div>
+                  )}
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                      <div className="text-xs font-bold text-indigo-600 uppercase mb-1">💰 Pricing Model</div>
+                      <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-100">{a.pricing_summary || 'Not publicly available.'}</p>
+                    </div>
+                    <div>
+                      <div className="text-xs font-bold text-indigo-600 uppercase mb-1">🔑 Core Features</div>
+                      {feats.length > 0 ? (
+                        <ul className="list-disc ml-4 text-xs text-slate-700 space-y-0.5">{feats.map((f: string, j: number) => <li key={j}>{f}</li>)}</ul>
+                      ) : <p className="text-xs text-slate-400">Not stated.</p>}
+                    </div>
+                    <div className="md:col-span-2">
+                      <div className="text-xs font-bold text-red-600 uppercase mb-1">💣 Fatal Flaws</div>
+                      {flaws.length > 0 ? (
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2">{flaws.map((f: string, j: number) => <div key={j} className="bg-red-50 border border-red-100 p-2 rounded text-xs text-red-800">⚠️ {f}</div>)}</div>
+                      ) : <p className="text-xs text-slate-400">No flaws identified.</p>}
+                    </div>
+                    {a.kill_shot && (
+                      <div className="md:col-span-2 bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
+                        <div className="text-xs font-bold text-emerald-800 uppercase mb-1">⚔️ The Kill Shot</div>
+                        <p className="text-xs text-emerald-900 font-medium">{a.kill_shot}</p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
 
-      {/* 8. TECHNICAL & MOBILE AUDIT — only prove what we can prove */}
+      {/* 8. TECHNICAL & MOBILE AUDIT */}
       {audit && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">8.</span> Technical & Mobile Audit</h2>
