@@ -25,7 +25,6 @@ export default function GrowthEngine() {
   const [error, setError] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-  const [runningAudit, setRunningAudit] = useState(false);
   const [scanned, setScanned] = useState(false);
   const [pastedText, setPastedText] = useState('');
   const [pasting, setPasting] = useState(false);
@@ -52,13 +51,6 @@ export default function GrowthEngine() {
   };
   const handleGenerate = async () => { if (!url.trim()) { setError('Please enter a website URL'); return; } await runScan({ url: url.trim(), businessType }); };
   const handlePaste = async () => { if (!pastedText.trim()) { setError('Paste your homepage text first.'); return; } setPasting(true); await runScan({ pastedText, businessType }); setPasting(false); };
-  const handleRunFullAudit = async () => {
-    if (!url.trim()) return; setRunningAudit(true);
-    const { data: { user } } = await supabase.auth.getUser(); if (!user) return;
-    const res = await fetch('/api/website-audit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ url: url.trim() }) });
-    if (res.ok) window.open('/dashboard/brief/print', '_blank'); else { const d = await res.json(); alert(d.error || 'Audit failed. Check the URL and try again.'); }
-    setRunningAudit(false);
-  };
   const handleCopy = (text: string, index: number) => { navigator.clipboard.writeText(text); setCopiedIndex(index); setTimeout(() => setCopiedIndex(null), 2000); };
 
   const renderDebug = (d: any) => d ? (
@@ -144,14 +136,6 @@ export default function GrowthEngine() {
       </div>
 
       {renderDebug(strategy.debug)}
-
-      <div className="mb-8 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6 flex items-center justify-between">
-        <div>
-          <h3 className="text-lg font-bold text-slate-900 mb-1">Want the full 21-point deep dive?</h3>
-          <p className="text-sm text-slate-600">Get Core Web Vitals, SEO audit, competitor spy, UI/UX analysis, and a branded PDF report.</p>
-        </div>
-        <button onClick={handleRunFullAudit} disabled={runningAudit} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg whitespace-nowrap">{runningAudit ? 'Running Audit...' : '🚀 Run Full Audit'}</button>
-      </div>
 
       {error && <p className="text-red-600 text-sm mb-4">{error}</p>}
 
