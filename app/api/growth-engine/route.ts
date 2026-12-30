@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v20-polish';
+const ENGINE_VERSION = 'v21-cwv-precise';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -13,7 +13,6 @@ const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, 
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
 
-// ---- detectors ----
 function detectCtas(html: string, markdown: string): string[] {
   const found = new Set<string>();
   (html.match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50 && CTA_RE.test(t)) found.add(t); });
@@ -38,10 +37,7 @@ function navLinks(html: string, markdown: string): string[] {
   const block = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/i) || html.match(/<header[^>]*>([\s\S]*?)<\/header>/i);
   let links: string[] = [];
   if (block) links = (block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(t => t && t.length <= 30);
-  // paste mode: pull short title-case lines that look like menu items
-  if (links.length === 0) {
-    markdown.split(/\n+/).forEach(l => { const t = l.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 30 && /^[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}$/.test(t)) links.push(t); });
-  }
+  if (links.length === 0) markdown.split(/\n+/).forEach(l => { const t = l.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 30 && /^[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}$/.test(t)) links.push(t); });
   return [...new Set(links)].slice(0, 10);
 }
 function footerInfo(html: string, pageText: string): { elementPresent: boolean; textHasFooter: boolean; links: string[] } {
@@ -52,7 +48,6 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
   return { elementPresent: !!block, textHasFooter, links };
 }
 
-// ---- site type ----
 type SiteType = 'blog' | 'ecommerce' | 'saas' | 'portfolio' | 'business';
 function detectSiteType(text: string): SiteType {
   const t = ' ' + (text || '').toLowerCase() + ' ';
@@ -63,8 +58,6 @@ function detectSiteType(text: string): SiteType {
   if (has('blog', 'travel', 'stories', 'recipes', 'journal', 'newsletter', 'read more', 'posted', 'written by', 'author', 'categories', 'itinerary', 'guide')) return 'blog';
   return 'business';
 }
-
-// 🔥 Rule 2: brand = a repeated title-case phrase from the page (not the vague greeting word).
 function findBrand(markdown: string, nav: string[]): string {
   const phrases = (markdown.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b/g) || []);
   const counts: Record<string, number> = {};
@@ -74,7 +67,6 @@ function findBrand(markdown: string, nav: string[]): string {
   const ranked = Object.entries(counts).filter(([k]) => !weak.test(k) && k.split(' ').length >= 2).sort((a, b) => b[1] - a[1]);
   return ranked.length ? ranked[0][0] : '';
 }
-// 🔥 Rule 2: topic = a page-found descriptor (e.g. "Nepal Travel Blog").
 function findTopic(nav: string[], text: string): string {
   const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes) (blog|site|guide|magazine)/i.test(n));
   if (navTopic) return navTopic;
@@ -91,7 +83,6 @@ const PLACEHOLDER: Record<SiteType, string> = {
   saas: "[what it does and who it's for]",
   portfolio: '[what you create and for whom]',
 };
-
 function titleIsVague(title: string): boolean {
   const t = (title || '').trim();
   if (!t) return true;
@@ -100,13 +91,26 @@ function titleIsVague(title: string): boolean {
   return false;
 }
 
+// 🔥 Rule 3: official PSI API, read BOTH lab (lighthouseResult) and real-users (loadingExperience).
 async function getLivePageSpeed(url: string) {
   try {
     const key = process.env.PAGESPEED_API_KEY || '';
     const res = await fetch(`https://www.googleapis.com/pagespeedonline/v5/runPagespeed?url=${encodeURIComponent(url)}&strategy=mobile&category=performance&category=seo&category=accessibility${key ? `&key=${key}` : ''}`);
     if (!res.ok) return null;
-    const d = await res.json(); const a = d?.lighthouseResult?.audits || {};
-    return { inp: a['interaction-to-next-paint']?.numericValue, lcp: a['largest-contentful-paint']?.numericValue, cls: a['cumulative-layout-shift']?.numericValue };
+    const d = await res.json();
+    const a = d?.lighthouseResult?.audits || {};
+    const le = d?.loadingExperience?.metrics || {};
+    const lab = {
+      inp: a['interaction-to-next-paint']?.numericValue,
+      lcp: a['largest-contentful-paint']?.numericValue,
+      cls: a['cumulative-layout-shift']?.numericValue,
+    };
+    const field: Record<string, { value: number | null; category: string }> = {
+      inp: { value: le['INP']?.percentile ?? null, category: le['INP']?.category || '' },
+      lcp: { value: le['LCP']?.percentile ?? null, category: le['LCP']?.category || '' },
+      cls: { value: le['CLS']?.percentile ?? null, category: le['CLS']?.category || '' },
+    };
+    return { lab, field };
   } catch { return null; }
 }
 
@@ -160,38 +164,80 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     copy: '[Add a one-line heading describing this page]',
     strategy: 'Give the page one clear main heading that states what it is about.', severity: 2 });
 
-  // 🔥 Rule 1: CWV wording matched to the actual metric.
+  // 🔥 Rules 1–3: precise CWV card. Only report metrics that exist in the API response.
   if (ps) {
-    const clsPoor = ps.cls != null && ps.cls > 0.25;
-    const inpPoor = ps.inp != null && ps.inp > 500;
-    const lcpPoor = ps.lcp != null && ps.lcp > 4000;
-    const bits: string[] = [];
-    let needsVerify = false;
-    if (inpPoor) { const s = (ps.inp! / 1000).toFixed(1); bits.push(`INP ${s}s (slow)`); if (ps.inp! > 5000) needsVerify = true; }
-    if (lcpPoor) bits.push(`LCP ${(ps.lcp! / 1000).toFixed(1)}s (slow)`);
-    if (clsPoor) bits.push(`layout shifts (${ps.cls!.toFixed(2)})`);
-    if (bits.length) {
+    const lab = ps.lab || {}; const field = ps.field || {};
+    const fmtSec = (ms: number) => (ms / 1000).toFixed(1);
+    const fmtCls = (v: number) => v.toFixed(2);
+    type M = { key: 'cls' | 'lcp' | 'inp'; label: string; labVal: string | null; labPoor: boolean; fieldVal: string | null; fieldPoor: boolean; hasField: boolean };
+    const metrics: M[] = [];
+    // CLS
+    if (lab.cls != null || field.cls?.value != null) {
+      const labVal = lab.cls != null ? fmtCls(lab.cls) : null;
+      const labPoor = lab.cls != null && lab.cls > 0.25;
+      const hasField = field.cls?.value != null && field.cls.category !== 'UNKNOWN';
+      const fieldVal = hasField ? fmtCls(field.cls.value!) : null;
+      const fieldPoor = hasField && field.cls.category === 'POOR';
+      metrics.push({ key: 'cls', label: 'Layout shifts (CLS)', labVal, labPoor, fieldVal, fieldPoor, hasField });
+    }
+    // LCP
+    if (lab.lcp != null || field.lcp?.value != null) {
+      const labVal = lab.lcp != null ? fmtSec(lab.lcp) + 's' : null;
+      const labPoor = lab.lcp != null && lab.lcp > 4000;
+      const hasField = field.lcp?.value != null && field.lcp.category !== 'UNKNOWN';
+      const fieldVal = hasField ? fmtSec(field.lcp.value!) + 's' : null;
+      const fieldPoor = hasField && field.lcp.category === 'POOR';
+      metrics.push({ key: 'lcp', label: 'Main content load (LCP)', labVal, labPoor, fieldVal, fieldPoor, hasField });
+    }
+    // INP
+    if (lab.inp != null || field.inp?.value != null) {
+      const labVal = lab.inp != null ? fmtSec(lab.inp) + 's' : null;
+      const labPoor = lab.inp != null && lab.inp > 500;
+      const hasField = field.inp?.value != null && field.inp.category !== 'UNKNOWN';
+      const fieldVal = hasField ? fmtSec(field.inp.value!) + 's' : null;
+      const fieldPoor = hasField && field.inp.category === 'POOR';
+      metrics.push({ key: 'inp', label: 'Tap response (INP)', labVal, labPoor, fieldVal, fieldPoor, hasField });
+    }
+
+    const failing = metrics.filter(m => m.labPoor || m.fieldPoor);
+    if (failing.length) {
+      const keys = failing.map(m => m.key);
+      // 🔥 Rule 2: name the card after the real failing metric.
+      let title = 'Improve Core Web Vitals';
+      if (keys.length === 1) {
+        if (keys[0] === 'cls') title = 'Stop your page jumping around while it loads';
+        else if (keys[0] === 'lcp') title = 'Make your main content load faster';
+        else if (keys[0] === 'inp') title = 'Make buttons respond faster';
+      }
+      // before/after/strategy matched to the failing set.
       let before = '', after = '', strategy = '';
-      if (clsPoor && !inpPoor && !lcpPoor) {
+      if (keys.length === 1 && keys[0] === 'cls') {
         before = 'Parts of your page jump around while it loads, so visitors mis-tap or lose their place.';
         after = 'Ask your developer to set fixed sizes for images, ads and fonts so the layout stops shifting.';
         strategy = 'Set fixed sizes for images, ads and fonts so the layout stops jumping while the page loads.';
-      } else if (inpPoor) {
-        before = 'Visitors on phones feel the page lag when they tap, so some leave before they act.';
-        after = 'Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.';
-        strategy = 'Cut heavy scripts so taps respond quickly on phones.';
-      } else if (lcpPoor) {
+      } else if (keys.length === 1 && keys[0] === 'lcp') {
         before = 'The main content takes too long to appear, so visitors bounce before they see it.';
         after = 'Ask your developer to load the main content and images faster so visitors see the page sooner.';
         strategy = 'Load the main content faster so visitors see it sooner.';
+      } else if (keys.length === 1 && keys[0] === 'inp') {
+        before = 'Visitors on phones feel the page lag when they tap, so some leave before they act.';
+        after = 'Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.';
+        strategy = 'Cut heavy scripts so taps respond quickly on phones.';
       } else {
         before = 'The page is slow to load and react on phones, so some visitors leave.';
         after = 'Ask your developer to reduce heavy scripts, slow images and layout jumps.';
         strategy = 'Make the page load and respond faster on mobile.';
       }
-      probs.push({ theme: 'Performance', title: 'Improve Core Web Vitals', source: 'Live speed test',
-        evidence: `${bits.join(', ')} on mobile — lab test (Lighthouse). ${needsVerify ? 'INP looks unusually high, needs verification.' : ''}`,
-        before, after, copy: '', psUrl: PSI(productUrl), strategy, severity: 3 });
+      // 🔥 Rule 1: build a clean evidence line, trimmed, no trailing space.
+      const frags = failing.map(m => {
+        const parts: string[] = [];
+        if (m.labVal != null) parts.push(`Google lab test: ${m.labVal}`);
+        if (m.fieldVal != null) parts.push(`real visitors (last 28 days): ${m.fieldVal}`);
+        else if (m.labVal != null) parts.push('real-visitor data not available');
+        return `${m.label} — ${parts.join(', ')}`;
+      });
+      const evidence = frags.join('; ').trim();
+      probs.push({ theme: 'Performance', title, source: 'Live speed test', evidence, before, after, copy: '', psUrl: PSI(productUrl), strategy, severity: 3 });
     }
   }
 
@@ -202,7 +248,6 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     copy: '[Add a button like "Start" or "Contact" near the top]',
     strategy: 'Add one obvious, high-contrast button near the top that says what to do.', severity: 3 });
 
-  // 🔥 Rule 4: footer card only when we actually saw the bottom of the page.
   const footerHasContact = /contact|about|privacy|terms|work with|email|appointment|location|directions|book/i.test(footer.links.join(' '));
   let footerStatus: 'yes' | 'no' | 'could not check' = 'could not check';
   if (footer.elementPresent || footer.textHasFooter) {
@@ -214,7 +259,7 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
       copy: cap(`${nav.length ? nav.slice(0, 4).join(' · ') : 'Home · About'} · [Privacy Policy] · [Terms of Service]`, 100),
       strategy: 'Add contact and legal links in the footer so visitors can reach you and trust the site.', severity: 2 });
   } else {
-    footerStatus = 'no'; // we did NOT reach the page bottom -> do not claim missing footer
+    footerStatus = 'no';
   }
 
   const t = readableText.toLowerCase();
