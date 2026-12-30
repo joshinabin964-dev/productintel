@@ -2,8 +2,21 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
+const BUSINESS_TYPES = [
+  { value: '', label: 'Auto-detect from the page' },
+  { value: 'hotel', label: 'Hotel / Resort' },
+  { value: 'clinic', label: 'Clinic / Health' },
+  { value: 'restaurant', label: 'Restaurant / Cafe' },
+  { value: 'shop', label: 'Shop (sells products online)' },
+  { value: 'blog', label: 'Blog / Content' },
+  { value: 'service', label: 'Service business' },
+  { value: 'portfolio', label: 'Portfolio' },
+  { value: 'other', label: 'Other' },
+];
+
 export default function GrowthEngine() {
   const [url, setUrl] = useState('');
+  const [businessType, setBusinessType] = useState('');
   const [strategy, setStrategy] = useState<any>(null);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -34,8 +47,8 @@ export default function GrowthEngine() {
     if (res.ok) setStrategy(data); else setError(data.error || 'Generation failed. Check the URL and try again.');
     setGenerating(false);
   };
-  const handleGenerate = async () => { if (!url.trim()) { setError('Please enter a website URL'); return; } await runScan({ url: url.trim() }); };
-  const handlePaste = async () => { if (!pastedText.trim()) { setError('Paste your homepage text first.'); return; } setPasting(true); await runScan({ pastedText }); setPasting(false); };
+  const handleGenerate = async () => { if (!url.trim()) { setError('Please enter a website URL'); return; } await runScan({ url: url.trim(), businessType }); };
+  const handlePaste = async () => { if (!pastedText.trim()) { setError('Paste your homepage text first.'); return; } setPasting(true); await runScan({ pastedText, businessType }); setPasting(false); };
   const handleRunFullAudit = async () => {
     if (!url.trim()) return; setRunningAudit(true);
     const { data: { user } } = await supabase.auth.getUser(); if (!user) return;
@@ -50,8 +63,8 @@ export default function GrowthEngine() {
       <div className="text-emerald-300 font-bold mb-2">🔧 DEBUG (ADMIN) — Status: {d.status || 'n/a'}</div>
       <div>Reader used: {d.reader || d.source || 'none'}</div>
       <div>Error: {d.error || 'none'}</div>
+      <div>Business type: {d.siteType || 'n/a'} {d.userChoice ? `(user chose ${d.userChoice})` : d.detectedType ? `(auto-detected ${d.detectedType}${d.detectedConfident ? '' : ', low confidence -> other'})` : ''}</div>
       <div>Footer visible in text: {d.footerStatus || 'could not check'}</div>
-      {typeof d.httpStatus === 'number' && <div>HTTP: {d.httpStatus}</div>}
       {typeof d.charsRead === 'number' && <div>Chars read: {d.charsRead} / total {d.totalChars ?? '?'} {d.truncated ? '(TRUNCATED)' : ''}</div>}
       {d.last300 && <div className="mt-1 text-slate-400">Last 300: {d.last300}</div>}
       {d.titleRead !== undefined && <div>Title: {d.titleRead}</div>}
@@ -68,9 +81,18 @@ export default function GrowthEngine() {
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
           <div className="text-6xl mb-4">🎯</div>
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top Fixes</h1>
-          <p className="text-slate-600 max-w-lg mx-auto mb-8">Paste any website URL. We'll scan it and show you the highest-impact fixes — plain English, ready to copy.</p>
-          <div className="max-w-xl mx-auto space-y-4">
-            <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-website.com" className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+          <p className="text-slate-600 max-w-lg mx-auto mb-8">Paste any website URL, pick the business type, and we'll scan it for the highest-impact fixes — plain English, ready to copy.</p>
+          <div className="max-w-xl mx-auto space-y-4 text-left">
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase mb-1 block">Website URL</label>
+              <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-website.com" className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
+            </div>
+            <div>
+              <label className="text-xs font-bold text-slate-500 uppercase mb-1 block">Business type</label>
+              <select value={businessType} onChange={(e) => setBusinessType(e.target.value)} className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20">
+                {BUSINESS_TYPES.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+              </select>
+            </div>
             {error && <p className="text-red-600 text-sm">{error}</p>}
             <button onClick={handleGenerate} disabled={generating} className="w-full px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center justify-center gap-2">{generating ? 'Scanning...' : '🔍 Find My Top Fixes'}</button>
           </div>
@@ -110,10 +132,10 @@ export default function GrowthEngine() {
       <div className="flex items-center justify-between mb-8">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">🎯 Top Fixes</h1>
-          <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{strategy.mode === 'pasted' ? 'pasted text' : url}</span></p>
+          <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{strategy.mode === 'pasted' ? 'pasted text' : url}</span> · <span className="font-semibold">{strategy.site_type}</span></p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v20-polish'}</span>
+          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v23-user-type'}</span>
           <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">↺ New Scan</button>
         </div>
       </div>
@@ -154,12 +176,10 @@ export default function GrowthEngine() {
             <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
               <div className="text-xs font-bold text-slate-500 mb-2 uppercase">Evidence from your page</div>
               <ul className="space-y-2">
-                {fix.evidence.map((quote: string, j: number) => (<li key={j} className="text-sm text-slate-700 flex gap-2"><span className="text-slate-400 mt-1">•</span> "{quote}"</li>))}
+                {fix.evidence.map((quote: string, j: number) => (<li key={j} className="text-sm text-slate-700 flex gap-2"><span className="text-slate-400 mt-1">•</span> {quote}</li>))}
               </ul>
               {fix.psUrl && (
-                <a href={fix.psUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition">
-                  🔍 Check this on Google PageSpeed
-                </a>
+                <a href={fix.psUrl} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-2 mt-3 px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold rounded-lg transition">🔍 Check this on Google PageSpeed</a>
               )}
             </div>
 

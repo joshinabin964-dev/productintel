@@ -2,20 +2,31 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v21-cwv-precise';
+const ENGINE_VERSION = 'v23-user-type';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
 const SCAN_WINDOW_MS = 60 * 60 * 1000;
 const BOT_CHALLENGE = /checking your browser|just a moment|verify you are human|attention required|access denied|enable javascript and cookies|captcha|cf-chl|_cf_chl|are you a robot/i;
+const CURRENT_YEAR = 2026;
 
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
 
+// ---------- HTML/MD detectors ----------
+function anchors(html: string): { text: string; href: string }[] {
+  const out: { text: string; href: string }[] = [];
+  (html.match(/<a\s[^>]*>[\s\S]*?<\/a>/gi) || []).forEach(tag => {
+    const href = (tag.match(/href=["']([^"']*)["']/i) || [])[1] || '';
+    const text = clean(tag.replace(/<[^>]+>/g, ' '));
+    out.push({ text, href });
+  });
+  return out;
+}
 function detectCtas(html: string, markdown: string): string[] {
   const found = new Set<string>();
-  (html.match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50 && CTA_RE.test(t)) found.add(t); });
+  anchors(html).forEach(a => { if (a.text && a.text.length <= 50 && CTA_RE.test(a.text)) found.add(a.text); });
   (html.match(/<button[^>]*>([\s\S]*?)<\/button>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50) found.add(t); });
   (markdown.match(/\[([^\]\n]{2,60})\]\([^)]+\)/g) || []).forEach(m => { const t = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim(); if (t && CTA_RE.test(t)) found.add(t); });
   markdown.split(/\n+/).forEach(line => { const t = line.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 40 && CTA_RE.test(t)) found.add(t); });
@@ -48,50 +59,54 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
   return { elementPresent: !!block, textHasFooter, links };
 }
 
-type SiteType = 'blog' | 'ecommerce' | 'saas' | 'portfolio' | 'business';
-function detectSiteType(text: string): SiteType {
-  const t = ' ' + (text || '').toLowerCase() + ' ';
-  const has = (...k: string[]) => k.some(x => t.includes(x));
-  if (has('add to cart', 'checkout', 'shopping cart', 'free shipping', 'in stock', 'product', 'buy now', 'shop')) return 'ecommerce';
-  if (has('free trial', 'per month', 'per user', 'pricing plans', 'dashboard', 'sign up free', 'log in')) return 'saas';
-  if (has('case stud', 'my work', 'portfolio', 'hire me', 'projects', 'clients', 'designer', 'developer')) return 'portfolio';
-  if (has('blog', 'travel', 'stories', 'recipes', 'journal', 'newsletter', 'read more', 'posted', 'written by', 'author', 'categories', 'itinerary', 'guide')) return 'blog';
-  return 'business';
+// 🔥 Rule 2: brand from title/H1, never alt text.
+const ALT_NOISE = /^(image not found|logo|banner|icon|placeholder|untitled|the image|img)$/i;
+function brandFrom(title: string, h1: string, nav: string[]): string {
+  const fromTitle = (title || '').split(/[|–—-]/)[0].replace(/\s+/g, ' ').trim();
+  if (fromTitle && fromTitle.length >= 3 && fromTitle.length <= 40 && !ALT_NOISE.test(fromTitle)) return fromTitle;
+  if (h1 && h1.length >= 3 && h1.length <= 40 && !ALT_NOISE.test(h1)) return h1;
+  const navName = nav.find(n => n.length >= 3 && n.length <= 30 && !ALT_NOISE.test(n) && !/^(home|about|contact|services|pricing|blog)$/i.test(n));
+  return navName || '';
 }
-function findBrand(markdown: string, nav: string[]): string {
-  const phrases = (markdown.match(/\b[A-Z][a-z]+(?:\s+[A-Z][a-z]+){1,3}\b/g) || []);
-  const counts: Record<string, number> = {};
-  phrases.forEach(p => { const k = p.trim(); if (k.length <= 40) counts[k] = (counts[k] || 0) + 1; });
-  nav.forEach(n => { if (/^[A-Z][a-z]+(\s+[A-Z][a-z]+){1,3}$/.test(n)) counts[n] = (counts[n] || 0) + 2; });
-  const weak = /^(namaste|hello|hi|welcome|home|untitled)$/i;
-  const ranked = Object.entries(counts).filter(([k]) => !weak.test(k) && k.split(' ').length >= 2).sort((a, b) => b[1] - a[1]);
-  return ranked.length ? ranked[0][0] : '';
-}
-function findTopic(nav: string[], text: string): string {
-  const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes) (blog|site|guide|magazine)/i.test(n));
+function topicFrom(nav: string[], text: string): string {
+  const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes|hotel|resort) (blog|site|guide|magazine|in|hotel|resort)/i.test(n));
   if (navTopic) return navTopic;
-  const m = text.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(Travel|Food|Tech|Fitness|Adventure|Lifestyle)\s+(Blog|Guide|Magazine|Site)/i);
-  if (m) return `${m[1]} ${m[2]} ${m[3]}`;
-  const m2 = text.match(/\b(Nepal|India|Asia|Europe|World)\s+(Travel|Adventure|Food|Tech)\b/i);
-  if (m2) return `${m2[1]} ${m2[2]}`;
+  const m = text.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(Travel|Food|Tech|Fitness|Adventure|Lifestyle|Hotel|Resort|Nepal)/i);
+  if (m) return `${m[1]} ${m[2]}`;
   return '';
 }
-const PLACEHOLDER: Record<SiteType, string> = {
-  blog: '[what you cover, e.g. Nepal trek guides]',
-  business: '[your main treatments and city]',
-  ecommerce: '[your top products and shipping info]',
-  saas: "[what it does and who it's for]",
-  portfolio: '[what you create and for whom]',
+
+// 🔥 Rule 1: type detection with confidence; low confidence -> 'other'.
+type SiteType = 'hotel' | 'clinic' | 'restaurant' | 'shop' | 'blog' | 'service' | 'portfolio' | 'other';
+const VALID_TYPES: SiteType[] = ['hotel', 'clinic', 'restaurant', 'shop', 'blog', 'service', 'portfolio', 'other'];
+const SIGNALS: Record<Exclude<SiteType, 'other'>, string[]> = {
+  hotel: ['book now', 'book a room', 'check-in', 'check out', 'room', 'rooms', 'suite', 'reservation', 'reservations', 'spa', 'pool', 'amenities', 'guest', 'hotel', 'resort', 'view all rooms', 'from us', 'night'],
+  clinic: ['dentist', 'dental', 'doctor', 'appointment', 'clinic', 'patient', 'treatment', 'health', 'surgery', 'consultation'],
+  restaurant: ['menu', 'table', 'reservation', 'book a table', 'dining', 'cuisine', 'dish', 'chef', 'cafe', 'coffee shop', 'bar', 'restaurant'],
+  shop: ['add to cart', 'add to basket', 'shopping cart', 'checkout', 'buy now', 'in stock', 'out of stock', 'place order'],
+  blog: ['blog', 'stories', 'recipes', 'journal', 'newsletter', 'read more', 'posted', 'written by', 'author', 'categories', 'itinerary', 'guide'],
+  service: ['our services', 'what we do', 'we offer', 'solutions', 'expertise', 'team', 'process'],
+  portfolio: ['case stud', 'my work', 'portfolio', 'hire me', 'projects', 'clients', 'designer', 'developer'],
 };
-function titleIsVague(title: string): boolean {
-  const t = (title || '').trim();
-  if (!t) return true;
-  if (t.length < 15) return true;
-  if (/(^|\W)(namaste|hello|hi|welcome|home|untitled|index of)(\W|$)/i.test(t)) return true;
-  return false;
+function detectType(text: string): { type: SiteType; confident: boolean } {
+  const t = ' ' + (text || '').toLowerCase() + ' ';
+  const score: Record<string, number> = {};
+  (Object.keys(SIGNALS) as Exclude<SiteType, 'other'>[]).forEach(k => {
+    score[k] = SIGNALS[k].filter(x => t.includes(x)).length;
+  });
+  // shop needs ACTION intent; a stray "shopping" in a review must not count
+  if (score.shop && !SIGNALS.shop.some(x => t.includes(x))) score.shop = 0;
+  // hospitality veto: if hotel/restaurant/clinic signals dominate, kill shop
+  const hosp = (score.hotel || 0) + (score.restaurant || 0) + (score.clinic || 0);
+  if (hosp >= 3 && (score.shop || 0) <= 1) score.shop = 0;
+  const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
+  const top = ranked[0];
+  if (!top || top[1] < 2) return { type: 'other', confident: false };
+  // need a clear margin over runner-up to be confident
+  const runner = ranked[1] ? ranked[1][1] : 0;
+  return { type: top[0] as SiteType, confident: top[1] >= runner + 1 || top[1] >= 4 };
 }
 
-// 🔥 Rule 3: official PSI API, read BOTH lab (lighthouseResult) and real-users (loadingExperience).
 async function getLivePageSpeed(url: string) {
   try {
     const key = process.env.PAGESPEED_API_KEY || '';
@@ -100,17 +115,14 @@ async function getLivePageSpeed(url: string) {
     const d = await res.json();
     const a = d?.lighthouseResult?.audits || {};
     const le = d?.loadingExperience?.metrics || {};
-    const lab = {
-      inp: a['interaction-to-next-paint']?.numericValue,
-      lcp: a['largest-contentful-paint']?.numericValue,
-      cls: a['cumulative-layout-shift']?.numericValue,
+    return {
+      lab: { inp: a['interaction-to-next-paint']?.numericValue, lcp: a['largest-contentful-paint']?.numericValue, cls: a['cumulative-layout-shift']?.numericValue },
+      field: {
+        inp: { value: le['INP']?.percentile ?? null, category: le['INP']?.category || '' },
+        lcp: { value: le['LCP']?.percentile ?? null, category: le['LCP']?.category || '' },
+        cls: { value: le['CLS']?.percentile ?? null, category: le['CLS']?.category || '' },
+      },
     };
-    const field: Record<string, { value: number | null; category: string }> = {
-      inp: { value: le['INP']?.percentile ?? null, category: le['INP']?.category || '' },
-      lcp: { value: le['LCP']?.percentile ?? null, category: le['LCP']?.category || '' },
-      cls: { value: le['CLS']?.percentile ?? null, category: le['CLS']?.category || '' },
-    };
-    return { lab, field };
   } catch { return null; }
 }
 
@@ -128,8 +140,8 @@ function isInstructionOnly(s: string): boolean {
 
 type Prob = { theme: string; title: string; source: string; evidence: string; before: string; after: string; copy: string; strategy: string; psUrl?: string; severity: number };
 
-function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string }) {
-  const { html, markdown, metadata, ps, productUrl } = opts;
+function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string; userChoice: SiteType | null }) {
+  const { html, markdown, metadata, ps, productUrl, userChoice } = opts;
   const title = metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || '');
   const metaDesc = detectMetaDesc(html, metadata);
   const h1 = detectH1(html, markdown);
@@ -137,148 +149,143 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
   const readableText = markdown || clean(html);
   const nav = navLinks(html, markdown);
   const footer = footerInfo(html, readableText);
-  const siteType = detectSiteType(readableText);
-  const brand = findBrand(markdown, nav);
-  const topic = findTopic(nav, readableText);
-  const ph = PLACEHOLDER[siteType];
+  const detected = detectType(readableText);
+  const siteType: SiteType = userChoice || (detected.confident ? detected.type : 'other');
+  const brand = brandFrom(title, h1, nav);
+  const topic = topicFrom(nav, readableText);
   const metaVerifiable = !!html;
 
+  const low = readableText.toLowerCase();
+  const hasContactForm = /get in touch|send your message|contact us|contact form|email us|book now|reserve|request a quote/i.test(low);
+  const hasEmail = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(readableText);
+  const hasPhone = /tel:|call us|whatsapp|\+?\d[\d\s-]{7,}/i.test(readableText);
+
   const probs: Prob[] = [];
+
+  // ---- Universal deterministic checks (Rule 4) ----
+  if (productUrl && productUrl.startsWith('http://')) probs.push({ theme: 'Security', title: 'Move the site to https', source: 'Live check',
+    evidence: 'The page is served over http, not https.',
+    before: 'Browsers show a "Not secure" warning, which scares visitors and hurts rankings.',
+    after: 'Ask your developer to enable an SSL certificate so the site loads over https.',
+    copy: '', strategy: 'Serve the site over https so visitors see a secure padlock.', severity: 3 });
 
   if (titleIsVague(title)) probs.push({ theme: 'SEO', title: 'Make your page title describe the site', source: 'Live SEO check',
     evidence: `Page title reads "${title || '(none)'}" — too short or generic for search engines.`,
     before: 'Visitors and Google see a title that does not say what the site is, so fewer people click through.',
     after: 'Rewrite the page title so it names the site and what it offers.',
-    copy: cap(`${brand || '[your site name]'} | ${topic || ph}`, 100),
-    strategy: 'Write a page title that names the site and its topic so search results and visitors understand it at a glance.', severity: 3 });
+    copy: cap(`${brand || '[your site name]'} | ${topic || '[what you offer]'}`, 100),
+    strategy: 'Write a page title that names the site and its topic.', severity: 3 });
+
   if (!metaDesc && metaVerifiable) probs.push({ theme: 'SEO', title: 'Add a meta description', source: 'Live SEO check',
     evidence: 'No meta description found in the page metadata or HTML head.',
     before: 'Search results show a random snippet instead of a clear one-line pitch, which lowers clicks.',
     after: 'Add a 1–2 sentence meta description that says what the site offers.',
-    copy: cap(`${brand || '[your site name]'} — ${topic || ph}`, 100),
-    strategy: 'Add a one-line meta description so Google shows a clear pitch instead of a random snippet.', severity: 2 });
+    copy: cap(`${brand || '[your site name]'} — ${topic || '[what you offer]'}`, 158),
+    strategy: 'Add a one-line meta description so Google shows a clear pitch.', severity: 2 });
+  else if (metaDesc && metaDesc.length > 160) probs.push({ theme: 'SEO', title: 'Shorten your meta description', source: 'Live SEO check',
+    evidence: `Meta description is ${metaDesc.length} characters; Google cuts it off around 160.`,
+    before: 'The part past 160 characters is hidden in search results, so the pitch looks broken.',
+    after: 'Trim the meta description to about 150–160 characters.',
+    copy: cap(metaDesc.slice(0, 155) + '…', 158),
+    strategy: 'Keep the meta description under 160 characters so it shows fully in search.', severity: 1 });
+
   if (!h1) probs.push({ theme: 'SEO', title: 'Add a clear main heading (H1)', source: 'Live page scan',
     evidence: 'No main H1 heading found in the rendered page or markdown.',
     before: "Without a clear H1, readers and search engines miss the page's main topic.",
     after: 'Add one short H1 at the top that states what the page is about.',
-    copy: '[Add a one-line heading describing this page]',
-    strategy: 'Give the page one clear main heading that states what it is about.', severity: 2 });
+    copy: '[Add a one-line heading describing this page]', strategy: 'Give the page one clear main heading.', severity: 2 });
 
-  // 🔥 Rules 1–3: precise CWV card. Only report metrics that exist in the API response.
+  // broken / empty alt images
+  const imgs = html.match(/<img\s[^>]*>/gi) || [];
+  const badAlt = imgs.filter(i => { const alt = (i.match(/alt=["']([^"']*)["']/i) || [])[1] || ''; return !alt.trim() || /image not found|placeholder|untitled/i.test(alt); }).length;
+  if (badAlt > 0) probs.push({ theme: 'Accessibility', title: 'Fix missing or broken image descriptions', source: 'Live check',
+    evidence: `${badAlt} image${badAlt > 1 ? 's' : ''} have empty alt text or alt "Image not found".`,
+    before: 'Screen readers and search engines cannot tell what those images show.',
+    after: 'Add a short, real description to each image, or fix the broken image files.',
+    copy: '', strategy: 'Give every image a real alt description.', severity: 2 });
+
+  // links to "#"
+  const hashLinks = anchors(html).filter(a => a.href === '#' || a.href === '' || /href=["']#["']/i.test(a.href)).length;
+  if (hashLinks > 0) probs.push({ theme: 'Links', title: 'Fix links that go nowhere', source: 'Live check',
+    evidence: `${hashLinks} link${hashLinks > 1 ? 's' : ''} point to "#" (dead links).`,
+    before: 'Visitors click and nothing happens, which looks broken and loses trust.',
+    after: 'Point those links to the real page, or remove them until the page exists.',
+    copy: '', strategy: 'Make every link go somewhere real.', severity: 2 });
+
+  // admin leftover params in social/nav links
+  const adminLinks = anchors(html).filter(a => /(wp-admin|\?p=|&p=|edit=|preview=|\/admin\/)/i.test(a.href)).length;
+  if (adminLinks > 0) probs.push({ theme: 'Links', title: 'Remove leftover admin links', source: 'Live check',
+    evidence: `${adminLinks} link${adminLinks > 1 ? 's' : ''} still contain admin/edit parameters.`,
+    before: 'Visitors can land on admin-style URLs or see broken social links.',
+    after: 'Replace those links with the clean public URLs.',
+    copy: '', strategy: 'Clean up links that still carry admin parameters.', severity: 1 });
+
+  // typo scan
+  const TYPOS: [string, string][] = [['Right Reserved', 'All Rights Reserved'], ['Recieve', 'Receive'], ['Seperate', 'Separate'], ['occured', 'occurred'], ['accomodation', 'accommodation'], ['resturant', 'restaurant']];
+  const typoHit = TYPOS.find(([bad]) => readableText.includes(bad));
+  if (typoHit) probs.push({ theme: 'Content', title: 'Fix a spelling mistake', source: 'Live check',
+    evidence: `Found "${typoHit[0]}" — should be "${typoHit[1]}".`,
+    before: 'A visible typo on the page makes the business look careless.',
+    after: `Correct "${typoHit[0]}" to "${typoHit[1]}".`,
+    copy: typoHit[1], strategy: 'Fix the typo so the page reads professionally.', severity: 1 });
+
+  // contact details (universal)
+  if (!hasContactForm && !hasEmail && !hasPhone) probs.push({ theme: 'Contact', title: 'Add contact details', source: 'Live page scan',
+    evidence: 'No phone, email or contact form found on the page.',
+    before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
+    after: 'Add a phone number, an email address, or a short contact form.',
+    copy: '[Add your phone and email here]', strategy: 'Make it easy for visitors to reach you.', severity: 2 });
+
+  // ---- Performance (Rule 3: lab + field, never invent) ----
   if (ps) {
     const lab = ps.lab || {}; const field = ps.field || {};
     const fmtSec = (ms: number) => (ms / 1000).toFixed(1);
     const fmtCls = (v: number) => v.toFixed(2);
-    type M = { key: 'cls' | 'lcp' | 'inp'; label: string; labVal: string | null; labPoor: boolean; fieldVal: string | null; fieldPoor: boolean; hasField: boolean };
+    type M = { key: string; label: string; labVal: string | null; labPoor: boolean; fieldVal: string | null; fieldPoor: boolean };
     const metrics: M[] = [];
-    // CLS
-    if (lab.cls != null || field.cls?.value != null) {
-      const labVal = lab.cls != null ? fmtCls(lab.cls) : null;
-      const labPoor = lab.cls != null && lab.cls > 0.25;
-      const hasField = field.cls?.value != null && field.cls.category !== 'UNKNOWN';
-      const fieldVal = hasField ? fmtCls(field.cls.value!) : null;
-      const fieldPoor = hasField && field.cls.category === 'POOR';
-      metrics.push({ key: 'cls', label: 'Layout shifts (CLS)', labVal, labPoor, fieldVal, fieldPoor, hasField });
-    }
-    // LCP
-    if (lab.lcp != null || field.lcp?.value != null) {
-      const labVal = lab.lcp != null ? fmtSec(lab.lcp) + 's' : null;
-      const labPoor = lab.lcp != null && lab.lcp > 4000;
-      const hasField = field.lcp?.value != null && field.lcp.category !== 'UNKNOWN';
-      const fieldVal = hasField ? fmtSec(field.lcp.value!) + 's' : null;
-      const fieldPoor = hasField && field.lcp.category === 'POOR';
-      metrics.push({ key: 'lcp', label: 'Main content load (LCP)', labVal, labPoor, fieldVal, fieldPoor, hasField });
-    }
-    // INP
-    if (lab.inp != null || field.inp?.value != null) {
-      const labVal = lab.inp != null ? fmtSec(lab.inp) + 's' : null;
-      const labPoor = lab.inp != null && lab.inp > 500;
-      const hasField = field.inp?.value != null && field.inp.category !== 'UNKNOWN';
-      const fieldVal = hasField ? fmtSec(field.inp.value!) + 's' : null;
-      const fieldPoor = hasField && field.inp.category === 'POOR';
-      metrics.push({ key: 'inp', label: 'Tap response (INP)', labVal, labPoor, fieldVal, fieldPoor, hasField });
-    }
-
+    if (lab.cls != null || field.cls?.value != null) metrics.push({ key: 'cls', label: 'Layout shifts (CLS)', labVal: lab.cls != null ? fmtCls(lab.cls) : null, labPoor: lab.cls != null && lab.cls > 0.25, fieldVal: field.cls?.value != null && field.cls.category !== 'UNKNOWN' ? fmtCls(field.cls.value) : null, fieldPoor: field.cls?.category === 'POOR' });
+    if (lab.lcp != null || field.lcp?.value != null) metrics.push({ key: 'lcp', label: 'Main content load (LCP)', labVal: lab.lcp != null ? fmtSec(lab.lcp) + 's' : null, labPoor: lab.lcp != null && lab.lcp > 4000, fieldVal: field.lcp?.value != null && field.lcp.category !== 'UNKNOWN' ? fmtSec(field.lcp.value) + 's' : null, fieldPoor: field.lcp?.category === 'POOR' });
+    if (lab.inp != null || field.inp?.value != null) metrics.push({ key: 'inp', label: 'Tap response (INP)', labVal: lab.inp != null ? fmtSec(lab.inp) + 's' : null, labPoor: lab.inp != null && lab.inp > 500, fieldVal: field.inp?.value != null && field.inp.category !== 'UNKNOWN' ? fmtSec(field.inp.value) + 's' : null, fieldPoor: field.inp?.category === 'POOR' });
     const failing = metrics.filter(m => m.labPoor || m.fieldPoor);
     if (failing.length) {
       const keys = failing.map(m => m.key);
-      // 🔥 Rule 2: name the card after the real failing metric.
-      let title = 'Improve Core Web Vitals';
-      if (keys.length === 1) {
-        if (keys[0] === 'cls') title = 'Stop your page jumping around while it loads';
-        else if (keys[0] === 'lcp') title = 'Make your main content load faster';
-        else if (keys[0] === 'inp') title = 'Make buttons respond faster';
-      }
-      // before/after/strategy matched to the failing set.
+      let t2 = 'Improve Core Web Vitals';
+      if (keys.length === 1) { if (keys[0] === 'cls') t2 = 'Stop your page jumping around while it loads'; else if (keys[0] === 'lcp') t2 = 'Make your main content load faster'; else if (keys[0] === 'inp') t2 = 'Make buttons respond faster'; }
       let before = '', after = '', strategy = '';
-      if (keys.length === 1 && keys[0] === 'cls') {
-        before = 'Parts of your page jump around while it loads, so visitors mis-tap or lose their place.';
-        after = 'Ask your developer to set fixed sizes for images, ads and fonts so the layout stops shifting.';
-        strategy = 'Set fixed sizes for images, ads and fonts so the layout stops jumping while the page loads.';
-      } else if (keys.length === 1 && keys[0] === 'lcp') {
-        before = 'The main content takes too long to appear, so visitors bounce before they see it.';
-        after = 'Ask your developer to load the main content and images faster so visitors see the page sooner.';
-        strategy = 'Load the main content faster so visitors see it sooner.';
-      } else if (keys.length === 1 && keys[0] === 'inp') {
-        before = 'Visitors on phones feel the page lag when they tap, so some leave before they act.';
-        after = 'Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.';
-        strategy = 'Cut heavy scripts so taps respond quickly on phones.';
-      } else {
-        before = 'The page is slow to load and react on phones, so some visitors leave.';
-        after = 'Ask your developer to reduce heavy scripts, slow images and layout jumps.';
-        strategy = 'Make the page load and respond faster on mobile.';
-      }
-      // 🔥 Rule 1: build a clean evidence line, trimmed, no trailing space.
-      const frags = failing.map(m => {
-        const parts: string[] = [];
-        if (m.labVal != null) parts.push(`Google lab test: ${m.labVal}`);
-        if (m.fieldVal != null) parts.push(`real visitors (last 28 days): ${m.fieldVal}`);
-        else if (m.labVal != null) parts.push('real-visitor data not available');
-        return `${m.label} — ${parts.join(', ')}`;
-      });
-      const evidence = frags.join('; ').trim();
-      probs.push({ theme: 'Performance', title, source: 'Live speed test', evidence, before, after, copy: '', psUrl: PSI(productUrl), strategy, severity: 3 });
+      if (keys.length === 1 && keys[0] === 'cls') { before = 'Parts of your page jump around while it loads, so visitors mis-tap or lose their place.'; after = 'Ask your developer to set fixed sizes for images, ads and fonts so the layout stops shifting.'; strategy = 'Set fixed sizes for images, ads and fonts so the layout stops jumping.'; }
+      else if (keys.length === 1 && keys[0] === 'lcp') { before = 'The main content takes too long to appear, so visitors bounce before they see it.'; after = 'Ask your developer to load the main content and images faster so visitors see the page sooner.'; strategy = 'Load the main content faster so visitors see it sooner.'; }
+      else if (keys.length === 1 && keys[0] === 'inp') { before = 'Visitors on phones feel the page lag when they tap, so some leave before they act.'; after = 'Your page reacts slowly when visitors tap buttons on a phone. Ask your developer to reduce heavy scripts and slow images so taps respond faster.'; strategy = 'Cut heavy scripts so taps respond quickly on phones.'; }
+      else { before = 'The page is slow to load and react on phones, so some visitors leave.'; after = 'Ask your developer to reduce heavy scripts, slow images and layout jumps.'; strategy = 'Make the page load and respond faster on mobile.'; }
+      const frags = failing.map(m => { const parts: string[] = []; if (m.labVal != null) parts.push(`Google lab test: ${m.labVal}`); if (m.fieldVal != null) parts.push(`real visitors (last 28 days): ${m.fieldVal}`); else if (m.labVal != null) parts.push('real-visitor data not available'); return `${m.label} — ${parts.join(', ')}`; });
+      probs.push({ theme: 'Performance', title: t2, source: 'Live speed test', evidence: frags.join('; ').trim(), before, after, copy: '', psUrl: PSI(productUrl), strategy, severity: 3 });
     }
   }
 
-  if (ctas.length === 0) probs.push({ theme: 'CTA', title: 'Add a clear call-to-action', source: 'Live page scan',
-    evidence: 'No clear action button or link found on the rendered homepage.',
-    before: 'Visitors land but have no obvious next step, so many leave without acting.',
-    after: 'Add one bold button near the top that says exactly what to do.',
-    copy: '[Add a button like "Start" or "Contact" near the top]',
-    strategy: 'Add one obvious, high-contrast button near the top that says what to do.', severity: 3 });
-
-  const footerHasContact = /contact|about|privacy|terms|work with|email|appointment|location|directions|book/i.test(footer.links.join(' '));
-  let footerStatus: 'yes' | 'no' | 'could not check' = 'could not check';
-  if (footer.elementPresent || footer.textHasFooter) {
-    footerStatus = 'yes';
-    if (!footerHasContact) probs.push({ theme: 'Footer', title: 'Add contact and legal links to the footer', source: 'Live page scan',
-      evidence: 'Footer present but missing contact or privacy/legal links.',
-      before: "Visitors can't find contact details or legal pages, which lowers trust.",
-      after: 'Add contact and privacy links to the footer at the bottom of every page.',
-      copy: cap(`${nav.length ? nav.slice(0, 4).join(' · ') : 'Home · About'} · [Privacy Policy] · [Terms of Service]`, 100),
-      strategy: 'Add contact and legal links in the footer so visitors can reach you and trust the site.', severity: 2 });
-  } else {
-    footerStatus = 'no';
+  // ---- Type-specific (Rule 1 + Rule 3) ----
+  if (siteType === 'shop') {
+    const productSignal = /add to cart|buy now|in stock|shopping cart|checkout/i.test(low);
+    if (productSignal) {
+      if (!/add to cart|buy now/i.test(low)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', evidence: 'No clear add-to-cart button found on product pages.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', strategy: 'Make the buy step obvious on product pages.', severity: 3 });
+      if (!/shipping|delivery|free ship/i.test(low)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', strategy: 'Show shipping cost early.', severity: 2 });
+    }
+  } else if (siteType === 'hotel') {
+    const bookAnchor = anchors(html).find(a => /book|reserve/i.test(a.text));
+    if (!bookAnchor) probs.push({ theme: 'CTA', title: 'Add a booking button', source: 'Live page scan', evidence: 'No "Book" or "Reserve" button found on the page.', before: 'Guests who want to book have no clear button to start.', after: 'Add a visible "Book Now" button near the top that opens your booking page.', copy: '[Add a "Book Now" button linking to your booking page]', strategy: 'Give guests one obvious button to start booking.', severity: 3 });
+    else if (bookAnchor.href === '#' || bookAnchor.href === '') probs.push({ theme: 'Links', title: 'Make the booking button work', source: 'Live check', evidence: `The "${bookAnchor.text}" button links to "#" (it does nothing).`, before: 'Guests tap Book and nothing happens, so they leave.', after: 'Point the booking button to your real booking page or widget.', copy: '', strategy: 'Link the booking button to a working booking page.', severity: 3 });
+    const hasRooms = /room|suite|view all rooms/i.test(low);
+    const hasRates = /\$\d|npr|usd|from \$|from \d|per night|\/night|price/i.test(low);
+    if (hasRooms && !hasRates) probs.push({ theme: 'Trust', title: 'Show room rates', source: 'Live page scan', evidence: 'Room types are listed but no prices or "from" rates are visible.', before: 'Guests cannot compare or decide without a price, so they go to a booking site.', after: 'Show a "from" price or rate per night next to each room type.', copy: '[Add your real "from" rate per room type]', strategy: 'Display room rates so guests can decide.', severity: 2 });
+    const hasCalendar = /su\s*\|\s*mo\s*\|\s*tu|check-in date|check-out date|datepicker|calendar/i.test(readableText) || /<input[^>]*type=["']date["']/i.test(html);
+    if (!hasCalendar) probs.push({ theme: 'CTA', title: 'Add a booking calendar', source: 'Live page scan', evidence: 'No date picker or booking calendar found on the page.', before: 'Guests cannot check availability without a calendar, so they leave.', after: 'Add a check-in / check-out date picker or your booking widget.', copy: '[Add your booking widget embed here]', strategy: 'Let guests pick dates and see availability.', severity: 2 });
+    const yearHits = (readableText.match(/\b(20\d{2})\b/g) || []).map(Number).filter(y => y >= 2000 && y <= CURRENT_YEAR);
+    const oldReview = yearHits.find(y => y < CURRENT_YEAR - 2);
+    if (oldReview) probs.push({ theme: 'Trust', title: 'Refresh guest reviews', source: 'Live page scan', evidence: `A review is dated ${oldReview}, which is more than 2 years old.`, before: 'Old reviews make the property feel outdated to new guests.', after: 'Add recent guest reviews from the last year.', copy: '[Add a recent guest quote here]', strategy: 'Keep reviews fresh so guests trust the property.', severity: 1 });
+  } else if (siteType === 'clinic' || siteType === 'restaurant' || siteType === 'service') {
+    if (!/tel:|call us|phone|whatsapp/i.test(low)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', evidence: 'No tap-to-call number found.', before: "Mobile visitors can't call with one tap, so you lose leads.", after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', strategy: 'Give visitors one tap to call you.', severity: 3 });
+  } else if (siteType === 'blog' || siteType === 'portfolio') {
+    if (!hasContactForm) probs.push({ theme: 'Contact', title: 'Add a clear contact path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you.', severity: 2 });
   }
-
-  const t = readableText.toLowerCase();
-  const hasContact = /contact|work with me|get in touch|hire|say hi|email me|reach out|appointment|book/i.test(t);
-  const hasAbout = /about|author|written by|meet |my story|bio|our team|dr\.|doctor|dentist|clinic/i.test(t);
-
-  if (siteType === 'blog' || siteType === 'portfolio') {
-    if (!hasContact) probs.push({ theme: 'Contact', title: 'Add a clear contact / work-with-me path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you or collaborate have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you or start a conversation.', severity: 2 });
-    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about / author section', source: 'Live page scan', evidence: 'No about or author section found.', before: "Visitors can't tell who is behind the site, which weakens credibility.", after: 'Add a short about page or author bio that says who you are and why you write.', copy: '[Add a 2–3 line author bio here]', strategy: 'Show who is behind the site so readers can trust it.', severity: 2 });
-  } else if (siteType === 'business') {
-    if (!/tel:|call us|phone|whatsapp/i.test(t)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', evidence: 'No tap-to-call number found.', before: "Mobile visitors can't call with one tap, so you lose leads.", after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', strategy: 'Give visitors one tap to call you.', severity: 3 });
-    if (!/hours|open|closing|monday/i.test(t)) probs.push({ theme: 'Trust', title: 'Show opening hours', source: 'Live page scan', evidence: 'No opening hours found.', before: "Visitors can't tell if you're open, so they go elsewhere.", after: 'Display your hours clearly near the top.', copy: '[Add your real opening hours]', strategy: 'Show when you are open so visitors can plan to reach you.', severity: 2 });
-    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about section', source: 'Live page scan', evidence: 'No about section found.', before: "Visitors can't tell who runs the business, which weakens trust.", after: 'Add a short about section that says who you are and what you do.', copy: '[Add a 2–3 line about section here]', strategy: 'Show who runs the business so visitors trust it.', severity: 2 });
-  } else if (siteType === 'ecommerce') {
-    if (!/add to cart|buy now/i.test(t)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', evidence: 'No clear add-to-cart button found.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', strategy: 'Make the buy step obvious on product pages.', severity: 3 });
-    if (!/shipping|delivery|free ship/i.test(t)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', strategy: 'Show shipping cost early so buyers are not surprised at checkout.', severity: 2 });
-  } else if (siteType === 'saas') {
-    if (!/pricing|plans|\$\d/i.test(t)) probs.push({ theme: 'Pricing', title: 'Show clear pricing', source: 'Live page scan', evidence: 'No pricing found.', before: "Buyers leave when they can't see what it costs.", after: 'Add a simple pricing section.', copy: '[Add your real pricing plans]', strategy: 'Show clear pricing so buyers can decide without friction.', severity: 2 });
-  }
+  // 'other' intentionally gets only the universal checks above.
 
   const top = probs.sort((a, b) => b.severity - a.severity).slice(0, 3);
   const fixes = top.map(p => ({
@@ -288,7 +295,7 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     psUrl: p.psUrl || '', data_source: 'live-only', site_type: siteType,
   }));
 
-  return { fixes, siteType, footerStatus, debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, footerStatus, metaVerifiable } };
+  return { fixes, siteType, detection: detected, footerStatus: (footer.elementPresent || footer.textHasFooter) ? 'yes' : 'no', debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, siteType, userChoice: userChoice || null, detectedType: detected.type, detectedConfident: detected.confident } };
 }
 
 export async function GET(request: NextRequest) {
@@ -303,10 +310,12 @@ export async function POST(request: NextRequest) {
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   const body = await request.json().catch(() => ({}));
   const pastedText: string = (body.pastedText || '').trim();
+  const rawChoice = (body.businessType || '').trim();
+  const userChoice: SiteType | null = VALID_TYPES.includes(rawChoice as SiteType) ? (rawChoice as SiteType) : null;
 
   if (pastedText) {
     if (isBlockedLocal(pastedText)) return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], read_failed: true, blocked: true, message: "That pasted text looks like a bot-verification page, not your homepage. Paste the visible text of your real homepage instead.", generated_at: new Date().toISOString(), debug: { status: 'blocked', reader: 'paste', error: 'bot-challenge', footerStatus: 'could not check' } });
-    const { fixes, siteType, debug } = analyze({ html: '', markdown: pastedText, metadata: { title: '', description: '' }, ps: null, productUrl: '' });
+    const { fixes, siteType, debug } = analyze({ html: '', markdown: pastedText, metadata: { title: '', description: '' }, ps: null, productUrl: '', userChoice });
     const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, generated_at: new Date().toISOString(), live_data: true, mode: 'pasted', message: fixes.length === 0 ? 'No critical issues found in the text you pasted.' : undefined, debug: { status: 'ok', reader: 'paste', error: null, ...debug } };
     await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
     await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
@@ -336,7 +345,7 @@ export async function POST(request: NextRequest) {
   }
 
   const ps = await getLivePageSpeed(productUrl);
-  const { fixes, siteType, footerStatus, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl });
+  const { fixes, siteType, footerStatus, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl, userChoice });
   const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, industry_hint: industryHint, generated_at: new Date().toISOString(), live_data: true, message: fixes.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined, debug: { status: 'ok', reader: home.source, error: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, footerStatus, readerBreakdown: (home as any).readerBreakdown, ...debug } };
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId); await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   return NextResponse.json(plan);
