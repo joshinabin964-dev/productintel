@@ -4,7 +4,7 @@ import { scrapePageDetailed } from '../../../lib/enrich';
 
 export const maxDuration = 60;
 
-const ENGINE_VERSION = 'v24.1-entities';
+const ENGINE_VERSION = 'v25-no-firecrawl';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -15,8 +15,6 @@ const CURRENT_YEAR = 2026;
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
-
-// 🔥 Decode HTML entities so "&amp;" becomes "&" in titles, metas, and H1s.
 const decodeEntities = (s: string) => (s || '')
   .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
   .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
@@ -75,7 +73,6 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
 const ALT_NOISE = /^(image not found|logo|banner|icon|placeholder|untitled|the image|img)$/i;
 function brandFrom(title: string, h1: string, nav: string[]): string {
   const fromTitle = (title || '').split(/[|–—-]/)[0].replace(/\s+/g, ' ').trim();
-  // 🔥 Raised cap from 40 to 50 so real titles like "Universal Engineering & Science College" win.
   if (fromTitle && fromTitle.length >= 3 && fromTitle.length <= 50 && !ALT_NOISE.test(fromTitle)) return fromTitle;
   if (h1 && h1.length >= 3 && h1.length <= 50 && !ALT_NOISE.test(h1)) return h1;
   const navName = nav.find(n => n.length >= 3 && n.length <= 30 && !ALT_NOISE.test(n) && !/^(home|about|contact|services|pricing|blog)$/i.test(n));
@@ -157,8 +154,6 @@ type Prob = { theme: string; title: string; source: string; evidence: string; be
 
 function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string; userChoice: SiteType | null }) {
   const { html, markdown, metadata, ps, productUrl, userChoice } = opts;
-  
-  // 🔥 Wrapped in decodeEntities to fix "&amp;" leaking into UI.
   const title = decodeEntities(metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || ''));
   const metaDesc = decodeEntities(detectMetaDesc(html, metadata));
   const h1 = decodeEntities(detectH1(html, markdown));
@@ -325,6 +320,14 @@ export async function POST(request: NextRequest) {
   if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
   const keyUrl = normUrl(productUrl);
 
+  // 🔥 CACHE CHECK: Serve cached result if scanned within 6h.
+  try {
+    const { data: cached } = await supabaseAdmin.from('scan_cache').select('plan_json, created_at').eq('user_id', userId).eq('target_url', keyUrl).single();
+    if (cached && Date.now() - new Date(cached.created_at).getTime() < 6 * 3600 * 1000) {
+      return NextResponse.json({ ...cached.plan_json, cached: true });
+    }
+  } catch (e) { /* table might not exist yet */ }
+
   let rateLimited = false;
   try { const since = new Date(Date.now() - SCAN_WINDOW_MS).toISOString(); const { count } = await supabaseAdmin.from('scan_log').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('target_url', keyUrl).gte('created_at', since); if ((count || 0) >= SCAN_LIMIT) rateLimited = true; } catch (e: any) { console.warn('scan_log error:', e?.message); }
   if (rateLimited) return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], read_failed: true, rate_limited: true, message: "You've scanned this website 3 times in the last hour. Wait a bit, or paste your page text below to run checks now.", generated_at: new Date().toISOString(), debug: { status: 'failed', reader: 'none', error: 'rate-limited', footerStatus: 'could not check' } });
@@ -344,6 +347,13 @@ export async function POST(request: NextRequest) {
   const ps = await getLivePageSpeed(productUrl);
   const { fixes, siteType, footerStatus, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl, userChoice });
   const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, industry_hint: industryHint, generated_at: new Date().toISOString(), live_data: true, message: fixes.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined, debug: { status: 'ok', reader: home.source, error: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, footerStatus, readerBreakdown: (home as any).readerBreakdown, ...debug } };
+  
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId); await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+  
+  // 🔥 CACHE SAVE
+  try {
+    await supabaseAdmin.from('scan_cache').upsert({ user_id: userId, target_url: keyUrl, plan_json: plan, created_at: new Date().toISOString() }, { onConflict: 'user_id,target_url' });
+  } catch (e) { /* ignore if table missing */ }
+
   return NextResponse.json(plan);
 }
