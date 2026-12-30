@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-import { scrapePageDetailed, crawlKeyPages } from '../../../lib/enrich';
+import { scrapePageDetailed } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v18.1-double-quote';
+const ENGINE_VERSION = 'v19-blocked-safe';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
+const SCAN_LIMIT = 3;
+const SCAN_WINDOW_MS = 60 * 60 * 1000;
 
 const STRATEGY: Record<string, string> = {
   'SEO': 'Make the page title, meta description and main heading tell visitors and search engines what the site offers.',
@@ -18,12 +20,15 @@ const STRATEGY: Record<string, string> = {
 };
 
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 
 function detectCtas(html: string, markdown: string): string[] {
   const found = new Set<string>();
   (html.match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50 && CTA_RE.test(t)) found.add(t); });
   (html.match(/<button[^>]*>([\s\S]*?)<\/button>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50) found.add(t); });
   (markdown.match(/\[([^\]\n]{2,60})\]\([^)]+\)/g) || []).forEach(m => { const t = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim(); if (t && CTA_RE.test(t)) found.add(t); });
+  // Plain-text lines (paste mode): short lines that read like a button.
+  markdown.split(/\n+/).forEach(line => { const t = line.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 40 && CTA_RE.test(t)) found.add(t); });
   return [...found].slice(0, 6);
 }
 
@@ -49,11 +54,8 @@ function navLinks(html: string): string[] {
 
 function footerInfo(html: string, pageText: string): { present: boolean; links: string[] } {
   const block = html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/i);
-  if (block) {
-    const links = [...new Set((block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(Boolean))];
-    return { present: true, links };
-  }
-  const endText = pageText.slice(-1500).toLowerCase();
+  if (block) return { present: true, links: [...new Set((block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(Boolean))] };
+  const endText = (pageText || '').slice(-1500).toLowerCase();
   const hasContact = /contact|privacy|terms|phone|email|address|hours|whatsapp/i.test(endText);
   if (hasContact) return { present: true, links: ['contact info found at page end'] };
   return { present: false, links: [] };
@@ -61,7 +63,7 @@ function footerInfo(html: string, pageText: string): { present: boolean; links: 
 
 type SiteType = 'blog' | 'ecommerce' | 'saas' | 'portfolio' | 'business';
 function detectSiteType(text: string): SiteType {
-  const t = ' ' + text.toLowerCase() + ' ';
+  const t = ' ' + (text || '').toLowerCase() + ' ';
   const has = (...k: string[]) => k.some(x => t.includes(x));
   if (has('add to cart', 'checkout', 'shopping cart', 'free shipping', 'in stock', 'product', 'buy now', 'shop')) return 'ecommerce';
   if (has('free trial', 'per month', 'per user', 'pricing plans', 'dashboard', 'sign up free', 'log in')) return 'saas';
@@ -100,61 +102,27 @@ function cap(s: string, max: number): string {
   const cut = t.slice(0, max); const last = Math.max(cut.lastIndexOf('.'), cut.lastIndexOf('!'), cut.lastIndexOf('?'));
   return last > 40 ? cut.slice(0, last + 1) : cut.replace(/\s+\S*$/, '') + '…';
 }
-
 function isInstructionOnly(s: string): boolean {
   if (!s) return true;
   return /^\[?add\b/i.test(s) || /^\[?include\b/i.test(s) || /^\[?create\b/i.test(s) || s.startsWith('[Add') || s.startsWith('[Include');
 }
 
-export async function GET(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  const { data } = await supabaseAdmin.from('growth_plans').select('plan_data').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
-  return NextResponse.json(data?.plan_data || null);
-}
+type Prob = { theme: string; title: string; source: string; verified: boolean; evidence: string; before: string; after: string; copy: string; severity: number };
 
-export async function POST(request: NextRequest) {
-  const userId = request.headers.get('x-user-id');
-  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-
-  const body = await request.json().catch(() => ({}));
-  let productUrl = body.url || '';
-  let industryHint = 'generic';
-  if (!productUrl) {
-    const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
-    productUrl = onboarding?.product_url || ''; industryHint = onboarding?.industry || 'generic';
-  }
-  if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
-
-  const home = await scrapePageDetailed(productUrl).catch(() => ({ html: '', markdown: '', metadata: { title: '', description: '' }, ok: false, textLen: 0, totalChars: 0, truncated: false, last300: '', source: 'none', httpStatus: null, error: 'scrape threw', readerBreakdown: { firecrawl: { html: false, markdown: false, status: null }, scrapingbee: { html: false, status: null }, jina: { markdown: false, status: null }, raw: { html: false, status: null } } }));
-
-  const title = home.metadata.title || clean((home.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((home.markdown.match(/^Title:\s*(.+)$/m) || [])[1] || '');
-  const metaDesc = detectMetaDesc(home.html, home.metadata);
-  const h1 = detectH1(home.html, home.markdown);
-  const ctas = detectCtas(home.html, home.markdown);
-  const nav = navLinks(home.html);
-  const readableText = home.markdown || clean(home.html);
-  const footer = footerInfo(home.html, readableText);
-
-  const readable = home.ok && home.textLen >= 800 && (title || h1);
-
-  if (!readable) {
-    const plan = {
-      engine_version: ENGINE_VERSION, fixes: [], read_failed: true,
-      message: "We could not read this website fully, so we can't check it yet. Please try again or check the address.",
-      generated_at: new Date().toISOString(),
-      debug: { crawlSucceeded: false, crawlError: home.error || (home.textLen < 800 ? 'thin content' : 'no title and no heading found'), httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', readerBreakdown: home.readerBreakdown },
-    };
-    await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
-    await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
-    return NextResponse.json(plan);
-  }
-
+// Shared analysis: works for both a live crawl and pasted text.
+function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string }) {
+  const { html, markdown, metadata, ps, productUrl } = opts;
+  const title = metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || '');
+  const metaDesc = detectMetaDesc(html, metadata);
+  const h1 = detectH1(html, markdown);
+  const ctas = detectCtas(html, markdown);
+  const nav = navLinks(html);
+  const readableText = markdown || clean(html);
+  const footer = footerInfo(html, readableText);
   const siteType = detectSiteType(readableText);
   const brand = brandFrom(title, h1);
-  const ps = await getLivePageSpeed(productUrl);
+  const metaVerifiable = !!html; // raw HTML present -> we can truly check meta
 
-  type Prob = { theme: string; title: string; source: string; verified: boolean; evidence: string; before: string; after: string; copy: string; severity: number };
   const probs: Prob[] = [];
 
   if (titleIsVague(title)) probs.push({ theme: 'SEO', title: 'Make your page title describe the site', source: 'Live SEO check', verified: true,
@@ -162,7 +130,7 @@ export async function POST(request: NextRequest) {
     before: 'Visitors and Google see a title that does not say what the site is, so fewer people click through.',
     after: 'Rewrite the page title so it names the site and what it offers.',
     copy: cap(`${brand} — [add what you offer, e.g. family dentistry in City]`, 100), severity: 3 });
-  if (!metaDesc) probs.push({ theme: 'SEO', title: 'Add a meta description', source: 'Live SEO check', verified: true,
+  if (!metaDesc && metaVerifiable) probs.push({ theme: 'SEO', title: 'Add a meta description', source: 'Live SEO check', verified: true,
     evidence: 'No meta description found in the page metadata or HTML head.',
     before: 'Search results show a random snippet instead of a clear one-line pitch, which lowers clicks.',
     after: 'Add a 1–2 sentence meta description that says what the site offers.',
@@ -222,7 +190,6 @@ export async function POST(request: NextRequest) {
   }
 
   const top = probs.sort((a, b) => b.severity - a.severity).slice(0, 3);
-
   const fixes = top.map(p => ({
     theme: p.theme, title: p.title, sources: [p.source], verified: p.verified, confidence: 1,
     evidence: [p.evidence],
@@ -231,13 +198,99 @@ export async function POST(request: NextRequest) {
     data_source: 'live-only', site_type: siteType,
   }));
 
-  const plan = {
-    engine_version: ENGINE_VERSION, fixes, site_type: siteType, industry_hint: industryHint,
-    generated_at: new Date().toISOString(), live_data: true,
-    message: top.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined,
-    debug: { crawlSucceeded: true, crawlError: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', readerBreakdown: home.readerBreakdown, source: home.source },
-  };
+  return { fixes, siteType, debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', ctas, footer, nav, metaVerifiable } };
+}
+
+export async function GET(request: NextRequest) {
+  const userId = request.headers.get('x-user-id');
+  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const { data } = await supabaseAdmin.from('growth_plans').select('plan_data').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
+  return NextResponse.json(data?.plan_data || null);
+}
+
+export async function POST(request: NextRequest) {
+  const userId = request.headers.get('x-user-id');
+  if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+  const body = await request.json().catch(() => ({}));
+  const pastedText: string = (body.pastedText || '').trim();
+
+  // 🔥 Rule 3: paste-text path — run checks on user-provided text, no network, no rate limit.
+  if (pastedText) {
+    if (isBlockedLocal(pastedText)) {
+      return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], read_failed: true, blocked: true,
+        message: "That pasted text looks like a bot-verification page, not your homepage. Paste the visible text of your real homepage instead.",
+        generated_at: new Date().toISOString(), debug: { status: 'blocked', reader: 'paste', error: 'bot-challenge' } });
+    }
+    const { fixes, siteType, debug } = analyze({ html: '', markdown: pastedText, metadata: { title: '', description: '' }, ps: null, productUrl: '' });
+    const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, generated_at: new Date().toISOString(), live_data: true, mode: 'pasted',
+      message: fixes.length === 0 ? 'No critical issues found in the text you pasted.' : undefined,
+      debug: { status: 'ok', reader: 'paste', error: null, ...debug } };
+    await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
+    await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+    return NextResponse.json(plan);
+  }
+
+  let productUrl = body.url || '';
+  let industryHint = 'generic';
+  if (!productUrl) {
+    const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url, industry').eq('user_id', userId).single();
+    productUrl = onboarding?.product_url || ''; industryHint = onboarding?.industry || 'generic';
+  }
+  if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
+  const keyUrl = normUrl(productUrl);
+
+  // 🔥 Rule 4: rate limit — 3 crawl scans per website per hour.
+  let rateLimited = false;
+  try {
+    const since = new Date(Date.now() - SCAN_WINDOW_MS).toISOString();
+    const { count } = await supabaseAdmin.from('scan_log').select('id', { count: 'exact', head: true }).eq('user_id', userId).eq('target_url', keyUrl).gte('created_at', since);
+    if ((count || 0) >= SCAN_LIMIT) rateLimited = true;
+  } catch (e: any) {
+    console.warn('scan_log missing or error:', e?.message);
+  }
+  if (rateLimited) {
+    return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], read_failed: true, rate_limited: true,
+      message: "You've scanned this website 3 times in the last hour. Wait a bit, or paste your page text below to run checks now.",
+      generated_at: new Date().toISOString(), debug: { status: 'failed', reader: 'none', error: 'rate-limited' } });
+  }
+  // Log the attempt (so retries can't bypass the limit).
+  try { await supabaseAdmin.from('scan_log').insert({ user_id: userId, target_url: keyUrl, created_at: new Date().toISOString() }); } catch (e: any) { console.warn('scan_log insert failed:', e?.message); }
+
+  const home = await scrapePageDetailed(productUrl).catch(() => ({ html: '', markdown: '', metadata: { title: '', description: '' }, ok: false, status: 'failed', textLen: 0, totalChars: 0, truncated: false, last300: '', source: 'none', httpStatus: null, error: 'scrape threw', readerBreakdown: {} }));
+
+  // 🔥 Rule 2: blocked -> clear message, zero fixes, no leaked title/H1.
+  if (home.status === 'blocked') {
+    const plan = { engine_version: ENGINE_VERSION, fixes: [], read_failed: true, blocked: true,
+      message: "This website asked our tool to verify it's human, so we can't read it right now. Try again in a few minutes, or paste your page text below.",
+      generated_at: new Date().toISOString(),
+      debug: { status: 'blocked', reader: home.source, error: 'bot-challenge', httpStatus: home.httpStatus, readerBreakdown: home.readerBreakdown } };
+    await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
+    await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+    return NextResponse.json(plan);
+  }
+
+  if (!home.ok) {
+    const plan = { engine_version: ENGINE_VERSION, fixes: [], read_failed: true,
+      message: "We could not read this website fully, so we can't check it yet. Please try again or check the address.",
+      generated_at: new Date().toISOString(),
+      debug: { status: 'failed', reader: home.source, error: home.error || (home.textLen < 800 ? 'thin content' : 'no title and no heading found'), httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, readerBreakdown: home.readerBreakdown } };
+    await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
+    await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
+    return NextResponse.json(plan);
+  }
+
+  const ps = await getLivePageSpeed(productUrl);
+  const { fixes, siteType, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl });
+
+  const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, industry_hint: industryHint, generated_at: new Date().toISOString(), live_data: true,
+    message: fixes.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined,
+    debug: { status: 'ok', reader: home.source, error: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, readerBreakdown: home.readerBreakdown, ...debug } };
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
   await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   return NextResponse.json(plan);
 }
+
+// local mirror of the bot check for pasted text
+const BOT_CHALLENGE = /checking your browser|just a moment|verify you are human|attention required|access denied|enable javascript and cookies|captcha|cf-chl|_cf_chl|are you a robot/i;
+function isBlockedLocal(s: string): boolean { return BOT_CHALLENGE.test((s || '').slice(0, 600)); }
