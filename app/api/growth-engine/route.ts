@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v18-full-read';
+const ENGINE_VERSION = 'v18.1-double-quote';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 
@@ -33,7 +33,6 @@ function detectH1(html: string, markdown: string): string {
   return '';
 }
 
-// 🔥 Parse meta description from raw HTML (not just markdown)
 function detectMetaDesc(html: string, metadata: { description: string }): string {
   if (metadata.description && metadata.description.length > 10) return metadata.description;
   const d = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
@@ -48,14 +47,12 @@ function navLinks(html: string): string[] {
   return [...new Set((block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(t => t && t.length <= 30))].slice(0, 8);
 }
 
-// 🔥 Footer check: <footer> element OR end-of-page contact details
 function footerInfo(html: string, pageText: string): { present: boolean; links: string[] } {
   const block = html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/i);
   if (block) {
     const links = [...new Set((block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(Boolean))];
     return { present: true, links };
   }
-  // Check end of page for contact details
   const endText = pageText.slice(-1500).toLowerCase();
   const hasContact = /contact|privacy|terms|phone|email|address|hours|whatsapp/i.test(endText);
   if (hasContact) return { present: true, links: ['contact info found at page end'] };
@@ -104,7 +101,6 @@ function cap(s: string, max: number): string {
   return last > 40 ? cut.slice(0, last + 1) : cut.replace(/\s+\S*$/, '') + '…';
 }
 
-// 🔥 Check if copy_ready is just an instruction (no real text to paste)
 function isInstructionOnly(s: string): boolean {
   if (!s) return true;
   return /^\[?add\b/i.test(s) || /^\[?include\b/i.test(s) || /^\[?create\b/i.test(s) || s.startsWith('[Add') || s.startsWith('[Include');
@@ -145,7 +141,7 @@ export async function POST(request: NextRequest) {
   if (!readable) {
     const plan = {
       engine_version: ENGINE_VERSION, fixes: [], read_failed: true,
-      message: 'We could not read this website fully, so we can\'t check it yet. Please try again or check the address.',
+      message: "We could not read this website fully, so we can't check it yet. Please try again or check the address.",
       generated_at: new Date().toISOString(),
       debug: { crawlSucceeded: false, crawlError: home.error || (home.textLen < 800 ? 'thin content' : 'no title and no heading found'), httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', readerBreakdown: home.readerBreakdown },
     };
@@ -173,7 +169,7 @@ export async function POST(request: NextRequest) {
     copy: cap(`${h1 || brand} — [add your main services and location]`, 100), severity: 2 });
   if (!h1) probs.push({ theme: 'SEO', title: 'Add a clear main heading (H1)', source: 'Live page scan', verified: true,
     evidence: 'No main H1 heading found in the rendered page or markdown.',
-    before: 'Without a clear H1, readers and search engines miss the page's main topic.',
+    before: "Without a clear H1, readers and search engines miss the page's main topic.",
     after: 'Add one short H1 at the top that states what the page is about.',
     copy: '[Add a one-line heading describing this page]', severity: 2 });
 
@@ -198,7 +194,7 @@ export async function POST(request: NextRequest) {
   const footerHasContact = /contact|about|privacy|terms|work with|email|appointment|location|directions|book/i.test(footer.links.join(' '));
   if (footer.present && !footerHasContact) probs.push({ theme: 'Footer', title: 'Add contact and legal links to the footer', source: 'Live page scan', verified: true,
     evidence: 'Footer present but missing contact or privacy/legal links.',
-    before: 'Visitors can\'t find contact details or legal pages, which lowers trust.',
+    before: "Visitors can't find contact details or legal pages, which lowers trust.",
     after: 'Add contact and privacy links to the footer at the bottom of every page.',
     copy: cap(`${nav.length ? nav.slice(0, 4).join(' · ') : 'Home · About'} · [Privacy Policy] · [Terms of Service]`, 100), severity: 2 });
   else if (!footer.present) probs.push({ theme: 'Footer', title: 'Add a footer with navigation', source: 'Live page scan', verified: true,
@@ -213,16 +209,16 @@ export async function POST(request: NextRequest) {
 
   if (siteType === 'blog' || siteType === 'portfolio') {
     if (!hasContact) probs.push({ theme: 'Contact', title: 'Add a clear contact / work-with-me path', source: 'Live page scan', verified: true, evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you or collaborate have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', severity: 2 });
-    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about / author section', source: 'Live page scan', verified: true, evidence: 'No about or author section found.', before: 'Visitors can\'t tell who is behind the site, which weakens credibility.', after: 'Add a short about page or author bio that says who you are and why you write.', copy: '[Add a 2–3 line author bio here]', severity: 2 });
+    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about / author section', source: 'Live page scan', verified: true, evidence: 'No about or author section found.', before: "Visitors can't tell who is behind the site, which weakens credibility.", after: 'Add a short about page or author bio that says who you are and why you write.', copy: '[Add a 2–3 line author bio here]', severity: 2 });
   } else if (siteType === 'business') {
-    if (!/tel:|call us|phone|whatsapp/i.test(t)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', verified: true, evidence: 'No tap-to-call number found.', before: 'Mobile visitors can\'t call with one tap, so you lose leads.', after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', severity: 3 });
-    if (!/hours|open|closing|monday/i.test(t)) probs.push({ theme: 'Trust', title: 'Show opening hours', source: 'Live page scan', verified: true, evidence: 'No opening hours found.', before: 'Visitors can\'t tell if you\'re open, so they go elsewhere.', after: 'Display your hours clearly near the top.', copy: '[Add your real opening hours]', severity: 2 });
-    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about section', source: 'Live page scan', verified: true, evidence: 'No about section found.', before: 'Visitors can\'t tell who runs the business, which weakens trust.', after: 'Add a short about section that says who you are and what you do.', copy: '[Add a 2–3 line about section here]', severity: 2 });
+    if (!/tel:|call us|phone|whatsapp/i.test(t)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', verified: true, evidence: 'No tap-to-call number found.', before: "Mobile visitors can't call with one tap, so you lose leads.", after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', severity: 3 });
+    if (!/hours|open|closing|monday/i.test(t)) probs.push({ theme: 'Trust', title: 'Show opening hours', source: 'Live page scan', verified: true, evidence: 'No opening hours found.', before: "Visitors can't tell if you're open, so they go elsewhere.", after: 'Display your hours clearly near the top.', copy: '[Add your real opening hours]', severity: 2 });
+    if (!hasAbout) probs.push({ theme: 'About', title: 'Add an about section', source: 'Live page scan', verified: true, evidence: 'No about section found.', before: "Visitors can't tell who runs the business, which weakens trust.", after: 'Add a short about section that says who you are and what you do.', copy: '[Add a 2–3 line about section here]', severity: 2 });
   } else if (siteType === 'ecommerce') {
-    if (!/add to cart|buy now/i.test(t)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', verified: true, evidence: 'No clear add-to-cart button found.', before: 'Shoppers can\'t see how to buy, so they leave.', after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', severity: 3 });
+    if (!/add to cart|buy now/i.test(t)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', verified: true, evidence: 'No clear add-to-cart button found.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', severity: 3 });
     if (!/shipping|delivery|free ship/i.test(t)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', verified: true, evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', severity: 2 });
   } else if (siteType === 'saas') {
-    if (!/pricing|plans|\$\d/i.test(t)) probs.push({ theme: 'Pricing', title: 'Show clear pricing', source: 'Live page scan', verified: true, evidence: 'No pricing found.', before: 'Buyers leave when they can\'t see what it costs.', after: 'Add a simple pricing section.', copy: '[Add your real pricing plans]', severity: 2 });
+    if (!/pricing|plans|\$\d/i.test(t)) probs.push({ theme: 'Pricing', title: 'Show clear pricing', source: 'Live page scan', verified: true, evidence: 'No pricing found.', before: "Buyers leave when they can't see what it costs.", after: 'Add a simple pricing section.', copy: '[Add your real pricing plans]', severity: 2 });
   }
 
   const top = probs.sort((a, b) => b.severity - a.severity).slice(0, 3);
