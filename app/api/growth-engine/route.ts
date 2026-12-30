@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed } from '../../../lib/enrich';
 
-export const maxDuration = 60; // scrape(render_js) + PageSpeed can be slow; avoid function timeout
+export const maxDuration = 60;
 
-const ENGINE_VERSION = 'v24-complete';
+const ENGINE_VERSION = 'v24.1-entities';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -16,6 +16,13 @@ const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, 
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
 
+// 🔥 Decode HTML entities so "&amp;" becomes "&" in titles, metas, and H1s.
+const decodeEntities = (s: string) => (s || '')
+  .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+  .replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&nbsp;/g, ' ')
+  .replace(/&rsquo;/g, "'").replace(/&lsquo;/g, "'").replace(/&ldquo;/g, '"').replace(/&rdquo;/g, '"')
+  .replace(/\s+/g, ' ').trim();
+
 function anchors(html: string): { text: string; href: string }[] {
   const out: { text: string; href: string }[] = [];
   (html.match(/<a\s[^>]*>[\s\S]*?<\/a>/gi) || []).forEach(tag => {
@@ -25,6 +32,7 @@ function anchors(html: string): { text: string; href: string }[] {
   });
   return out;
 }
+
 function detectCtas(html: string, markdown: string): string[] {
   const found = new Set<string>();
   anchors(html).forEach(a => { if (a.text && a.text.length <= 50 && CTA_RE.test(a.text)) found.add(a.text); });
@@ -33,11 +41,13 @@ function detectCtas(html: string, markdown: string): string[] {
   markdown.split(/\n+/).forEach(line => { const t = line.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 40 && CTA_RE.test(t)) found.add(t); });
   return [...found].slice(0, 6);
 }
+
 function detectH1(html: string, markdown: string): string {
   const h = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i); if (h) { const t = clean(h[1]); if (t) return t; }
   const md = markdown.match(/^#{1,3}\s+(.+)$/m); if (md) return md[1].trim();
   return '';
 }
+
 function detectMetaDesc(html: string, metadata: { description: string }): string {
   if (metadata.description && metadata.description.length > 10) return metadata.description;
   const d = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
@@ -45,6 +55,7 @@ function detectMetaDesc(html: string, metadata: { description: string }): string
             html.match(/<meta[^>]+property=["']og:description["'][^>]+content=["']([^"']+)["']/i);
   return d ? d[1].trim().slice(0, 240) : '';
 }
+
 function navLinks(html: string, markdown: string): string[] {
   const block = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/i) || html.match(/<header[^>]*>([\s\S]*?)<\/header>/i);
   let links: string[] = [];
@@ -52,6 +63,7 @@ function navLinks(html: string, markdown: string): string[] {
   if (links.length === 0) markdown.split(/\n+/).forEach(l => { const t = l.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 30 && /^[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}$/.test(t)) links.push(t); });
   return [...new Set(links)].slice(0, 10);
 }
+
 function footerInfo(html: string, pageText: string): { elementPresent: boolean; textHasFooter: boolean; links: string[] } {
   const block = html.match(/<footer[^>]*>([\s\S]*?)<\/footer>/i);
   const links = block ? [...new Set((block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(Boolean))] : [];
@@ -63,11 +75,13 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
 const ALT_NOISE = /^(image not found|logo|banner|icon|placeholder|untitled|the image|img)$/i;
 function brandFrom(title: string, h1: string, nav: string[]): string {
   const fromTitle = (title || '').split(/[|–—-]/)[0].replace(/\s+/g, ' ').trim();
-  if (fromTitle && fromTitle.length >= 3 && fromTitle.length <= 40 && !ALT_NOISE.test(fromTitle)) return fromTitle;
-  if (h1 && h1.length >= 3 && h1.length <= 40 && !ALT_NOISE.test(h1)) return h1;
+  // 🔥 Raised cap from 40 to 50 so real titles like "Universal Engineering & Science College" win.
+  if (fromTitle && fromTitle.length >= 3 && fromTitle.length <= 50 && !ALT_NOISE.test(fromTitle)) return fromTitle;
+  if (h1 && h1.length >= 3 && h1.length <= 50 && !ALT_NOISE.test(h1)) return h1;
   const navName = nav.find(n => n.length >= 3 && n.length <= 30 && !ALT_NOISE.test(n) && !/^(home|about|contact|services|pricing|blog)$/i.test(n));
   return navName || '';
 }
+
 function topicFrom(nav: string[], text: string): string {
   const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes|hotel|resort|university|college|school|institute) (blog|site|guide|magazine|in|hotel|resort)/i.test(n));
   if (navTopic) return navTopic;
@@ -87,6 +101,7 @@ const SIGNALS: Record<Exclude<SiteType, 'other'>, string[]> = {
   service: ['our services', 'what we do', 'we offer', 'solutions', 'expertise', 'team', 'process'],
   portfolio: ['case stud', 'my work', 'portfolio', 'hire me', 'projects', 'clients', 'designer', 'developer'],
 };
+
 function detectType(text: string): { type: SiteType; confident: boolean } {
   const t = ' ' + (text || '').toLowerCase() + ' ';
   const score: Record<string, number> = {};
@@ -142,9 +157,12 @@ type Prob = { theme: string; title: string; source: string; evidence: string; be
 
 function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string; userChoice: SiteType | null }) {
   const { html, markdown, metadata, ps, productUrl, userChoice } = opts;
-  const title = metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || '');
-  const metaDesc = detectMetaDesc(html, metadata);
-  const h1 = detectH1(html, markdown);
+  
+  // 🔥 Wrapped in decodeEntities to fix "&amp;" leaking into UI.
+  const title = decodeEntities(metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || ''));
+  const metaDesc = decodeEntities(detectMetaDesc(html, metadata));
+  const h1 = decodeEntities(detectH1(html, markdown));
+
   const ctas = detectCtas(html, markdown);
   const readableText = markdown || clean(html);
   const nav = navLinks(html, markdown);
