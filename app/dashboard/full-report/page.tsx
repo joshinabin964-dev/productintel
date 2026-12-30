@@ -20,7 +20,7 @@ export default function FullReportGuide() {
   }, []);
 
   const handleRunFullAudit = async () => {
-    if (!url.trim()) { setError('Connect a website first (Next 3 Fixes page).'); return; }
+    if (!url.trim()) { setError('Connect a website first.'); return; }
     setRunningAudit(true); setError(null);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) { setRunningAudit(false); return; }
@@ -33,23 +33,10 @@ export default function FullReportGuide() {
       window.open('/dashboard/brief/print', '_blank');
     } else {
       const d = await res.json();
-      setError(d.error || 'Audit failed. Check the URL and try again.');
+      setError(d.error || 'Audit failed.');
     }
     setRunningAudit(false);
   };
-
-  const steps = [
-    {
-      n: 1, title: 'Run Competitor Spy', done: false,
-      desc: 'Pull competitor positioning, pricing and weaknesses so the report shows where this site stands in its market.',
-      cta: 'Open Competitor Spy', href: '/dashboard/competitor-spy' // adjust if your folder differs
-    },
-    {
-      n: 2, title: 'Run Review Analyzer', done: false,
-      desc: 'Collect real user complaints and praise from the web so the report is grounded in evidence, not guesses.',
-      cta: 'Open Review Analyzer', href: '/dashboard/review-analyzer' // adjust if your folder differs
-    },
-  ];
 
   return (
     <div className="p-6 md:p-8 max-w-3xl mx-auto">
@@ -62,21 +49,30 @@ export default function FullReportGuide() {
       </div>
 
       <div className="space-y-4">
-        {steps.map((s) => (
-          <div key={s.n} className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex items-start gap-4">
-            <div className="w-8 h-8 shrink-0 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">{s.n}</div>
-            <div className="flex-1">
-              <h3 className="font-bold text-slate-900">{s.title}</h3>
-              <p className="text-sm text-slate-600 mt-1">{s.desc}</p>
-              <Link href={s.href} className="inline-flex items-center gap-1 mt-3 text-sm font-bold text-indigo-600 hover:text-indigo-700">
-                {s.cta}
-                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
-              </Link>
-            </div>
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex items-start gap-4">
+          <div className="w-8 h-8 shrink-0 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">1</div>
+          <div className="flex-1">
+            <h3 className="font-bold text-slate-900">Run Competitor Spy</h3>
+            <p className="text-sm text-slate-600 mt-1">Pull competitor positioning, pricing and weaknesses so the report shows where this site stands in its market.</p>
+            <Link href="/dashboard/market" className="inline-flex items-center gap-1 mt-3 text-sm font-bold text-indigo-600 hover:text-indigo-700">
+              Open Competitor Spy
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
+            </Link>
           </div>
-        ))}
+        </div>
 
-        {/* Step 3: the actual audit */}
+        <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-sm flex items-start gap-4">
+          <div className="w-8 h-8 shrink-0 rounded-full bg-slate-100 text-slate-600 font-bold flex items-center justify-center">2</div>
+          <div className="flex-1">
+            <h3 className="font-bold text-slate-900">Run Review Analyzer</h3>
+            <p className="text-sm text-slate-600 mt-1">Collect real user complaints and praise from the web so the report is grounded in evidence, not guesses.</p>
+            <Link href="/dashboard/feedback" className="inline-flex items-center gap-1 mt-3 text-sm font-bold text-indigo-600 hover:text-indigo-700">
+              Open Review Analyzer
+              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" /></svg>
+            </Link>
+          </div>
+        </div>
+
         <div className="bg-slate-900 border border-slate-700 rounded-xl p-5 shadow-sm flex items-start gap-4 text-white">
           <div className={`w-8 h-8 shrink-0 rounded-full font-bold flex items-center justify-center ${auditDone ? 'bg-emerald-500 text-slate-900' : 'bg-indigo-600 text-white'}`}>
             {auditDone ? '✓' : '3'}
