@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v23-user-type';
+export const maxDuration = 60; // scrape(render_js) + PageSpeed can be slow; avoid function timeout
+
+const ENGINE_VERSION = 'v24-complete';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -14,7 +16,6 @@ const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, 
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
 
-// ---------- HTML/MD detectors ----------
 function anchors(html: string): { text: string; href: string }[] {
   const out: { text: string; href: string }[] = [];
   (html.match(/<a\s[^>]*>[\s\S]*?<\/a>/gi) || []).forEach(tag => {
@@ -59,7 +60,6 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
   return { elementPresent: !!block, textHasFooter, links };
 }
 
-// 🔥 Rule 2: brand from title/H1, never alt text.
 const ALT_NOISE = /^(image not found|logo|banner|icon|placeholder|untitled|the image|img)$/i;
 function brandFrom(title: string, h1: string, nav: string[]): string {
   const fromTitle = (title || '').split(/[|–—-]/)[0].replace(/\s+/g, ' ').trim();
@@ -69,18 +69,17 @@ function brandFrom(title: string, h1: string, nav: string[]): string {
   return navName || '';
 }
 function topicFrom(nav: string[], text: string): string {
-  const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes|hotel|resort) (blog|site|guide|magazine|in|hotel|resort)/i.test(n));
+  const navTopic = nav.find(n => /(travel|food|tech|fitness|adventure|lifestyle|budget|trek|guide|stories|recipes|hotel|resort|university|college|school|institute) (blog|site|guide|magazine|in|hotel|resort)/i.test(n));
   if (navTopic) return navTopic;
-  const m = text.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(Travel|Food|Tech|Fitness|Adventure|Lifestyle|Hotel|Resort|Nepal)/i);
+  const m = text.match(/([A-Z][a-z]+(?:\s+[A-Z][a-z]+)?)\s+(Travel|Food|Tech|Fitness|Adventure|Lifestyle|Hotel|Resort|University|College|School|Institute)/i);
   if (m) return `${m[1]} ${m[2]}`;
   return '';
 }
 
-// 🔥 Rule 1: type detection with confidence; low confidence -> 'other'.
 type SiteType = 'hotel' | 'clinic' | 'restaurant' | 'shop' | 'blog' | 'service' | 'portfolio' | 'other';
 const VALID_TYPES: SiteType[] = ['hotel', 'clinic', 'restaurant', 'shop', 'blog', 'service', 'portfolio', 'other'];
 const SIGNALS: Record<Exclude<SiteType, 'other'>, string[]> = {
-  hotel: ['book now', 'book a room', 'check-in', 'check out', 'room', 'rooms', 'suite', 'reservation', 'reservations', 'spa', 'pool', 'amenities', 'guest', 'hotel', 'resort', 'view all rooms', 'from us', 'night'],
+  hotel: ['book now', 'book a room', 'check-in', 'check out', 'room', 'rooms', 'suite', 'reservation', 'reservations', 'spa', 'pool', 'amenities', 'guest', 'hotel', 'resort', 'view all rooms', 'per night'],
   clinic: ['dentist', 'dental', 'doctor', 'appointment', 'clinic', 'patient', 'treatment', 'health', 'surgery', 'consultation'],
   restaurant: ['menu', 'table', 'reservation', 'book a table', 'dining', 'cuisine', 'dish', 'chef', 'cafe', 'coffee shop', 'bar', 'restaurant'],
   shop: ['add to cart', 'add to basket', 'shopping cart', 'checkout', 'buy now', 'in stock', 'out of stock', 'place order'],
@@ -91,18 +90,12 @@ const SIGNALS: Record<Exclude<SiteType, 'other'>, string[]> = {
 function detectType(text: string): { type: SiteType; confident: boolean } {
   const t = ' ' + (text || '').toLowerCase() + ' ';
   const score: Record<string, number> = {};
-  (Object.keys(SIGNALS) as Exclude<SiteType, 'other'>[]).forEach(k => {
-    score[k] = SIGNALS[k].filter(x => t.includes(x)).length;
-  });
-  // shop needs ACTION intent; a stray "shopping" in a review must not count
-  if (score.shop && !SIGNALS.shop.some(x => t.includes(x))) score.shop = 0;
-  // hospitality veto: if hotel/restaurant/clinic signals dominate, kill shop
+  (Object.keys(SIGNALS) as Exclude<SiteType, 'other'>[]).forEach(k => { score[k] = SIGNALS[k].filter(x => t.includes(x)).length; });
   const hosp = (score.hotel || 0) + (score.restaurant || 0) + (score.clinic || 0);
   if (hosp >= 3 && (score.shop || 0) <= 1) score.shop = 0;
   const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
   const top = ranked[0];
   if (!top || top[1] < 2) return { type: 'other', confident: false };
-  // need a clear margin over runner-up to be confident
   const runner = ranked[1] ? ranked[1][1] : 0;
   return { type: top[0] as SiteType, confident: top[1] >= runner + 1 || top[1] >= 4 };
 }
@@ -137,6 +130,13 @@ function isInstructionOnly(s: string): boolean {
   if (!s) return true;
   return /^\[?add\b/i.test(s) || /^\[?include\b/i.test(s) || /^\[?create\b/i.test(s) || s.startsWith('[Add') || s.startsWith('[Include');
 }
+function titleIsVague(title: string): boolean {
+  const t = (title || '').trim();
+  if (!t) return true;
+  if (t.length < 15) return true;
+  if (/(^|\W)(namaste|hello|hi|welcome|home|untitled|index of)(\W|$)/i.test(t)) return true;
+  return false;
+}
 
 type Prob = { theme: string; title: string; source: string; evidence: string; before: string; after: string; copy: string; strategy: string; psUrl?: string; severity: number };
 
@@ -162,12 +162,9 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
 
   const probs: Prob[] = [];
 
-  // ---- Universal deterministic checks (Rule 4) ----
   if (productUrl && productUrl.startsWith('http://')) probs.push({ theme: 'Security', title: 'Move the site to https', source: 'Live check',
-    evidence: 'The page is served over http, not https.',
-    before: 'Browsers show a "Not secure" warning, which scares visitors and hurts rankings.',
-    after: 'Ask your developer to enable an SSL certificate so the site loads over https.',
-    copy: '', strategy: 'Serve the site over https so visitors see a secure padlock.', severity: 3 });
+    evidence: 'The page is served over http, not https.', before: 'Browsers show a "Not secure" warning, which scares visitors and hurts rankings.',
+    after: 'Ask your developer to enable an SSL certificate so the site loads over https.', copy: '', strategy: 'Serve the site over https.', severity: 3 });
 
   if (titleIsVague(title)) probs.push({ theme: 'SEO', title: 'Make your page title describe the site', source: 'Live SEO check',
     evidence: `Page title reads "${title || '(none)'}" — too short or generic for search engines.`,
@@ -184,10 +181,8 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     strategy: 'Add a one-line meta description so Google shows a clear pitch.', severity: 2 });
   else if (metaDesc && metaDesc.length > 160) probs.push({ theme: 'SEO', title: 'Shorten your meta description', source: 'Live SEO check',
     evidence: `Meta description is ${metaDesc.length} characters; Google cuts it off around 160.`,
-    before: 'The part past 160 characters is hidden in search results, so the pitch looks broken.',
-    after: 'Trim the meta description to about 150–160 characters.',
-    copy: cap(metaDesc.slice(0, 155) + '…', 158),
-    strategy: 'Keep the meta description under 160 characters so it shows fully in search.', severity: 1 });
+    before: 'The part past 160 characters is hidden in search results.', after: 'Trim the meta description to about 150–160 characters.',
+    copy: cap(metaDesc.slice(0, 155) + '…', 158), strategy: 'Keep the meta description under 160 characters.', severity: 1 });
 
   if (!h1) probs.push({ theme: 'SEO', title: 'Add a clear main heading (H1)', source: 'Live page scan',
     evidence: 'No main H1 heading found in the rendered page or markdown.',
@@ -195,48 +190,34 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     after: 'Add one short H1 at the top that states what the page is about.',
     copy: '[Add a one-line heading describing this page]', strategy: 'Give the page one clear main heading.', severity: 2 });
 
-  // broken / empty alt images
   const imgs = html.match(/<img\s[^>]*>/gi) || [];
   const badAlt = imgs.filter(i => { const alt = (i.match(/alt=["']([^"']*)["']/i) || [])[1] || ''; return !alt.trim() || /image not found|placeholder|untitled/i.test(alt); }).length;
   if (badAlt > 0) probs.push({ theme: 'Accessibility', title: 'Fix missing or broken image descriptions', source: 'Live check',
     evidence: `${badAlt} image${badAlt > 1 ? 's' : ''} have empty alt text or alt "Image not found".`,
     before: 'Screen readers and search engines cannot tell what those images show.',
-    after: 'Add a short, real description to each image, or fix the broken image files.',
-    copy: '', strategy: 'Give every image a real alt description.', severity: 2 });
+    after: 'Add a short, real description to each image, or fix the broken image files.', copy: '', strategy: 'Give every image a real alt description.', severity: 2 });
 
-  // links to "#"
-  const hashLinks = anchors(html).filter(a => a.href === '#' || a.href === '' || /href=["']#["']/i.test(a.href)).length;
+  const hashLinks = anchors(html).filter(a => a.href === '#' || a.href === '').length;
   if (hashLinks > 0) probs.push({ theme: 'Links', title: 'Fix links that go nowhere', source: 'Live check',
     evidence: `${hashLinks} link${hashLinks > 1 ? 's' : ''} point to "#" (dead links).`,
     before: 'Visitors click and nothing happens, which looks broken and loses trust.',
-    after: 'Point those links to the real page, or remove them until the page exists.',
-    copy: '', strategy: 'Make every link go somewhere real.', severity: 2 });
+    after: 'Point those links to the real page, or remove them until the page exists.', copy: '', strategy: 'Make every link go somewhere real.', severity: 2 });
 
-  // admin leftover params in social/nav links
   const adminLinks = anchors(html).filter(a => /(wp-admin|\?p=|&p=|edit=|preview=|\/admin\/)/i.test(a.href)).length;
   if (adminLinks > 0) probs.push({ theme: 'Links', title: 'Remove leftover admin links', source: 'Live check',
     evidence: `${adminLinks} link${adminLinks > 1 ? 's' : ''} still contain admin/edit parameters.`,
-    before: 'Visitors can land on admin-style URLs or see broken social links.',
-    after: 'Replace those links with the clean public URLs.',
-    copy: '', strategy: 'Clean up links that still carry admin parameters.', severity: 1 });
+    before: 'Visitors can land on admin-style URLs or see broken social links.', after: 'Replace those links with the clean public URLs.', copy: '', strategy: 'Clean up links that still carry admin parameters.', severity: 1 });
 
-  // typo scan
   const TYPOS: [string, string][] = [['Right Reserved', 'All Rights Reserved'], ['Recieve', 'Receive'], ['Seperate', 'Separate'], ['occured', 'occurred'], ['accomodation', 'accommodation'], ['resturant', 'restaurant']];
   const typoHit = TYPOS.find(([bad]) => readableText.includes(bad));
   if (typoHit) probs.push({ theme: 'Content', title: 'Fix a spelling mistake', source: 'Live check',
-    evidence: `Found "${typoHit[0]}" — should be "${typoHit[1]}".`,
-    before: 'A visible typo on the page makes the business look careless.',
-    after: `Correct "${typoHit[0]}" to "${typoHit[1]}".`,
-    copy: typoHit[1], strategy: 'Fix the typo so the page reads professionally.', severity: 1 });
+    evidence: `Found "${typoHit[0]}" — should be "${typoHit[1]}".`, before: 'A visible typo on the page makes the business look careless.',
+    after: `Correct "${typoHit[0]}" to "${typoHit[1]}".`, copy: typoHit[1], strategy: 'Fix the typo so the page reads professionally.', severity: 1 });
 
-  // contact details (universal)
   if (!hasContactForm && !hasEmail && !hasPhone) probs.push({ theme: 'Contact', title: 'Add contact details', source: 'Live page scan',
-    evidence: 'No phone, email or contact form found on the page.',
-    before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
-    after: 'Add a phone number, an email address, or a short contact form.',
-    copy: '[Add your phone and email here]', strategy: 'Make it easy for visitors to reach you.', severity: 2 });
+    evidence: 'No phone, email or contact form found on the page.', before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
+    after: 'Add a phone number, an email address, or a short contact form.', copy: '[Add your phone and email here]', strategy: 'Make it easy for visitors to reach you.', severity: 2 });
 
-  // ---- Performance (Rule 3: lab + field, never invent) ----
   if (ps) {
     const lab = ps.lab || {}; const field = ps.field || {};
     const fmtSec = (ms: number) => (ms / 1000).toFixed(1);
@@ -261,7 +242,6 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     }
   }
 
-  // ---- Type-specific (Rule 1 + Rule 3) ----
   if (siteType === 'shop') {
     const productSignal = /add to cart|buy now|in stock|shopping cart|checkout/i.test(low);
     if (productSignal) {
@@ -285,7 +265,6 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
   } else if (siteType === 'blog' || siteType === 'portfolio') {
     if (!hasContactForm) probs.push({ theme: 'Contact', title: 'Add a clear contact path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you.', severity: 2 });
   }
-  // 'other' intentionally gets only the universal checks above.
 
   const top = probs.sort((a, b) => b.severity - a.severity).slice(0, 3);
   const fixes = top.map(p => ({
