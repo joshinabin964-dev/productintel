@@ -11,6 +11,7 @@ const BUSINESS_TYPES = [
   { value: 'blog', label: 'Blog / Content' },
   { value: 'service', label: 'Service business' },
   { value: 'portfolio', label: 'Portfolio' },
+  { value: 'education', label: 'School / University' },
   { value: 'other', label: 'Other' },
 ];
 
@@ -63,7 +64,7 @@ export default function GrowthEngine() {
       <div className="text-emerald-300 font-bold mb-2">🔧 DEBUG (ADMIN) — Status: {d.status || 'n/a'}</div>
       <div>Reader used: {d.reader || d.source || 'none'}</div>
       <div>Error: {d.error || 'none'}</div>
-      <div>Business type: {d.siteType || 'n/a'} {d.userChoice ? `(user chose ${d.userChoice})` : d.detectedType ? `(auto-detected ${d.detectedType}${d.detectedConfident ? '' : ', low confidence -> other'})` : ''}</div>
+      <div>Business type: {d.siteType || 'n/a'} {d.userChoice ? `(user chose ${d.userChoice})` : d.detectedType ? `(auto-detected ${d.detectedType}, confidence: ${d.detectedConfidence?.toFixed(2)})` : ''}</div>
       <div>Footer visible in text: {d.footerStatus || 'could not check'}</div>
       {typeof d.charsRead === 'number' && <div>Chars read: {d.charsRead} / total {d.totalChars ?? '?'} {d.truncated ? '(TRUNCATED)' : ''}</div>}
       {d.last300 && <div className="mt-1 text-slate-400">Last 300: {d.last300}</div>}
@@ -135,7 +136,7 @@ export default function GrowthEngine() {
           <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{strategy.mode === 'pasted' ? 'pasted text' : url}</span> · <span className="font-semibold">{strategy.site_type}</span></p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v23-user-type'}</span>
+          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v26-dynamic-scoring'}</span>
           <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">↺ New Scan</button>
         </div>
       </div>

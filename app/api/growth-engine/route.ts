@@ -4,7 +4,7 @@ import { scrapePageDetailed } from '../../../lib/enrich';
 
 export const maxDuration = 60;
 
-const ENGINE_VERSION = 'v25-no-firecrawl';
+const ENGINE_VERSION = 'v26-dynamic-scoring';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -12,6 +12,7 @@ const SCAN_WINDOW_MS = 60 * 60 * 1000;
 const BOT_CHALLENGE = /checking your browser|just a moment|verify you are human|attention required|access denied|enable javascript and cookies|captcha|cf-chl|_cf_chl|are you a robot/i;
 const CURRENT_YEAR = 2026;
 
+// --- UTILS ---
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 const normUrl = (u: string) => (u || '').trim().replace(/\/$/, '');
 const isBlockedLocal = (s: string) => BOT_CHALLENGE.test((s || '').slice(0, 600));
@@ -21,6 +22,7 @@ const decodeEntities = (s: string) => (s || '')
   .replace(/&rsquo;/g, "'").replace(/&lsquo;/g, "'").replace(/&ldquo;/g, '"').replace(/&rdquo;/g, '"')
   .replace(/\s+/g, ' ').trim();
 
+// --- HTML PARSERS ---
 function anchors(html: string): { text: string; href: string }[] {
   const out: { text: string; href: string }[] = [];
   (html.match(/<a\s[^>]*>[\s\S]*?<\/a>/gi) || []).forEach(tag => {
@@ -36,7 +38,6 @@ function detectCtas(html: string, markdown: string): string[] {
   anchors(html).forEach(a => { if (a.text && a.text.length <= 50 && CTA_RE.test(a.text)) found.add(a.text); });
   (html.match(/<button[^>]*>([\s\S]*?)<\/button>/gi) || []).forEach(m => { const t = clean(m); if (t && t.length <= 50) found.add(t); });
   (markdown.match(/\[([^\]\n]{2,60})\]\([^)]+\)/g) || []).forEach(m => { const t = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim(); if (t && CTA_RE.test(t)) found.add(t); });
-  markdown.split(/\n+/).forEach(line => { const t = line.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 40 && CTA_RE.test(t)) found.add(t); });
   return [...found].slice(0, 6);
 }
 
@@ -58,7 +59,6 @@ function navLinks(html: string, markdown: string): string[] {
   const block = html.match(/<nav[^>]*>([\s\S]*?)<\/nav>/i) || html.match(/<header[^>]*>([\s\S]*?)<\/header>/i);
   let links: string[] = [];
   if (block) links = (block[1].match(/<a[^>]*>([\s\S]*?)<\/a>/gi) || []).map(a => clean(a)).filter(t => t && t.length <= 30);
-  if (links.length === 0) markdown.split(/\n+/).forEach(l => { const t = l.replace(/^#+\s*/, '').replace(/[*_]/g, '').trim(); if (t && t.length <= 30 && /^[A-Z][a-z]+(\s+[A-Z][a-z]+){0,2}$/.test(t)) links.push(t); });
   return [...new Set(links)].slice(0, 10);
 }
 
@@ -87,31 +87,66 @@ function topicFrom(nav: string[], text: string): string {
   return '';
 }
 
-type SiteType = 'hotel' | 'clinic' | 'restaurant' | 'shop' | 'blog' | 'service' | 'portfolio' | 'other';
-const VALID_TYPES: SiteType[] = ['hotel', 'clinic', 'restaurant', 'shop', 'blog', 'service', 'portfolio', 'other'];
-const SIGNALS: Record<Exclude<SiteType, 'other'>, string[]> = {
-  hotel: ['book now', 'book a room', 'check-in', 'check out', 'room', 'rooms', 'suite', 'reservation', 'reservations', 'spa', 'pool', 'amenities', 'guest', 'hotel', 'resort', 'view all rooms', 'per night'],
-  clinic: ['dentist', 'dental', 'doctor', 'appointment', 'clinic', 'patient', 'treatment', 'health', 'surgery', 'consultation'],
-  restaurant: ['menu', 'table', 'reservation', 'book a table', 'dining', 'cuisine', 'dish', 'chef', 'cafe', 'coffee shop', 'bar', 'restaurant'],
-  shop: ['add to cart', 'add to basket', 'shopping cart', 'checkout', 'buy now', 'in stock', 'out of stock', 'place order'],
-  blog: ['blog', 'stories', 'recipes', 'journal', 'newsletter', 'read more', 'posted', 'written by', 'author', 'categories', 'itinerary', 'guide'],
-  service: ['our services', 'what we do', 'we offer', 'solutions', 'expertise', 'team', 'process'],
-  portfolio: ['case stud', 'my work', 'portfolio', 'hire me', 'projects', 'clients', 'designer', 'developer'],
+// --- DYNAMIC TYPE DETECTION ENGINE ---
+type SiteType = 'hotel' | 'clinic' | 'restaurant' | 'shop' | 'blog' | 'service' | 'portfolio' | 'education' | 'other';
+const VALID_TYPES: SiteType[] = ['hotel', 'clinic', 'restaurant', 'shop', 'blog', 'service', 'portfolio', 'education', 'other'];
+
+// Clusters: Groups of words that define a business type.
+// We don't just look for one word; we look for the presence of the cluster.
+const CLUSTERS: Record<string, string[]> = {
+  hotel: ['hotel', 'resort', 'suite', 'booking', 'reservation', 'check-in', 'check-out', 'guest', 'room'],
+  restaurant: ['restaurant', 'cafe', 'cuisine', 'chef', 'dining', 'food', 'drink', 'menu', 'table'],
+  clinic: ['clinic', 'doctor', 'dentist', 'medical', 'health', 'patient', 'appointment', 'therapy', 'hospital'],
+  shop: ['cart', 'checkout', 'shipping', 'product', 'buy', 'store', 'ecommerce', 'add to cart'],
+  blog: ['blog', 'post', 'article', 'author', 'subscribe', 'newsletter', 'read more', 'stories'],
+  portfolio: ['portfolio', 'project', 'case study', 'hire me', 'freelance', 'designer', 'developer', 'work'],
+  education: ['university', 'college', 'school', 'admissions', 'faculty', 'student', 'course', 'degree', 'campus', 'academy']
 };
 
-function detectType(text: string): { type: SiteType; confident: boolean } {
-  const t = ' ' + (text || '').toLowerCase() + ' ';
-  const score: Record<string, number> = {};
-  (Object.keys(SIGNALS) as Exclude<SiteType, 'other'>[]).forEach(k => { score[k] = SIGNALS[k].filter(x => t.includes(x)).length; });
-  const hosp = (score.hotel || 0) + (score.restaurant || 0) + (score.clinic || 0);
-  if (hosp >= 3 && (score.shop || 0) <= 1) score.shop = 0;
-  const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
-  const top = ranked[0];
-  if (!top || top[1] < 2) return { type: 'other', confident: false };
-  const runner = ranked[1] ? ranked[1][1] : 0;
-  return { type: top[0] as SiteType, confident: top[1] >= runner + 1 || top[1] >= 4 };
+function detectSiteType(url: string, title: string, meta: string, h1: string, body: string): { type: SiteType; confidence: number } {
+  const domain = url.toLowerCase();
+  const headerText = `${title} ${meta} ${h1}`.toLowerCase();
+  const bodyText = body.toLowerCase();
+
+  // 1. Domain Heuristics (Highest Confidence)
+  if (domain.includes('.edu') || domain.includes('.ac.')) return { type: 'education', confidence: 0.95 };
+  if (domain.includes('.gov')) return { type: 'service', confidence: 0.95 };
+  if (/^shop\.|^store\./i.test(domain.replace(/^https?:\/\//, ''))) return { type: 'shop', confidence: 0.9 };
+
+  // 2. Metadata Strong Signals (High Confidence)
+  if (/university|college|school|academy/i.test(headerText)) return { type: 'education', confidence: 0.9 };
+  if (/hotel|resort|lodge/i.test(headerText)) return { type: 'hotel', confidence: 0.9 };
+  if (/clinic|medical|health|dentist/i.test(headerText)) return { type: 'clinic', confidence: 0.9 };
+  if (/restaurant|cafe|dining|cuisine/i.test(headerText)) return { type: 'restaurant', confidence: 0.9 };
+
+  // 3. Contextual Clustering (Medium Confidence)
+  // We score each cluster based on word frequency, weighting the header 3x higher than the body.
+  let scores: Record<string, number> = {};
+  for (const [type, words] of Object.entries(CLUSTERS)) {
+    let score = 0;
+    for (const word of words) {
+      const headerMatches = (headerText.match(new RegExp(`\\b${word}\\b`, 'g')) || []).length;
+      const bodyMatches = (bodyText.match(new RegExp(`\\b${word}\\b`, 'g')) || []).length;
+      score += (headerMatches * 3) + bodyMatches;
+    }
+    scores[type] = score;
+  }
+
+  // Sort by score
+  const sorted = Object.entries(scores).sort((a, b) => b[1] - a[1]);
+  const topType = sorted[0][0];
+  const topScore = sorted[0][1];
+  const secondScore = sorted[1][1];
+
+  // Require a minimum threshold (at least 2 distinct signals) and a clear margin over the runner-up
+  if (topScore >= 4 && topScore > secondScore + 1) {
+    return { type: topType as SiteType, confidence: 0.8 };
+  }
+
+  return { type: 'other', confidence: 0.5 };
 }
 
+// --- PAGE SPEED ---
 async function getLivePageSpeed(url: string) {
   try {
     const key = process.env.PAGESPEED_API_KEY || '';
@@ -131,6 +166,7 @@ async function getLivePageSpeed(url: string) {
   } catch { return null; }
 }
 
+// --- TEXT HELPERS ---
 function stripLeak(s: string): string { return (s || '').replace(/^(ACTION|BEFORE|AFTER|COPY_READY)\s*:\s*/i, '').replace(/```/g, '').trim(); }
 function cap(s: string, max: number): string {
   const t = stripLeak(s); if (!t) return '';
@@ -150,10 +186,12 @@ function titleIsVague(title: string): boolean {
   return false;
 }
 
+// --- ANALYZER ---
 type Prob = { theme: string; title: string; source: string; evidence: string; before: string; after: string; copy: string; strategy: string; psUrl?: string; severity: number };
 
 function analyze(opts: { html: string; markdown: string; metadata: { title: string; description: string }; ps: any; productUrl: string; userChoice: SiteType | null }) {
   const { html, markdown, metadata, ps, productUrl, userChoice } = opts;
+  
   const title = decodeEntities(metadata.title || clean((html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((markdown.match(/^Title:\s*(.+)$/m) || [])[1] || ''));
   const metaDesc = decodeEntities(detectMetaDesc(html, metadata));
   const h1 = decodeEntities(detectH1(html, markdown));
@@ -162,8 +200,11 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
   const readableText = markdown || clean(html);
   const nav = navLinks(html, markdown);
   const footer = footerInfo(html, readableText);
-  const detected = detectType(readableText);
-  const siteType: SiteType = userChoice || (detected.confident ? detected.type : 'other');
+  
+  // 🔥 DYNAMIC DETECTION
+  const detected = detectSiteType(productUrl, title, metaDesc, h1, readableText);
+  const siteType: SiteType = userChoice || (detected.confidence > 0.7 ? detected.type : 'other');
+  
   const brand = brandFrom(title, h1, nav);
   const topic = topicFrom(nav, readableText);
   const metaVerifiable = !!html;
@@ -175,6 +216,7 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
 
   const probs: Prob[] = [];
 
+  // 1. UNIVERSAL CHECKS (Apply to all types)
   if (productUrl && productUrl.startsWith('http://')) probs.push({ theme: 'Security', title: 'Move the site to https', source: 'Live check',
     evidence: 'The page is served over http, not https.', before: 'Browsers show a "Not secure" warning, which scares visitors and hurts rankings.',
     after: 'Ask your developer to enable an SSL certificate so the site loads over https.', copy: '', strategy: 'Serve the site over https.', severity: 3 });
@@ -231,6 +273,7 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     evidence: 'No phone, email or contact form found on the page.', before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
     after: 'Add a phone number, an email address, or a short contact form.', copy: '[Add your phone and email here]', strategy: 'Make it easy for visitors to reach you.', severity: 2 });
 
+  // 2. PERFORMANCE (Lab + Field)
   if (ps) {
     const lab = ps.lab || {}; const field = ps.field || {};
     const fmtSec = (ms: number) => (ms / 1000).toFixed(1);
@@ -255,27 +298,32 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     }
   }
 
+  // 3. DYNAMIC TYPE-SPECIFIC CHECKS
   if (siteType === 'shop') {
-    const productSignal = /add to cart|buy now|in stock|shopping cart|checkout/i.test(low);
-    if (productSignal) {
-      if (!/add to cart|buy now/i.test(low)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', evidence: 'No clear add-to-cart button found on product pages.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', strategy: 'Make the buy step obvious on product pages.', severity: 3 });
-      if (!/shipping|delivery|free ship/i.test(low)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', strategy: 'Show shipping cost early.', severity: 2 });
-    }
-  } else if (siteType === 'hotel') {
+    if (!/add to cart|buy now/i.test(low)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', evidence: 'No clear add-to-cart button found on product pages.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', strategy: 'Make the buy step obvious on product pages.', severity: 3 });
+    if (!/shipping|delivery|free ship/i.test(low)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', strategy: 'Show shipping cost early.', severity: 2 });
+  } 
+  else if (siteType === 'hotel') {
     const bookAnchor = anchors(html).find(a => /book|reserve/i.test(a.text));
     if (!bookAnchor) probs.push({ theme: 'CTA', title: 'Add a booking button', source: 'Live page scan', evidence: 'No "Book" or "Reserve" button found on the page.', before: 'Guests who want to book have no clear button to start.', after: 'Add a visible "Book Now" button near the top that opens your booking page.', copy: '[Add a "Book Now" button linking to your booking page]', strategy: 'Give guests one obvious button to start booking.', severity: 3 });
     else if (bookAnchor.href === '#' || bookAnchor.href === '') probs.push({ theme: 'Links', title: 'Make the booking button work', source: 'Live check', evidence: `The "${bookAnchor.text}" button links to "#" (it does nothing).`, before: 'Guests tap Book and nothing happens, so they leave.', after: 'Point the booking button to your real booking page or widget.', copy: '', strategy: 'Link the booking button to a working booking page.', severity: 3 });
     const hasRooms = /room|suite|view all rooms/i.test(low);
     const hasRates = /\$\d|npr|usd|from \$|from \d|per night|\/night|price/i.test(low);
     if (hasRooms && !hasRates) probs.push({ theme: 'Trust', title: 'Show room rates', source: 'Live page scan', evidence: 'Room types are listed but no prices or "from" rates are visible.', before: 'Guests cannot compare or decide without a price, so they go to a booking site.', after: 'Show a "from" price or rate per night next to each room type.', copy: '[Add your real "from" rate per room type]', strategy: 'Display room rates so guests can decide.', severity: 2 });
-    const hasCalendar = /su\s*\|\s*mo\s*\|\s*tu|check-in date|check-out date|datepicker|calendar/i.test(readableText) || /<input[^>]*type=["']date["']/i.test(html);
-    if (!hasCalendar) probs.push({ theme: 'CTA', title: 'Add a booking calendar', source: 'Live page scan', evidence: 'No date picker or booking calendar found on the page.', before: 'Guests cannot check availability without a calendar, so they leave.', after: 'Add a check-in / check-out date picker or your booking widget.', copy: '[Add your booking widget embed here]', strategy: 'Let guests pick dates and see availability.', severity: 2 });
-    const yearHits = (readableText.match(/\b(20\d{2})\b/g) || []).map(Number).filter(y => y >= 2000 && y <= CURRENT_YEAR);
-    const oldReview = yearHits.find(y => y < CURRENT_YEAR - 2);
-    if (oldReview) probs.push({ theme: 'Trust', title: 'Refresh guest reviews', source: 'Live page scan', evidence: `A review is dated ${oldReview}, which is more than 2 years old.`, before: 'Old reviews make the property feel outdated to new guests.', after: 'Add recent guest reviews from the last year.', copy: '[Add a recent guest quote here]', strategy: 'Keep reviews fresh so guests trust the property.', severity: 1 });
-  } else if (siteType === 'clinic' || siteType === 'restaurant' || siteType === 'service') {
-    if (!/tel:|call us|phone|whatsapp/i.test(low)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', evidence: 'No tap-to-call number found.', before: "Mobile visitors can't call with one tap, so you lose leads.", after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', strategy: 'Give visitors one tap to call you.', severity: 3 });
-  } else if (siteType === 'blog' || siteType === 'portfolio') {
+  } 
+  else if (siteType === 'restaurant') {
+    if (!/menu|food|cuisine|dining/i.test(low)) probs.push({ theme: 'Content', title: 'Show your menu or food offerings', source: 'Live page scan', evidence: 'No clear menu or food description found.', before: 'Visitors want to see what you serve before they visit.', after: 'Add a link to your menu or describe your signature dishes.', copy: '[Add a link to your menu]', strategy: 'Make your food offerings visible.', severity: 2 });
+    if (!/reservation|book a table|contact/i.test(low)) probs.push({ theme: 'CTA', title: 'Add a reservation or contact method', source: 'Live page scan', evidence: 'No way to book a table or contact the restaurant found.', before: 'Visitors cannot easily reserve a spot.', after: 'Add a "Book a Table" button or a clear phone number.', copy: '[Add a "Book a Table" button]', strategy: 'Make it easy to reserve a table.', severity: 3 });
+  }
+  else if (siteType === 'clinic') {
+    if (!/appointment|book|call/i.test(low)) probs.push({ theme: 'CTA', title: 'Add an appointment booking method', source: 'Live page scan', evidence: 'No clear way to book an appointment found.', before: 'Patients cannot easily schedule a visit.', after: 'Add a "Book Appointment" button or a clear phone number.', copy: '[Add a "Book Appointment" button]', strategy: 'Make it easy to book an appointment.', severity: 3 });
+    if (!/doctor|staff|team|specialist/i.test(low)) probs.push({ theme: 'Trust', title: 'Show your medical staff', source: 'Live page scan', evidence: 'No doctor or staff profiles found.', before: 'Patients want to know who will treat them.', after: 'Add a section introducing your doctors and their qualifications.', copy: '[Add a "Meet Our Team" section]', strategy: 'Build trust by showing your staff.', severity: 2 });
+  }
+  else if (siteType === 'education') {
+    if (!/admissions|apply|enroll/i.test(low)) probs.push({ theme: 'CTA', title: 'Add an admissions or application link', source: 'Live page scan', evidence: 'No clear admissions or application path found.', before: 'Prospective students cannot easily apply.', after: 'Add a prominent "Apply Now" or "Admissions" button.', copy: '[Add an "Apply Now" button]', strategy: 'Make the application process clear.', severity: 3 });
+    if (!/program|course|degree|faculty/i.test(low)) probs.push({ theme: 'Content', title: 'List your programs or courses', source: 'Live page scan', evidence: 'No academic programs or courses listed.', before: 'Students cannot see what you offer.', after: 'Add a section listing your degrees, courses, or faculties.', copy: '[Add a "Programs" section]', strategy: 'Showcase your academic offerings.', severity: 2 });
+  }
+  else if (siteType === 'blog' || siteType === 'portfolio') {
     if (!hasContactForm) probs.push({ theme: 'Contact', title: 'Add a clear contact path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you.', severity: 2 });
   }
 
@@ -287,9 +335,10 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     psUrl: p.psUrl || '', data_source: 'live-only', site_type: siteType,
   }));
 
-  return { fixes, siteType, detection: detected, footerStatus: (footer.elementPresent || footer.textHasFooter) ? 'yes' : 'no', debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, siteType, userChoice: userChoice || null, detectedType: detected.type, detectedConfident: detected.confident } };
+  return { fixes, siteType, detection: detected, footerStatus: (footer.elementPresent || footer.textHasFooter) ? 'yes' : 'no', debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, siteType, userChoice: userChoice || null, detectedType: detected.type, detectedConfidence: detected.confidence } };
 }
 
+// --- API ROUTES ---
 export async function GET(request: NextRequest) {
   const userId = request.headers.get('x-user-id');
   if (!userId) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -320,7 +369,7 @@ export async function POST(request: NextRequest) {
   if (!productUrl) return NextResponse.json({ error: 'No URL found.' }, { status: 400 });
   const keyUrl = normUrl(productUrl);
 
-  // 🔥 CACHE CHECK: Serve cached result if scanned within 6h.
+  // 🔥 CACHE CHECK
   try {
     const { data: cached } = await supabaseAdmin.from('scan_cache').select('plan_json, created_at').eq('user_id', userId).eq('target_url', keyUrl).single();
     if (cached && Date.now() - new Date(cached.created_at).getTime() < 6 * 3600 * 1000) {
