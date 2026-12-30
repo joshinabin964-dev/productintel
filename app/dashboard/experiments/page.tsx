@@ -11,8 +11,9 @@ export default function GrowthEngine() {
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [runningAudit, setRunningAudit] = useState(false);
+  const [scanned, setScanned] = useState(false); // 🔥 Edit A: track whether a scan has run
 
-  // 🔥 Auto-fill URL from onboarding on load
+  // Auto-fill URL from onboarding on load
   useEffect(() => {
     const fetchOnboarding = async () => {
       const { data: { user } } = await supabase.auth.getUser();
@@ -34,6 +35,7 @@ export default function GrowthEngine() {
       body: JSON.stringify({ url: url.trim() })
     });
     const data = await res.json();
+    setScanned(true); // 🔥 Edit B: mark that a scan happened (success or failure)
     if (res.ok) { setStrategy(data); }
     else { setError(data.error || 'Generation failed. Check the URL and try again.'); }
     setGenerating(false);
@@ -63,13 +65,13 @@ export default function GrowthEngine() {
     setTimeout(() => setCopiedIndex(null), 2000);
   };
 
-  // 🔥 EMPTY STATE: URL input form
-  if (!strategy || !strategy.fixes || strategy.fixes.length === 0) {
+  // 🔥 Edit C1: show the input form ONLY before any scan has run
+  if (!scanned) {
     return (
       <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
           <div className="text-6xl mb-4">🎯</div>
-          <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top 3 Fixes</h1>
+          <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top Fixes</h1>
           <p className="text-slate-600 max-w-lg mx-auto mb-8">
             Paste any website URL. We'll scan it and show you the highest-impact fixes — plain English, ready to copy.
           </p>
@@ -95,7 +97,30 @@ export default function GrowthEngine() {
     );
   }
 
-  // 🔥 RESULTS STATE: Top 3 Fixes + "Run Full Audit" upsell
+  // 🔥 Edit C2: after a scan, show the read-failed / no-fixes state instead of the input form
+  if (!strategy?.fixes || strategy.fixes.length === 0) {
+    return (
+      <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
+        <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
+          <div className="text-6xl mb-4">{strategy?.read_failed ? '🔌' : '✅'}</div>
+          <h1 className="text-2xl font-bold text-slate-900 mb-2">
+            {strategy?.read_failed ? 'Could not fully read this site' : 'No critical issues found'}
+          </h1>
+          <p className="text-slate-600 max-w-lg mx-auto mb-8">
+            {strategy?.message || 'Your site looks healthy on the checks we can run.'}
+          </p>
+          <button
+            onClick={() => { setScanned(false); setStrategy(null); setError(null); }}
+            className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-lg"
+          >
+            ↺ Try again
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // RESULTS STATE: Top Fixes + "Run Full Audit" upsell
   const sortedFixes = [...strategy.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0));
   const topFixes = sortedFixes.slice(0, 3);
   const otherFixes = sortedFixes.slice(3);
@@ -109,15 +134,15 @@ export default function GrowthEngine() {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
-            {strategy.engine_version || 'v13-plain-truth'}
+            {strategy.engine_version || 'v15-verified'}
           </span>
-          <button onClick={() => { setStrategy(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
+          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
             ↺ New Scan
           </button>
         </div>
       </div>
 
-      {/* 🔥 Upsell: Run Full Audit */}
+      {/* Upsell: Run Full Audit */}
       <div className="mb-8 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6 flex items-center justify-between">
         <div>
           <h3 className="text-lg font-bold text-slate-900 mb-1">Want the full 21-point deep dive?</h3>
@@ -150,7 +175,6 @@ export default function GrowthEngine() {
                     </span>
                   ))}
                 </div>
-                {/* 🔥 FIXED: Grammar for singular/plural */}
                 <span className="text-[10px] text-slate-400 font-medium">
                   {fix.confidence ?? '?'} {fix.confidence === 1 ? 'source agrees' : 'sources agree'}
                 </span>
@@ -188,7 +212,6 @@ export default function GrowthEngine() {
               </p>
             )}
 
-            {/* 🔥 This box automatically hides if copy_ready is empty (e.g. for Speed/Performance fixes) */}
             {fix.copy_ready && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
                 <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
