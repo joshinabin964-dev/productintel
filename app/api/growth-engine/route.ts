@@ -21,7 +21,7 @@ function detectSiteType(text: string, title: string): SiteType {
   if (/blog|travel|stories|recipes|journal|newsletter|subscribe|read more|posted|written by|author|categories|tags|rss|guide|itinerary|nepal|asia/.test(t)) score.blog += 3;
   if (/add to cart|checkout|shopping cart|free shipping|in stock|product|\$\d|price:|buy now/.test(t)) score.ecommerce += 3;
   if (/book an? appointment|call us|tel:|opening hours|business hours|service area|find us|directions|address:/.test(t)) score.local += 3;
-  if (/free trial|sign up free|pricing|per month|per user|/month|log in|dashboard|features|plans/.test(t)) score.saas += 3;
+  if (/free trial|sign up free|pricing|per month|per user|monthly|log in|dashboard|features|plans/.test(t)) score.saas += 3;
   if (/case stud|my work|portfolio|hire me|let'?s work together|projects|clients/.test(t)) score.portfolio += 3;
   const best = (Object.entries(score) as [SiteType, number][]).sort((a, b) => b[1] - a[1])[0];
   return best[1] >= 2 ? best[0] : 'generic';
