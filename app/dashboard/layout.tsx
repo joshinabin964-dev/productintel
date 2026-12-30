@@ -11,6 +11,7 @@ const navItems = [
   { id: 'market', label: 'Competitor Spy', icon: 'M3.055 11H5a2 2 0 012 2v1a2 2 0 002 2 2 2 0 012 2v2.945M8 3.935V5.5A2.5 2.5 0 0010.5 8h.5a2 2 0 012 2 2 2 0 104 0 2 2 0 012-2h1.064M15 20.488V18a2 2 0 012-2h3.064M21 12a9 9 0 11-18 0 9 9 0 0118 0z' },
   { id: 'feedback', label: 'Review Analyzer', icon: 'M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z' },
   { id: 'experiments', label: 'Next 3 Fixes', icon: 'M12 2a10 10 0 100 20 10 10 0 000-20zm0 4a6 6 0 100 12 6 6 0 000-12zm0 4a2 2 0 100 4 2 2 0 000-4z' },
+  { id: 'full-report', label: 'Full Report', icon: 'M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4' },
   { id: 'brief', label: 'Consultant Brief', icon: 'M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
   { id: 'reports', label: 'Export Vault', icon: 'M9 17v-2m3 2v-4m3 4v-6m2 10H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z' },
 ];
@@ -64,9 +65,7 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
   const activeId = pathname.split('/').pop() || 'overview';
 
   return (
-    // 🔥 print:block/h-auto/min-h-0 → stop the flex viewport from clipping the printed pages
     <div className="min-h-[100dvh] bg-slate-50 flex print:block print:h-auto print:min-h-0">
-      {/* 🔥 FIX: h-[100dvh] instead of h-screen so footer stays visible on mobile */}
       <aside className={`${mobileOpen ? 'translate-x-0' : '-translate-x-full'} lg:translate-x-0 fixed lg:sticky top-0 left-0 z-40 h-[100dvh] w-64 max-w-[85vw] bg-white border-r border-slate-200 flex flex-col transition-transform duration-300 ease-in-out print:hidden`}>
         <div className="h-16 flex items-center gap-2 px-6 border-b border-slate-200 flex-shrink-0">
           <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-indigo-600 to-blue-600 flex items-center justify-center font-bold text-white text-xs">PI</div>
@@ -86,7 +85,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           )}
         </div>
 
-        {/* 🔥 NAV scrolls internally, never pushes footer off */}
         <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-4 space-y-0.5">
           {navItems.map(item => {
             const active = activeId === item.id;
@@ -100,7 +98,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           })}
         </nav>
 
-        {/* 🔥 FOOTER pinned to bottom of the visible drawer */}
         <div className="p-3 border-t border-slate-200 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex-shrink-0">
           <button onClick={async () => {
             await supabase.auth.signOut();
@@ -115,7 +112,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
       {mobileOpen && <div onClick={() => setMobileOpen(false)} className="lg:hidden fixed inset-0 bg-black/40 backdrop-blur-sm z-30 transition-opacity" />}
 
-      {/* 🔥 print:h-auto/flex-none → release the fixed viewport height so print sees full content */}
       <div className="flex-1 flex flex-col min-w-0 h-[100dvh] print:h-auto print:flex-none">
         <header className="h-16 bg-white border-b border-slate-200 flex items-center justify-between px-4 lg:px-6 sticky top-0 z-20 print:hidden flex-shrink-0">
           <div className="flex items-center gap-3">
@@ -159,7 +155,6 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
           </div>
         </header>
 
-        {/* 🔥 print:overflow-visible → the real fix; the scroll box was clipping the print to 1 page */}
         <main className="flex-1 min-h-0 overflow-y-auto overscroll-contain print:overflow-visible print:min-h-0 print:flex-none">{children}</main>
       </div>
     </div>
