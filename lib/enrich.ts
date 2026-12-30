@@ -1,4 +1,7 @@
 // lib/enrich.ts
+// Invisible accuracy layer: JS-rendered HTML + metadata, with bot-challenge detection.
+// Firecrawl removed. Raw fetch is primary to save credits.
+
 export interface Rendered {
   html: string;
   markdown: string;
@@ -20,8 +23,12 @@ export interface Rendered {
 }
 
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+
+// 🔥 Rule 1: bot-protection signatures. Matched against the first ~600 chars.
 const BOT_CHALLENGE = /checking your browser|just a moment|verify you are human|attention required|access denied|enable javascript and cookies|captcha|cf-chl|_cf_chl|are you a robot/i;
-function isBlocked(head: string): boolean { return BOT_CHALLENGE.test(head || ''); }
+function isBlocked(head: string): boolean {
+  return BOT_CHALLENGE.test(head || '');
+}
 
 function parseHead(html: string): { title: string; description: string } {
   let title = '', description = '';
@@ -40,6 +47,7 @@ function parseMarkdownMeta(md: string): { title: string; description: string } {
   return { title, description };
 }
 
+// One pass through all readers. Returns the best content it can get + whether it hit a wall.
 async function renderPage(url: string): Promise<Rendered> {
   let html = '', markdown = '', title = '', description = '', source = 'none';
   let httpStatus: number | null = null, error: string | null = null;
@@ -49,14 +57,14 @@ async function renderPage(url: string): Promise<Rendered> {
     raw: { html: false, status: null as number | null },
   };
 
-  // 🔥 1) RAW FETCH FIRST (Free). Works for 80% of sites.
+  // 🔥 1) RAW FETCH FIRST — free, and enough for most server-rendered sites.
   try {
     const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ProductIntelBot/1.0)' } });
     breakdown.raw.status = res.status;
     const h = await res.text();
     if (h && h.length > 300 && !isBlocked(h.slice(0, 600))) {
       const stripped = h.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-      if (stripped.length >= 800) {
+      if (stripped.length >= 800) {          // real body, not an empty SPA shell
         html = h; breakdown.raw.html = true; source = 'raw';
       }
     } else if (h && isBlocked(h.slice(0, 600))) {
@@ -64,29 +72,24 @@ async function renderPage(url: string): Promise<Rendered> {
     }
   } catch (e: any) { error = e?.message || error; }
 
-  // 🔥 2) SCRAPINGBEE (Paid). Only if raw failed or was blocked.
-  if ((!html || html.length < 500) && process.env.SCRAPINGBEE_API_KEY) {
-    try {
-      const res = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true&stealth_proxy=true&wait=3000&timeout=28000`);
-      breakdown.scrapingbee.status = res.status;
-      const h = await res.text();
-      if (h && h.length > 500 && !isBlocked(h.slice(0, 600))) {
-        html = h; breakdown.scrapingbee.html = true; source = 'scrapingbee';
-      }
-    } catch (e: any) { error = e?.message || error; }
+  // 🔥 2) Only escalate to PAID renderers if raw gave us nothing usable.
+  if (!html || html.length < 500) {
+    if (process.env.SCRAPINGBEE_API_KEY) {
+      try {
+        const res = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true&stealth_proxy=true&wait=3000&timeout=28000`);
+        breakdown.scrapingbee.status = res.status;
+        const h = await res.text();
+        if (h && h.length > 500 && !isBlocked(h.slice(0, 600))) { html = h; breakdown.scrapingbee.html = true; source = 'scrapingbee'; }
+      } catch (e: any) { error = e?.message || error; }
+    }
   }
 
-  // 🔥 3) JINA (Free-ish). Markdown fallback.
+  // 🔥 3) Jina as a final free-ish markdown fallback.
   if ((!markdown || markdown.length < 100) && (!html || html.length < 500)) {
     try {
       const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Authorization': `Bearer ${process.env.JINA_API_KEY}`, 'Accept': 'text/plain' } });
       breakdown.jina.status = res.status;
-      if (res.ok) {
-        const t = await res.text();
-        if (t && t.length > 100 && !isBlocked(t.slice(0, 600))) {
-          markdown = t; breakdown.jina.markdown = true; if (source === 'none') source = 'jina';
-        }
-      }
+      if (res.ok) { const t = await res.text(); if (t && t.length > 100 && !isBlocked(t.slice(0, 600))) { markdown = t; breakdown.jina.markdown = true; if (source === 'none') source = 'jina'; } }
     } catch (e: any) { error = e?.message || error; }
   }
 
@@ -113,6 +116,29 @@ export async function scrapePage(url: string): Promise<string> {
 
 export async function scrapePageDetailed(url: string): Promise<Rendered> {
   return renderPage(url);
+}
+
+// 🔥 Kept for other routes (like audit) so the build doesn't break.
+const INDUSTRY_PATHS: Record<string, string[]> = {
+  local:     ['', '/services', '/contact', '/about', '/reviews'],
+  ecommerce: ['', '/shop', '/collections', '/about', '/contact'],
+  saas:      ['', '/pricing', '/about', '/features', '/contact'],
+  blog:      ['', '/about', '/contact', '/work-with-me', '/blog'],
+  business:  ['', '/services', '/about', '/contact'],
+  generic:   ['', '/pricing', '/about', '/features', '/contact'],
+};
+
+export async function crawlKeyPages(baseUrl: string, industry: string = 'generic'): Promise<string> {
+  const base = baseUrl.replace(/\/$/, '');
+  const paths = INDUSTRY_PATHS[industry] || INDUSTRY_PATHS.generic;
+  const results = await Promise.allSettled(paths.map(async (path) => {
+    const url = base + path; const text = await scrapePage(url);
+    if (text && text.length > 200) { const label = path === '' ? 'HOMEPAGE' : path.toUpperCase().replace('/', ''); return `--- ${label} (${url}) ---\n${text.substring(0, 2000)}`; }
+    return null;
+  }));
+  const valid = results.filter((r): r is PromiseFulfilledResult<string> => r.status === 'fulfilled' && r.value !== null).map(r => r.value);
+  if (valid.length === 0) return '';
+  return `MULTI-PAGE SITE DATA (${industry}):\n\n${valid.join('\n\n')}`;
 }
 
 export async function searchWeb(query: string, maxResults = 3): Promise<string> {
