@@ -23,9 +23,18 @@ function parseHead(html: string): { title: string; description: string } {
   return { title, description };
 }
 
+// 🔥 Mine Jina-style markdown headers ("Title: ...", "Description: ...") into metadata.
+function parseMarkdownMeta(md: string): { title: string; description: string } {
+  let title = '', description = '';
+  const t = md.match(/^Title:\s*(.+)$/m); if (t) title = t[1].trim().slice(0, 160);
+  const d = md.match(/^Meta Description:\s*(.+)$/im) || md.match(/^Description:\s*(.+)$/im);
+  if (d) description = d[1].trim().slice(0, 240);
+  return { title, description };
+}
+
 async function tryFirecrawl(url: string): Promise<Partial<Rendered>> {
   if (!process.env.FIRECRAWL_API_KEY) return {};
-  for (let attempt = 0; attempt < 2; attempt++) { // 🔥 rule 3: retry once
+  for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const res = await fetch('https://api.firecrawl.dev/v1/scrape', {
         method: 'POST',
@@ -43,6 +52,7 @@ async function tryFirecrawl(url: string): Promise<Partial<Rendered>> {
           metadata: { title: md.title || head.title, description: md.description || head.description },
         };
       }
+      if (attempt === 1) return { httpStatus: res.status, error: `firecrawl ${res.status}` };
     } catch (e: any) { if (attempt === 1) return { error: e?.message || 'firecrawl error' }; }
   }
   return {};
@@ -60,7 +70,6 @@ async function renderPage(url: string): Promise<Rendered> {
   if (fc.httpStatus) httpStatus = fc.httpStatus;
   if (fc.error) error = fc.error;
 
-  // ScrapingBee if html still thin.
   if ((!html || html.length < 500) && process.env.SCRAPINGBEE_API_KEY) {
     try {
       const res = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true&wait=3000&timeout=25000`);
@@ -70,7 +79,7 @@ async function renderPage(url: string): Promise<Rendered> {
     } catch (e: any) { error = e?.message || error; }
   }
 
-  // 🔥 rule 3: guaranteed plain fetch of raw HTML as second check for title/meta/h1.
+  // Guaranteed plain fetch of raw HTML as second check for title/meta/h1.
   if (!html || html.length < 500) {
     try {
       const res = await fetch(url);
@@ -80,16 +89,18 @@ async function renderPage(url: string): Promise<Rendered> {
     } catch (e: any) { error = e?.message || error; }
   }
 
-  // Fill title/description from raw HTML if metadata was empty.
-  if (html) { const head = parseHead(html); if (!title) title = head.title; if (!description) description = head.description; }
-
   // Jina markdown fallback for body text.
   if (!markdown || markdown.length < 100) {
     try {
       const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Authorization': `Bearer ${process.env.JINA_API_KEY}`, 'Accept': 'text/plain' } });
-      if (res.ok) { const t = await res.text(); if (t && t.length > 100) markdown = t; }
+      if (res.ok) { const t = await res.text(); if (t && t.length > 100) { markdown = t; if (source === 'none') source = 'jina'; } }
     } catch (e: any) { error = e?.message || error; }
   }
+
+  // Fill title/description from raw HTML head if still empty.
+  if (html && (!title || !description)) { const head = parseHead(html); if (!title) title = head.title; if (!description) description = head.description; }
+  // 🔥 Fill title/description from markdown headers if STILL empty (this is what was missing).
+  if (markdown && (!title || !description)) { const mm = parseMarkdownMeta(markdown); if (!title) title = mm.title; if (!description) description = mm.description; }
 
   const stripped = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const textLen = Math.max(markdown.length, stripped.length);

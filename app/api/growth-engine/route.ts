@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { scrapePageDetailed, crawlKeyPages } from '../../../lib/enrich';
 
-const ENGINE_VERSION = 'v16-sanity';
+const ENGINE_VERSION = 'v17-markdown-parse';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 
@@ -27,9 +27,10 @@ function detectCtas(html: string, markdown: string): string[] {
   (markdown.match(/\[([^\]\n]{2,60})\]\([^)]+\)/g) || []).forEach(m => { const t = m.replace(/^\[/, '').replace(/\]\(.*$/, '').trim(); if (t && CTA_RE.test(t)) found.add(t); });
   return [...found].slice(0, 6);
 }
+// 🔥 Accept #, ##, or ### as the H1-equivalent (Jina maps page H1 to ##).
 function detectH1(html: string, markdown: string): string {
   const h = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/i); if (h) { const t = clean(h[1]); if (t) return t; }
-  const md = markdown.match(/^#\s+(.+)$/m); if (md) return md[1].trim();
+  const md = markdown.match(/^#{1,3}\s+(.+)$/m); if (md) return md[1].trim();
   return '';
 }
 function navLinks(html: string): string[] {
@@ -105,8 +106,8 @@ export async function POST(request: NextRequest) {
 
   const home = await scrapePageDetailed(productUrl).catch(() => ({ html: '', markdown: '', metadata: { title: '', description: '' }, ok: false, textLen: 0, source: 'none', httpStatus: null, error: 'scrape threw' }));
 
-  const title = home.metadata.title || clean((home.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '');
-  const metaDesc = home.metadata.description || clean((home.html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || [])[1] || '');
+  const title = home.metadata.title || clean((home.html.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '') || clean((home.markdown.match(/^Title:\s*(.+)$/m) || [])[1] || '');
+  const metaDesc = home.metadata.description || clean((home.html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || [])[1] || '') || clean((home.markdown.match(/^Meta Description:\s*(.+)$/im) || home.markdown.match(/^Description:\s*(.+)$/im) || [])[1] || '');
   const h1 = detectH1(home.html, home.markdown);
   const ctas = detectCtas(home.html, home.markdown);
   const nav = navLinks(home.html);
@@ -114,16 +115,16 @@ export async function POST(request: NextRequest) {
   const readableText = home.markdown || clean(home.html);
   const firstText300 = readableText.slice(0, 300);
 
-  // 🔥 rule 2: sanity — all-three-missing OR short text OR renderer failed = FAILED crawl.
-  const allThreeMissing = !title && !metaDesc && !h1;
-  const readable = home.ok && home.textLen >= 800 && !allThreeMissing;
+  // 🔥 Sanity: a read is FAILED only if we got nothing parseable (no title AND no heading) or too few chars.
+  // A page with a title + H1 but no meta is READABLE — missing meta is a real fix, not a failed read.
+  const readable = home.ok && home.textLen >= 800 && (title || h1);
 
   if (!readable) {
     const plan = {
       engine_version: ENGINE_VERSION, fixes: [], read_failed: true,
       message: 'We could not read this website fully, so we can\'t check it yet. Please try again or check the address.',
       generated_at: new Date().toISOString(),
-      debug: { crawlSucceeded: false, crawlError: home.error || (allThreeMissing ? 'head empty (title/meta/h1 all missing)' : 'thin content'), httpStatus: home.httpStatus, charsRead: home.textLen, titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', firstText300 },
+      debug: { crawlSucceeded: false, crawlError: home.error || (home.textLen < 800 ? 'thin content' : 'no title and no heading found'), httpStatus: home.httpStatus, charsRead: home.textLen, titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', firstText300 },
     };
     await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
     await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
