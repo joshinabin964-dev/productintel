@@ -1,20 +1,31 @@
 // lib/enrich.ts
-// Invisible accuracy layer: JS-rendered HTML + metadata extraction (ScrapingBee/Firecrawl) + fallbacks.
+// Invisible accuracy layer: JS-rendered HTML + metadata, with a guaranteed raw-HTML fallback.
 
 export interface Rendered {
   html: string;
   markdown: string;
   metadata: { title: string; description: string };
-  ok: boolean;          // renderer returned real content
-  textLen: number;      // length of readable text (markdown or stripped html)
+  ok: boolean;
+  textLen: number;
   source: string;
+  httpStatus: number | null;
+  error: string | null;
 }
 
-async function renderPage(url: string): Promise<Rendered> {
-  let html = '', markdown = '', title = '', description = '', source = 'none';
+const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
-  // 1) Firecrawl — gives markdown + html + metadata (best structured source).
-  if (process.env.FIRECRAWL_API_KEY) {
+function parseHead(html: string): { title: string; description: string } {
+  let title = '', description = '';
+  const t = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i); if (t) title = clean(t[1]).slice(0, 160);
+  const d = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) ||
+            html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i);
+  if (d) description = d[1].trim().slice(0, 240);
+  return { title, description };
+}
+
+async function tryFirecrawl(url: string): Promise<Partial<Rendered>> {
+  if (!process.env.FIRECRAWL_API_KEY) return {};
+  for (let attempt = 0; attempt < 2; attempt++) { // 🔥 rule 3: retry once
     try {
       const res = await fetch('https://api.firecrawl.dev/v1/scrape', {
         method: 'POST',
@@ -22,56 +33,76 @@ async function renderPage(url: string): Promise<Rendered> {
         body: JSON.stringify({ url, formats: ['markdown', 'html'], onlyMainContent: false, waitFor: 3500, timeout: 30000 }),
       });
       const data = await res.json();
-      html = data?.data?.html || data?.data?.rawHtml || '';
-      markdown = data?.data?.markdown || '';
-      title = data?.data?.metadata?.title || '';
-      description = data?.data?.metadata?.description || '';
-      source = 'firecrawl';
-    } catch (e) { console.warn('Firecrawl failed:', e); }
+      const html = data?.data?.html || data?.data?.rawHtml || '';
+      const markdown = data?.data?.markdown || '';
+      const md = data?.data?.metadata || {};
+      if (html || markdown) {
+        const head = parseHead(html || '');
+        return {
+          html, markdown, source: 'firecrawl', httpStatus: res.status, error: null,
+          metadata: { title: md.title || head.title, description: md.description || head.description },
+        };
+      }
+    } catch (e: any) { if (attempt === 1) return { error: e?.message || 'firecrawl error' }; }
   }
+  return {};
+}
 
-  // 2) ScrapingBee — rendered HTML only (no markdown). Fills gaps.
-  if ((!html || html.length < 300) && process.env.SCRAPINGBEE_API_KEY) {
+async function renderPage(url: string): Promise<Rendered> {
+  let html = '', markdown = '', title = '', description = '', source = 'none';
+  let httpStatus: number | null = null, error: string | null = null;
+
+  const fc = await tryFirecrawl(url);
+  if (fc.html) html = fc.html;
+  if (fc.markdown) markdown = fc.markdown;
+  if (fc.metadata) { title = fc.metadata.title; description = fc.metadata.description; }
+  if (fc.source) source = fc.source;
+  if (fc.httpStatus) httpStatus = fc.httpStatus;
+  if (fc.error) error = fc.error;
+
+  // ScrapingBee if html still thin.
+  if ((!html || html.length < 500) && process.env.SCRAPINGBEE_API_KEY) {
     try {
       const res = await fetch(`https://app.scrapingbee.com/api/v1/?api_key=${encodeURIComponent(process.env.SCRAPINGBEE_API_KEY)}&url=${encodeURIComponent(url)}&render_js=true&wait=3000&timeout=25000`);
-      if (res.ok) { const h = await res.text(); if (h && h.length > 300) { html = h; source = 'scrapingbee'; } }
-    } catch (e) { console.warn('ScrapingBee failed:', e); }
+      httpStatus = res.status;
+      const h = await res.text();
+      if (h && h.length > 500) { html = h; source = 'scrapingbee'; }
+    } catch (e: any) { error = e?.message || error; }
   }
 
-  // 3) Jina — markdown fallback.
+  // 🔥 rule 3: guaranteed plain fetch of raw HTML as second check for title/meta/h1.
+  if (!html || html.length < 500) {
+    try {
+      const res = await fetch(url);
+      httpStatus = res.status;
+      const h = await res.text();
+      if (h && h.length > 300) { html = h; if (source === 'none') source = 'raw'; }
+    } catch (e: any) { error = e?.message || error; }
+  }
+
+  // Fill title/description from raw HTML if metadata was empty.
+  if (html) { const head = parseHead(html); if (!title) title = head.title; if (!description) description = head.description; }
+
+  // Jina markdown fallback for body text.
   if (!markdown || markdown.length < 100) {
     try {
       const res = await fetch(`https://r.jina.ai/${url}`, { headers: { 'Authorization': `Bearer ${process.env.JINA_API_KEY}`, 'Accept': 'text/plain' } });
-      if (res.ok) { const t = await res.text(); if (t && t.length > 100) { markdown = t; if (source === 'none') source = 'jina'; } }
-    } catch (e) { console.warn('Jina failed:', e); }
-  }
-
-  // 4) Raw fetch — last resort (no JS).
-  if ((!html || html.length < 300) && (!markdown || markdown.length < 100)) {
-    try { const res = await fetch(url); if (res.ok) { html = await res.text(); source = 'raw'; } } catch (e) { console.warn('Raw fetch failed:', e); }
-  }
-
-  // Pull title/description from raw HTML head if metadata was empty.
-  if (!title) { const m = html.match(/<title[^>]*>([\s\S]*?)<\/title>/i); if (m) title = m[1].replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim(); }
-  if (!description) {
-    const m = html.match(/<meta[^>]+name=["']description["'][^>]+content=["']([^"']+)["']/i) || html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+name=["']description["']/i);
-    if (m) description = m[1].trim();
+      if (res.ok) { const t = await res.text(); if (t && t.length > 100) markdown = t; }
+    } catch (e: any) { error = e?.message || error; }
   }
 
   const stripped = html.replace(/<script[\s\S]*?<\/script>/gi, ' ').replace(/<style[\s\S]*?<\/style>/gi, ' ').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
   const textLen = Math.max(markdown.length, stripped.length);
   const ok = (html.length > 500 || markdown.length > 500) && textLen >= 800;
 
-  return { html, markdown, metadata: { title, description }, ok, textLen, source };
+  return { html, markdown, metadata: { title, description }, ok, textLen, source, httpStatus, error };
 }
 
-/** Back-compat: other callers still get a string. */
 export async function scrapePage(url: string): Promise<string> {
   const r = await renderPage(url);
   return r.markdown || r.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Engine uses this to get raw HTML + metadata + ok flag. */
 export async function scrapePageDetailed(url: string): Promise<Rendered> {
   return renderPage(url);
 }

@@ -2,32 +2,34 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 
+// 🔥 rule 1: debug panel visible only to you. Add/remove emails here.
+const ADMIN_EMAILS = ['navinjoshi472@gmail.com', 'joshinabin964@gmail.com', 'joshinabin2008@gmail.com'];
+
 export default function GrowthEngine() {
   const [url, setUrl] = useState('');
   const [strategy, setStrategy] = useState<any>(null);
-  const [loading, setLoading] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showAllIssues, setShowAllIssues] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
   const [runningAudit, setRunningAudit] = useState(false);
-  const [scanned, setScanned] = useState(false); // 🔥 Edit A: track whether a scan has run
+  const [scanned, setScanned] = useState(false);
+  const [isAdmin, setIsAdmin] = useState(false);
 
-  // Auto-fill URL from onboarding on load
   useEffect(() => {
-    const fetchOnboarding = async () => {
+    const init = async () => {
       const { data: { user } } = await supabase.auth.getUser();
       if (!user) return;
+      setIsAdmin(ADMIN_EMAILS.includes(user.email || ''));
       const { data } = await supabase.from('onboarding').select('product_url').eq('user_id', user.id).single();
       if (data?.product_url) setUrl(data.product_url);
     };
-    fetchOnboarding();
+    init();
   }, []);
 
   const handleGenerate = async () => {
     if (!url.trim()) { setError('Please enter a website URL'); return; }
-    setGenerating(true);
-    setError(null);
+    setGenerating(true); setError(null);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
     const res = await fetch('/api/growth-engine', {
@@ -35,9 +37,8 @@ export default function GrowthEngine() {
       body: JSON.stringify({ url: url.trim() })
     });
     const data = await res.json();
-    setScanned(true); // 🔥 Edit B: mark that a scan happened (success or failure)
-    if (res.ok) { setStrategy(data); }
-    else { setError(data.error || 'Generation failed. Check the URL and try again.'); }
+    setScanned(true);
+    if (res.ok) { setStrategy(data); } else { setError(data.error || 'Generation failed. Check the URL and try again.'); }
     setGenerating(false);
   };
 
@@ -46,49 +47,44 @@ export default function GrowthEngine() {
     setRunningAudit(true);
     const { data: { user } } = await supabase.auth.getUser();
     if (!user) return;
-    const res = await fetch('/api/website-audit', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-      body: JSON.stringify({ url: url.trim() })
-    });
-    if (res.ok) {
-      window.open('/dashboard/brief/print', '_blank');
-    } else {
-      const data = await res.json();
-      alert(data.error || 'Audit failed. Check the URL and try again.');
-    }
+    const res = await fetch('/api/website-audit', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id }, body: JSON.stringify({ url: url.trim() }) });
+    if (res.ok) { window.open('/dashboard/brief/print', '_blank'); }
+    else { const d = await res.json(); alert(d.error || 'Audit failed.'); }
     setRunningAudit(false);
   };
 
   const handleCopy = (text: string, index: number) => {
-    navigator.clipboard.writeText(text);
-    setCopiedIndex(index);
+    navigator.clipboard.writeText(text); setCopiedIndex(index);
     setTimeout(() => setCopiedIndex(null), 2000);
   };
 
-  // 🔥 Edit C1: show the input form ONLY before any scan has run
+  const DebugPanel = () => {
+    if (!isAdmin || !strategy?.debug) return null;
+    const d = strategy.debug;
+    return (
+      <div className="mb-8 bg-slate-900 text-slate-200 rounded-xl p-4 text-[11px] font-mono space-y-1">
+        <div className="text-emerald-400 font-bold uppercase mb-2">🔧 Debug (admin)</div>
+        <div>Crawl: <span className={d.crawlSucceeded ? 'text-emerald-400' : 'text-red-400'}>{d.crawlSucceeded ? 'SUCCESS' : 'FAILED'}</span>{d.crawlError ? ` — ${d.crawlError}` : ''}{d.httpStatus ? ` (HTTP ${d.httpStatus})` : ''}{d.source ? ` [${d.source}]` : ''}</div>
+        <div>Chars read: {d.charsRead}</div>
+        <div>Title: {d.titleRead}</div>
+        <div>Meta: {d.metaRead}</div>
+        <div>H1: {d.h1Read}</div>
+        <div className="text-slate-400 break-all">First 300: {d.firstText300}</div>
+      </div>
+    );
+  };
+
   if (!scanned) {
     return (
       <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
           <div className="text-6xl mb-4">🎯</div>
           <h1 className="text-2xl font-bold text-slate-900 mb-2">Get Your Top Fixes</h1>
-          <p className="text-slate-600 max-w-lg mx-auto mb-8">
-            Paste any website URL. We'll scan it and show you the highest-impact fixes — plain English, ready to copy.
-          </p>
+          <p className="text-slate-600 max-w-lg mx-auto mb-8">Paste any website URL. We'll scan it and show you the highest-impact fixes — plain English, ready to copy.</p>
           <div className="max-w-xl mx-auto space-y-4">
-            <input
-              type="url"
-              value={url}
-              onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://your-website.com"
-              className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
-            />
+            <input type="url" value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://your-website.com" className="w-full px-4 py-3 border border-slate-200 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-indigo-500/20" />
             {error && <p className="text-red-600 text-sm">{error}</p>}
-            <button
-              onClick={handleGenerate}
-              disabled={generating}
-              className="w-full px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center justify-center gap-2"
-            >
+            <button onClick={handleGenerate} disabled={generating} className="w-full px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg flex items-center justify-center gap-2">
               {generating ? 'Scanning...' : '🔍 Find My Top Fixes'}
             </button>
           </div>
@@ -97,30 +93,20 @@ export default function GrowthEngine() {
     );
   }
 
-  // 🔥 Edit C2: after a scan, show the read-failed / no-fixes state instead of the input form
   if (!strategy?.fixes || strategy.fixes.length === 0) {
     return (
-      <div className="p-6 md:p-8 max-w-4xl mx-auto text-center">
+      <div className="p-6 md:p-8 max-w-3xl mx-auto text-center">
+        <DebugPanel />
         <div className="bg-white border border-slate-200 rounded-2xl p-12 shadow-sm">
           <div className="text-6xl mb-4">{strategy?.read_failed ? '🔌' : '✅'}</div>
-          <h1 className="text-2xl font-bold text-slate-900 mb-2">
-            {strategy?.read_failed ? 'Could not fully read this site' : 'No critical issues found'}
-          </h1>
-          <p className="text-slate-600 max-w-lg mx-auto mb-8">
-            {strategy?.message || 'Your site looks healthy on the checks we can run.'}
-          </p>
-          <button
-            onClick={() => { setScanned(false); setStrategy(null); setError(null); }}
-            className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-lg"
-          >
-            ↺ Try again
-          </button>
+          <h1 className="text-2xl font-bold text-slate-900 mb-2">{strategy?.read_failed ? 'Could not read this site' : 'No critical issues found'}</h1>
+          <p className="text-slate-600 max-w-lg mx-auto mb-8">{strategy?.message || 'Your site looks healthy on the checks we can run.'}</p>
+          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); }} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-lg">↺ Try again</button>
         </div>
       </div>
     );
   }
 
-  // RESULTS STATE: Top Fixes + "Run Full Audit" upsell
   const sortedFixes = [...strategy.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0));
   const topFixes = sortedFixes.slice(0, 3);
   const otherFixes = sortedFixes.slice(3);
@@ -133,26 +119,19 @@ export default function GrowthEngine() {
           <p className="text-slate-600 mt-1">For <span className="font-mono text-sm">{url}</span></p>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">
-            {strategy.engine_version || 'v15-verified'}
-          </span>
-          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">
-            ↺ New Scan
-          </button>
+          <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v16-sanity'}</span>
+          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">↺ New Scan</button>
         </div>
       </div>
 
-      {/* Upsell: Run Full Audit */}
+      <DebugPanel />
+
       <div className="mb-8 bg-gradient-to-r from-indigo-50 to-purple-50 border border-indigo-200 rounded-xl p-6 flex items-center justify-between">
         <div>
           <h3 className="text-lg font-bold text-slate-900 mb-1">Want the full 21-point deep dive?</h3>
           <p className="text-sm text-slate-600">Get Core Web Vitals, SEO audit, competitor spy, UI/UX analysis, and a branded PDF report.</p>
         </div>
-        <button
-          onClick={handleRunFullAudit}
-          disabled={runningAudit}
-          className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg whitespace-nowrap"
-        >
+        <button onClick={handleRunFullAudit} disabled={runningAudit} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50 shadow-lg whitespace-nowrap">
           {runningAudit ? 'Running Audit...' : '🚀 Run Full Audit'}
         </button>
       </div>
@@ -169,22 +148,17 @@ export default function GrowthEngine() {
               </div>
               <div className="flex flex-col items-end gap-1">
                 <div className="flex gap-1 flex-wrap justify-end">
-                  {fix.sources.map((source: string) => (
-                    <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">
-                      {source}
-                    </span>
-                  ))}
+                  {/* 🔥 rule 5: only show the pill when data was actually read */}
+                  {fix.sources.map((source: string) => fix.verified ? (
+                    <span key={source} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded-full uppercase">{source}</span>
+                  ) : null)}
                 </div>
-                <span className="text-[10px] text-slate-400 font-medium">
-                  {fix.confidence ?? '?'} {fix.confidence === 1 ? 'source agrees' : 'sources agree'}
-                </span>
+                <span className="text-[10px] text-slate-400 font-medium">{fix.confidence ?? '?'} {fix.confidence === 1 ? 'source agrees' : 'sources agree'}</span>
               </div>
             </div>
 
             <div className="bg-amber-50 rounded-lg p-4 mb-4 border border-amber-100">
-              <div className="text-xs font-bold text-amber-800 mb-2 uppercase flex items-center gap-1">
-                <span>💡</span> Why this matters to your business
-              </div>
+              <div className="text-xs font-bold text-amber-800 mb-2 uppercase flex items-center gap-1"><span>💡</span> Why this matters to your business</div>
               <p className="text-sm text-amber-900 font-medium">{fix.before}</p>
             </div>
 
@@ -192,61 +166,38 @@ export default function GrowthEngine() {
               <div className="text-xs font-bold text-slate-500 mb-2 uppercase">Evidence from your page</div>
               <ul className="space-y-2">
                 {fix.evidence.map((quote: string, j: number) => (
-                  <li key={j} className="text-sm text-slate-700 flex gap-2">
-                    <span className="text-slate-400 mt-1">•</span> "{quote}"
-                  </li>
+                  <li key={j} className="text-sm text-slate-700 flex gap-2"><span className="text-slate-400 mt-1">•</span> "{quote}"</li>
                 ))}
               </ul>
             </div>
 
             <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
-              <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1">
-                <span>✅</span> What to do next
-              </div>
+              <div className="text-xs font-bold text-emerald-700 mb-1 uppercase flex items-center gap-1"><span>✅</span> What to do next</div>
               <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
             </div>
-            
+
             {fix.after.includes('[') && (
-              <p className="text-[10px] text-amber-600 mt-3 flex items-center gap-1 font-medium">
-                ⚠️ Replace any [BRACKETED] text with your real data before publishing.
-              </p>
+              <p className="text-[10px] text-amber-600 mt-3 flex items-center gap-1 font-medium">⚠️ Replace any [BRACKETED] text with your real data before publishing.</p>
             )}
 
             {fix.copy_ready && (
               <div className="mt-4 bg-slate-900 rounded-lg p-4 border border-slate-700 relative">
-                <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1">
-                  <span>📋</span> Ready-to-copy fix
-                </div>
-                <div className="text-sm font-mono text-emerald-400 break-words pr-10">
-                  {fix.copy_ready}
-                </div>
-                <button
-                  onClick={() => handleCopy(fix.copy_ready, i)}
-                  className="absolute top-4 right-4 p-2 bg-slate-700 hover:bg-slate-600 text-white rounded transition flex items-center justify-center"
-                  title="Copy to clipboard"
-                >
-                  {copiedIndex === i ? (
-                    <span className="text-xs font-bold text-emerald-400">Copied!</span>
-                  ) : (
-                    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>
-                  )}
+                <div className="text-xs font-bold text-slate-400 mb-2 uppercase flex items-center gap-1"><span>📋</span> Ready-to-copy fix</div>
+                <div className="text-sm font-mono text-emerald-400 break-words pr-10">{fix.copy_ready}</div>
+                <button onClick={() => handleCopy(fix.copy_ready, i)} className="absolute top-4 right-4 p-2 bg-slate-700 hover:bg-slate-600 text-white rounded transition flex items-center justify-center" title="Copy to clipboard">
+                  {copiedIndex === i ? <span className="text-xs font-bold text-emerald-400">Copied!</span> : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>}
                 </button>
               </div>
             )}
 
-            <div className="mt-4 pt-4 border-t border-slate-100">
-              <p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p>
-            </div>
+            <div className="mt-4 pt-4 border-t border-slate-100"><p className="text-xs text-slate-500"><strong>Strategy:</strong> {fix.action}</p></div>
           </div>
         ))}
       </div>
 
       {otherFixes.length > 0 && (
         <div className="mt-8">
-          <button 
-            onClick={() => setShowAllIssues(!showAllIssues)}
-            className="w-full py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center justify-center gap-2 shadow-sm"
-          >
+          <button onClick={() => setShowAllIssues(!showAllIssues)} className="w-full py-3 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-sm font-bold rounded-lg transition flex items-center justify-center gap-2 shadow-sm">
             {showAllIssues ? 'Hide additional issues' : `See all issues (${otherFixes.length})`}
             <svg className={`w-4 h-4 transition-transform ${showAllIssues ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" /></svg>
           </button>
@@ -255,26 +206,11 @@ export default function GrowthEngine() {
               {otherFixes.map((fix: any, i: number) => (
                 <div key={i} className="bg-white border border-slate-200 rounded-xl p-6 shadow-sm opacity-90">
                   <div className="flex items-start justify-between mb-4">
-                    <div>
-                      <div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Additional Issue</div>
-                      <h3 className="text-lg font-bold text-slate-900">{fix.title}</h3>
-                    </div>
-                    <div className="flex gap-1 flex-wrap justify-end">
-                      {fix.sources.map((source: string) => (
-                        <span key={source} className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-1 rounded-full uppercase">
-                          {source}
-                        </span>
-                      ))}
-                    </div>
+                    <div><div className="text-xs font-bold text-slate-500 uppercase tracking-wider mb-1">Additional Issue</div><h3 className="text-lg font-bold text-slate-900">{fix.title}</h3></div>
+                    <div className="flex gap-1 flex-wrap justify-end">{fix.sources.map((source: string) => fix.verified ? <span key={source} className="text-[10px] font-bold bg-slate-100 text-slate-600 px-2 py-1 rounded-full uppercase">{source}</span> : null)}</div>
                   </div>
-                  <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100">
-                    <div className="text-xs font-bold text-slate-500 mb-2 uppercase">The Problem</div>
-                    <p className="text-sm text-slate-700">{fix.before}</p>
-                  </div>
-                  <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100">
-                    <div className="text-xs font-bold text-emerald-700 mb-1 uppercase">The Fix</div>
-                    <p className="text-sm font-bold text-emerald-900">{fix.after}</p>
-                  </div>
+                  <div className="bg-slate-50 rounded-lg p-4 mb-4 border border-slate-100"><div className="text-xs font-bold text-slate-500 mb-2 uppercase">The Problem</div><p className="text-sm text-slate-700">{fix.before}</p></div>
+                  <div className="bg-emerald-50 rounded-lg p-4 border border-emerald-100"><div className="text-xs font-bold text-emerald-700 mb-1 uppercase">The Fix</div><p className="text-sm font-bold text-emerald-900">{fix.after}</p></div>
                 </div>
               ))}
             </div>
