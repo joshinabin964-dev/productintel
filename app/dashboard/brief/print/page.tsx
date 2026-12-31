@@ -2,7 +2,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../../../../lib/supabaseClient';
 
-// 🔥 NEW: citation sanitizer (keeps [BRACKETED] slots, strips [[1]] junk)
 const stripCitations = (s: string) => (s || '')
   .replace(/\s*\(\s*source\s*\[\[\d+\]\]\s*\)/gi, '')
   .replace(/\s*\(\s*source\s*\[\d+\]\s*\)/gi, '')
@@ -16,6 +15,59 @@ const sanitizeBrief = (b: any) => {
   if (Array.isArray(out.plan)) out.plan = out.plan.map((w: any) => ({ ...w, actions: Array.isArray(w.actions) ? w.actions.map(stripCitations) : w.actions }));
   return out;
 };
+
+// 🔥 NEW: detects [BRACKETED] placeholders and renders them as inline editable inputs.
+// Plain text renders as <span>. Brackets render as <input> with a subtle highlight.
+// Edits are stored in a map keyed by `${blockKey}-${bracketIndex}` so they persist across re-renders.
+function EditableText({ text, blockKey, className = '' }: { text: string; blockKey: string; className?: string }) {
+  const [edits, setEdits] = useState<Record<string, string>>({});
+
+  if (!text) return null;
+
+  // Split text into segments: plain text and [BRACKETED] placeholders
+  const segments: { type: 'text' | 'bracket'; value: string; index: number }[] = [];
+  const regex = /\[([^\]]+)\]/g;
+  let lastIndex = 0;
+  let match;
+  let bracketIndex = 0;
+
+  while ((match = regex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      segments.push({ type: 'text', value: text.slice(lastIndex, match.index), index: -1 });
+    }
+    segments.push({ type: 'bracket', value: match[1], index: bracketIndex });
+    bracketIndex++;
+    lastIndex = match.index + match[0].length;
+  }
+  if (lastIndex < text.length) {
+    segments.push({ type: 'text', value: text.slice(lastIndex), index: -1 });
+  }
+
+  if (segments.length === 0) return <span className={className}>{text}</span>;
+
+  return (
+    <span className={className}>
+      {segments.map((seg, i) => {
+        if (seg.type === 'text') return <span key={`${blockKey}-t-${i}`}>{seg.value}</span>;
+        const key = `${blockKey}-b-${seg.index}`;
+        const currentValue = edits[key] || seg.value;
+        return (
+          <span key={key} className="inline-flex items-center group relative">
+            <input
+              type="text"
+              value={currentValue}
+              onChange={(e) => setEdits(prev => ({ ...prev, [key]: e.target.value }))}
+              className="inline-block px-1.5 py-0.5 mx-0.5 bg-yellow-100 border border-yellow-300 rounded text-yellow-900 font-medium text-sm min-w-[60px] focus:outline-none focus:ring-2 focus:ring-yellow-400 focus:bg-white print:bg-transparent print:border-0 print:px-0 print:py-0 print:rounded-none"
+              placeholder={seg.value}
+              title={`Click to edit: ${seg.value}`}
+            />
+            <span className="absolute -top-1 -right-1 text-[8px] text-yellow-600 opacity-0 group-hover:opacity-100 print:hidden">✎</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
 
 export default function BriefPrint() {
   const [brief, setBrief] = useState<any>(null);
@@ -179,7 +231,7 @@ export default function BriefPrint() {
               <h1 className="text-5xl font-extrabold text-slate-900 leading-tight mb-6">
                 Strategic Growth &<br />Conversion Audit
               </h1>
-              <p className="text-xl text-slate-600">Prepared for {preparedFor || 'your product'}'s next phase of scaling.</p>
+              <p className="text-xl text-slate-600">Prepared for <EditableText text={preparedFor || 'your product'} blockKey="cover-prepared-for" className="font-semibold text-slate-900" />'s next phase of scaling.</p>
             </div>
             <div className="space-y-4">
               <div className="flex justify-between border-t border-slate-200 pt-4">
@@ -205,7 +257,6 @@ export default function BriefPrint() {
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">1. Executive Summary</h2>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center mb-8">
-              {/* 🔥 FIX: Stray 79 number — changed to flex container so it doesn't float away in print */}
               <div className="flex flex-col items-center justify-center">
                 <div className="relative w-32 h-32 flex items-center justify-center">
                   <svg className="absolute w-full h-full transform -rotate-90">
@@ -217,7 +268,11 @@ export default function BriefPrint() {
                 <span className="text-xs font-bold text-slate-500 uppercase mt-2">Overall Health</span>
               </div>
               <div className="md:col-span-2 space-y-3">
-                {storyParagraphs.map((p: string, i: number) => <p key={i} className="text-sm md:text-base text-slate-700 leading-relaxed">{p}</p>)}
+                {storyParagraphs.map((p: string, i: number) => (
+                  <p key={i} className="text-sm md:text-base text-slate-700 leading-relaxed">
+                    <EditableText text={p} blockKey={`story-${i}`} />
+                  </p>
+                ))}
               </div>
             </div>
             
@@ -226,7 +281,8 @@ export default function BriefPrint() {
               <ul className="space-y-3">
                 {brief?.proof?.map((point: string, i: number) => (
                   <li key={i} className="flex gap-3 text-slate-700">
-                    <span className="text-indigo-500 font-bold mt-1">✓</span> {point}
+                    <span className="text-indigo-500 font-bold mt-1">✓</span>
+                    <EditableText text={point} blockKey={`proof-${i}`} />
                   </li>
                 ))}
               </ul>
@@ -243,7 +299,7 @@ export default function BriefPrint() {
                 {fixes.fixes.slice(0, 3).map((fix: any, i: number) => (
                   <div key={i} className="avoid-break border border-slate-200 rounded-xl p-6 bg-white shadow-sm">
                     <div className="flex items-center justify-between mb-4 border-b border-slate-100 pb-3">
-                      <h3 className="text-xl font-bold text-slate-900">Fix #{i + 1}: {fix.title}</h3>
+                      <h3 className="text-xl font-bold text-slate-900">Fix #{i + 1}: <EditableText text={fix.title} blockKey={`fix-title-${i}`} /></h3>
                       <div className="flex gap-1 flex-wrap justify-end">
                         {fix.sources?.map((s: string) => (
                           <span key={s} className="text-[10px] font-bold bg-indigo-100 text-indigo-700 px-2 py-1 rounded uppercase">{s}</span>
@@ -255,13 +311,19 @@ export default function BriefPrint() {
                       <div className="text-xs font-bold text-amber-800 uppercase mb-1 flex items-center gap-1">
                         <span>💡</span> Why this matters to your business
                       </div>
-                      <p className="text-sm text-slate-700 bg-amber-50 p-3 rounded border border-amber-100">{fix.before}</p>
+                      <p className="text-sm text-slate-700 bg-amber-50 p-3 rounded border border-amber-100">
+                        <EditableText text={fix.before} blockKey={`fix-before-${i}`} />
+                      </p>
                     </div>
 
                     <div className="mb-4">
                       <div className="text-xs font-bold text-slate-500 uppercase mb-1">Evidence from your page</div>
                       <ul className="list-disc ml-5 text-sm text-slate-700 space-y-1">
-                        {fix.evidence?.map((quote: string, j: number) => <li key={j}>"{quote}"</li>)}
+                        {fix.evidence?.map((quote: string, j: number) => (
+                          <li key={j}>
+                            <EditableText text={`"${quote}"`} blockKey={`fix-evidence-${i}-${j}`} />
+                          </li>
+                        ))}
                       </ul>
                     </div>
 
@@ -269,7 +331,9 @@ export default function BriefPrint() {
                       <div className="text-xs font-bold text-emerald-800 uppercase mb-1 flex items-center gap-1">
                         <span>✅</span> Recommended Action
                       </div>
-                      <p className="text-sm font-bold text-slate-900 bg-emerald-50 p-3 rounded border border-emerald-100">{fix.after}</p>
+                      <p className="text-sm font-bold text-slate-900 bg-emerald-50 p-3 rounded border border-emerald-100">
+                        <EditableText text={fix.after} blockKey={`fix-after-${i}`} />
+                      </p>
                     </div>
 
                     {fix.copy_ready && (
@@ -278,7 +342,7 @@ export default function BriefPrint() {
                           <span>📋</span> Ready-to-Copy Asset
                         </div>
                         <div className="bg-slate-900 text-emerald-400 font-mono text-sm p-3 rounded border border-slate-700 break-words">
-                          {fix.copy_ready}
+                          <EditableText text={fix.copy_ready} blockKey={`fix-copy-${i}`} className="text-emerald-400" />
                         </div>
                       </div>
                     )}
@@ -319,7 +383,6 @@ export default function BriefPrint() {
 
           {/* PAGE 5: UI/UX + CONVERSION */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
-            {/* 🔥 FIX: Hide UI/UX section entirely if no screenshots or text data exist */}
             {(() => {
               const hasDesktop = crawl?.pageScreenshotDesktop || (sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && !/not measured/i.test(sections['2_ui']));
               const hasMobile = crawl?.pageScreenshotMobile || (sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && !/not measured/i.test(sections['10_responsive']));
@@ -334,7 +397,11 @@ export default function BriefPrint() {
                         <div className="aspect-video bg-slate-100 rounded-lg overflow-hidden border border-slate-200 flex items-center justify-center">
                           {crawl?.pageScreenshotDesktop ? <img src={crawl.pageScreenshotDesktop} alt="Desktop" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-sm p-4 text-center">Screenshot unavailable.</span>}
                         </div>
-                        {sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && !/not measured/i.test(sections['2_ui']) && <p className="text-xs text-slate-600 mt-2">{sections['2_ui']}</p>}
+                        {sections['2_ui'] && sections['2_ui'] !== 'Data unavailable' && !/not measured/i.test(sections['2_ui']) && (
+                          <p className="text-xs text-slate-600 mt-2">
+                            <EditableText text={sections['2_ui']} blockKey="section-2-ui" />
+                          </p>
+                        )}
                       </div>
                     )}
                     {hasMobile && (
@@ -343,7 +410,11 @@ export default function BriefPrint() {
                         <div className="aspect-[9/16] max-h-[300px] bg-slate-100 rounded-lg overflow-hidden border border-slate-200 mx-auto w-full max-w-[200px] flex items-center justify-center">
                           {crawl?.pageScreenshotMobile ? <img src={crawl.pageScreenshotMobile} alt="Mobile" className="w-full h-full object-cover" /> : <span className="text-slate-400 text-xs p-4 text-center">Screenshot unavailable.</span>}
                         </div>
-                        {sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && !/not measured/i.test(sections['10_responsive']) && <p className="text-xs text-slate-600 mt-2">{sections['10_responsive']}</p>}
+                        {sections['10_responsive'] && sections['10_responsive'] !== 'Data unavailable' && !/not measured/i.test(sections['10_responsive']) && (
+                          <p className="text-xs text-slate-600 mt-2">
+                            <EditableText text={sections['10_responsive']} blockKey="section-10-responsive" />
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
@@ -359,24 +430,38 @@ export default function BriefPrint() {
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
               <div className={`p-3 rounded-lg border ${ctaFinding ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
                 <div className="text-xs font-bold text-slate-700 mb-1">CTA</div>
-                <div className="text-xs text-slate-600">{ctaFinding ? ctaFinding.finding : 'No CTA issue flagged in this scan.'}</div>
+                <div className="text-xs text-slate-600">
+                  {ctaFinding ? <EditableText text={ctaFinding.finding} blockKey="cta-finding" /> : 'No CTA issue flagged in this scan.'}
+                </div>
               </div>
               <div className={`p-3 rounded-lg border ${trustFinding ? 'bg-amber-50 border-amber-200' : 'bg-slate-50 border-slate-100'} avoid-break`}>
                 <div className="text-xs font-bold text-slate-700 mb-1">Trust Signals</div>
-                <div className="text-xs text-slate-600">{trustFinding ? trustFinding.finding : 'No trust-signal issue flagged in this scan.'}</div>
+                <div className="text-xs text-slate-600">
+                  {trustFinding ? <EditableText text={trustFinding.finding} blockKey="trust-finding" /> : 'No trust-signal issue flagged in this scan.'}
+                </div>
               </div>
             </div>
           </div>
 
-          {/* PAGE 6: CONTENT + COMPETITOR (expanded) */}
+          {/* PAGE 6: CONTENT + COMPETITOR */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
             <h2 className="text-3xl font-bold text-slate-900 mb-8 border-b-2 border-indigo-100 pb-4">6. Content Analysis</h2>
             <div className="space-y-3 mb-12">
               {sections['14_content'] && sections['14_content'] !== 'Data unavailable' && (
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break"><h3 className="text-sm font-bold text-slate-900 mb-1">Value Proposition</h3><p className="text-sm text-slate-700">{sections['14_content']}</p></div>
+                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
+                  <h3 className="text-sm font-bold text-slate-900 mb-1">Value Proposition</h3>
+                  <p className="text-sm text-slate-700">
+                    <EditableText text={sections['14_content']} blockKey="section-14-content" />
+                  </p>
+                </div>
               )}
               {sections['15_footer'] && sections['15_footer'] !== 'Data unavailable' && (
-                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break"><h3 className="text-sm font-bold text-slate-900 mb-1">Footer</h3><p className="text-sm text-slate-700">{sections['15_footer']}</p></div>
+                <div className="p-4 bg-slate-50 rounded-lg border border-slate-100 avoid-break">
+                  <h3 className="text-sm font-bold text-slate-900 mb-1">Footer</h3>
+                  <p className="text-sm text-slate-700">
+                    <EditableText text={sections['15_footer']} blockKey="section-15-footer" />
+                  </p>
+                </div>
               )}
               {(!sections['14_content'] || sections['14_content'] === 'Data unavailable') && (!sections['15_footer'] || sections['15_footer'] === 'Data unavailable') && (
                 <p className="text-sm text-slate-500">No content analysis captured — run a fresh audit with the text crawler enabled.</p>
@@ -400,25 +485,40 @@ export default function BriefPrint() {
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                           <div>
                             <div className="text-xs font-bold text-indigo-600 uppercase mb-1">💰 Pricing Model</div>
-                            <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-100">{a.pricing_summary || 'Not publicly available.'}</p>
+                            <p className="text-xs text-slate-700 bg-white p-2 rounded border border-slate-100">
+                              <EditableText text={a.pricing_summary || 'Not publicly available.'} blockKey={`comp-pricing-${i}`} />
+                            </p>
                           </div>
                           <div>
                             <div className="text-xs font-bold text-indigo-600 uppercase mb-1">🔑 Core Features</div>
                             {feats.length > 0 ? (
-                              <ul className="list-disc ml-4 text-xs text-slate-700 space-y-0.5">{feats.map((f: string, j: number) => <li key={j}>{f}</li>)}</ul>
+                              <ul className="list-disc ml-4 text-xs text-slate-700 space-y-0.5">
+                                {feats.map((f: string, j: number) => (
+                                  <li key={j}>
+                                    <EditableText text={f} blockKey={`comp-feature-${i}-${j}`} />
+                                  </li>
+                                ))}
+                              </ul>
                             ) : <p className="text-xs text-slate-400">Not stated.</p>}
                           </div>
-                          {/* 🔥 FIX: Only render Fatal Flaws if there are actual flaws */}
                           {flaws.length > 0 && (
                             <div className="md:col-span-2">
                               <div className="text-xs font-bold text-red-600 uppercase mb-1">💣 Fatal Flaws</div>
-                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">{flaws.map((f: string, j: number) => <div key={j} className="bg-red-50 border border-red-100 p-2 rounded text-xs text-red-800">⚠️ {f}</div>)}</div>
+                              <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+                                {flaws.map((f: string, j: number) => (
+                                  <div key={j} className="bg-red-50 border border-red-100 p-2 rounded text-xs text-red-800">
+                                    ⚠️ <EditableText text={f} blockKey={`comp-flaw-${i}-${j}`} />
+                                  </div>
+                                ))}
+                              </div>
                             </div>
                           )}
                           {a.kill_shot && (
                             <div className="md:col-span-2 bg-emerald-50 border border-emerald-200 p-3 rounded-lg">
                               <div className="text-xs font-bold text-emerald-800 uppercase mb-1">⚔️ The Kill Shot</div>
-                              <p className="text-xs text-emerald-900 font-medium">{a.kill_shot}</p>
+                              <p className="text-xs text-emerald-900 font-medium">
+                                <EditableText text={a.kill_shot} blockKey={`comp-killshot-${i}`} />
+                              </p>
                             </div>
                           )}
                         </div>
@@ -432,7 +532,6 @@ export default function BriefPrint() {
 
           {/* PAGE 7: TECHNICAL + PRIORITY */}
           <div className="p-12 min-h-[297mm] print:min-h-[297mm] page-break">
-            {/* 🔥 FIX: Hide "Not assessed" badges and hide section if all are unknown */}
             {(() => {
               const techItems = [
                 { label: 'HTTPS', status: (audit.target_url || '').startsWith('https') ? 'pass' : 'fail' },
@@ -488,7 +587,12 @@ export default function BriefPrint() {
                   </div>
                   <div className="space-y-2">
                     {findings.slice(0, 3).map((f: any, i: number) => (
-                      <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg avoid-break"><div className="text-xs font-bold text-red-900 mb-1">{f.risk} Risk</div><div className="text-xs text-red-800">{f.finding}</div></div>
+                      <div key={i} className="p-3 bg-red-50 border border-red-100 rounded-lg avoid-break">
+                        <div className="text-xs font-bold text-red-900 mb-1">{f.risk} Risk</div>
+                        <div className="text-xs text-red-800">
+                          <EditableText text={f.finding} blockKey={`finding-${i}`} />
+                        </div>
+                      </div>
                     ))}
                   </div>
                 </div>
@@ -503,14 +607,19 @@ export default function BriefPrint() {
               {brief?.plan?.map((week: any, i: number) => (
                 <div key={i} className="flex gap-6 avoid-break">
                   <div className="w-24 flex-shrink-0">
-                    <div className="text-sm font-bold text-indigo-600 uppercase">{week.week}</div>
+                    <div className="text-sm font-bold text-indigo-600 uppercase">
+                      <EditableText text={week.week} blockKey={`plan-week-${i}`} />
+                    </div>
                   </div>
                   <div className="flex-1 border-l-2 border-slate-100 pl-6">
-                    <h3 className="text-lg font-bold text-slate-900 mb-3">{week.focus}</h3>
+                    <h3 className="text-lg font-bold text-slate-900 mb-3">
+                      <EditableText text={week.focus} blockKey={`plan-focus-${i}`} />
+                    </h3>
                     <ul className="space-y-2">
                       {week.actions?.map((action: string, j: number) => (
                         <li key={j} className="text-slate-700 flex gap-2 text-sm">
-                          <span className="text-slate-400">•</span> {action}
+                          <span className="text-slate-400">•</span>
+                          <EditableText text={action} blockKey={`plan-action-${i}-${j}`} />
                         </li>
                       ))}
                     </ul>
@@ -520,7 +629,9 @@ export default function BriefPrint() {
             </div>
             
             <div className="mt-20 pt-8 border-t border-slate-200 text-center">
-              <p className="text-xs text-slate-400">Prepared by {brandLabel} for {preparedFor || 'Client'}. Confidential.</p>
+              <p className="text-xs text-slate-400">
+                Prepared by <EditableText text={brandLabel} blockKey="footer-brand" className="font-medium text-slate-600" /> for <EditableText text={preparedFor || 'Client'} blockKey="footer-client" className="font-medium text-slate-600" />. Confidential.
+              </p>
               <p className="text-[10px] text-slate-300 mt-1">This report was generated using AI analysis. Verify critical data points before making financial decisions.</p>
             </div>
           </div>
