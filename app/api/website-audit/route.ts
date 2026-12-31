@@ -2,10 +2,13 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { crawlKeyPages, searchWeb } from '../../../lib/enrich';
 
-export const maxDuration = 60; // 🔥 FIX: this route chains 3 parallel calls + orchestrator; default 10s Hobby timeout was killing it
+export const maxDuration = 60;
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const SCRAPER_VERSION = 'firecrawl-js-render-2-reachability'; // bumped: forces fresh re-scrape so old caches don't lack the new fields
+const SCRAPER_VERSION = 'firecrawl-js-render-3-clean-fix'; // bumped: forces fresh re-scrape so old broken caches don't replay
+
+// 🔥 THE FIX: this helper was used but never defined → ReferenceError: clean is not defined
+const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 
 function industryLens(industry: string): string {
   if (industry === 'local') {
@@ -51,15 +54,10 @@ async function getPageSpeedData(url: string) {
     const data = await res.json();
     const lab = data?.lighthouseResult;
     if (!lab) return null;
-    // 🔥 FIX: keep the exact same shape (so all existing pageSpeed.audits / pageSpeed.categories lines still work)
-    // but ALSO attach the real-user (CrUX) data that was previously thrown away.
     return { ...lab, _field: data?.loadingExperience || null };
   } catch (e) { return null; }
 }
 
-// 🔥 NEW: plain fetch for the homepage HTML, used ONLY for the reachability attribute checks.
-// No dependency on enrich's render chain → cannot break the build. If it returns a bot page or fails,
-// reachability is reported as "couldn't check" (never "missing").
 async function getRawHtml(url: string): Promise<string> {
   try {
     const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ProductIntelBot/1.0)' } });
@@ -68,12 +66,10 @@ async function getRawHtml(url: string): Promise<string> {
   } catch { return ''; }
 }
 
-// 🔥 NEW (point 1): customers-can-reach-you checklist. pass / fail / couldn't check.
 function checkReachability(html: string, text: string) {
   const blocked = /checking your browser|just a moment|verify you are human|attention required|cf-chl|captcha/i.test((html || '').slice(0, 600));
   const noHtml = !html || html.length < 200 || blocked;
   const t = (text || '').toLowerCase();
-  const h = (html || '').toLowerCase();
   const mk = (verifiable: boolean, ok: boolean) => noHtml || !verifiable ? "couldn't check" : (ok ? 'pass' : 'fail');
 
   const phoneVisible = /\+?\d[\d\s-]{7,}/.test(text || '');
@@ -96,7 +92,6 @@ function checkReachability(html: string, text: string) {
   };
 }
 
-// 🔥 NEW (point 3): real-user CWV from loadingExperience. Only report metrics the API returned.
 function getFieldCwv(field: any) {
   if (!field || !field.metrics) return null;
   const m = field.metrics;
@@ -104,7 +99,6 @@ function getFieldCwv(field: any) {
   return { lcp: pick('LCP'), inp: pick('INP'), cls: pick('CLS'), overall: field.overall_category || null };
 }
 
-// 🔥 NEW (point 3): Google Maps/Reviews. Returns couldn't check when no key — never fabricates.
 async function getGooglePlacesData(name: string) {
   const key = process.env.GOOGLE_PLACES_API_KEY || '';
   if (!key || !name) return { status: "couldn't check", reason: !key ? 'Google Places API key not configured' : 'Business name could not be determined' };
@@ -179,7 +173,6 @@ Output ONLY valid JSON:
   } catch (e) { return 'Text audit failed.'; }
 }
 
-// 🔥 NEW (points 4 & 5): one grounded Groq call for the review helper + weekly 3 actions.
 async function getGrowthContent(businessName: string, industry: string, textData: any, reachability: any, places: any) {
   const contextBits: string[] = [];
   if (textData?.value_prop) contextBits.push(`Value prop: ${textData.value_prop}`);
@@ -332,7 +325,6 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Insufficient credits (need 5 for full audit)', requiresUpgrade: true }, { status: 402 });
   }
 
-  // 🔥 rawHtml added to the existing parallel batch → no extra latency.
   const [pageSpeed, visionRaw, textRaw, rawHtml] = await Promise.all([
     getPageSpeedData(url),
     getVisionAudit(url),
@@ -351,15 +343,14 @@ export async function POST(request: NextRequest) {
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
   const a11yScore = Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100);
   const cwv = getCwvVerdict(pageSpeed);
-  const cwv_field = getFieldCwv(pageSpeed?._field); // 🔥 NEW real-user numbers
+  const cwv_field = getFieldCwv(pageSpeed?._field);
   const lcpDisplay = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
   const clsDisplay = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
   const inpDisplay = (pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'])?.displayValue || 'N/A';
 
-  // 🔥 NEW reachability + business name (from raw HTML title) + maps
   const reachability = checkReachability(rawHtml, textRaw && !textFailed ? textRaw : '');
   const titleTag = (rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
-  const businessName = clean(titleTag).split(/[|–—-]/)[0].trim().slice(0, 60);
+  const businessName = clean(titleTag).split(/[|–—-]/)[0].trim().slice(0, 60); // 🔥 now clean() exists
   const maps = await getGooglePlacesData(businessName);
 
   if (!pageSpeed && textFailed) {
@@ -407,7 +398,6 @@ Output ONLY valid JSON matching this structure:
   let finalReport = extractObject(orchData.choices?.[0]?.message?.content || '');
   if (!finalReport) finalReport = buildFallbackReport(pageSpeed, visionData, textData, scores);
 
-  // 🔥 NEW top-level fields (additive — your brief page ignores unknown keys, so it won't break)
   const growth = extractObject(growthRaw) || { review_helper: { whatsapp_ask: '[CUSTOMIZE] Hi! We loved having you. Could you leave a quick Google review? [LINK]', draft_replies: ['Thank you for the kind words!', 'Glad you enjoyed it — see you soon!', 'We\'re sorry to hear that. Please reach us at [PHONE] so we can make it right.'] }, weekly_actions: [] };
   finalReport.reachability = reachability;
   finalReport.cwv_field = cwv_field;
