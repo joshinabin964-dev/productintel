@@ -142,7 +142,10 @@ export default function ConsultantBrief() {
   const show7 = competitors.length > 0;
   const show8 = !!audit;
   const show9 = findings.length > 0;
-  const show10 = !!(brief?.plan);
+  
+  // 🔥 SAFETY TWEAK: Only show Section 10 if plan is an array AND has items. Prevents empty white box.
+  const show10 = Array.isArray(brief?.plan) && brief.plan.length > 0;
+  
   const show11 = Object.keys(reachability).length > 0 && !!reachability.phone_visible;
   const show12 = !!reviewHelper;
   const show13 = weeklyActions.length > 0;
