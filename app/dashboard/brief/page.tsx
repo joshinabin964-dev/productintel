@@ -26,8 +26,7 @@ export default function ConsultantBrief() {
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
-  
-  // 🔥 NEW: Progress Tracker state
+
   const [progress, setProgress] = useState<any[]>([]);
   const [weekStart, setWeekStart] = useState('');
   const [calls, setCalls] = useState(0);
@@ -75,7 +74,6 @@ export default function ConsultantBrief() {
     }
   }, [audit]);
 
-  // 🔥 NEW: Load progress history when audit loads
   useEffect(() => {
     const url = audit?.target_url;
     if (url) {
@@ -102,7 +100,6 @@ export default function ConsultantBrief() {
     setTimeout(() => setCopiedIndex(null), 2000);
   };
 
-  // 🔥 NEW: Save progress
   const handleSaveProgress = async () => {
     if (!audit?.target_url || !weekStart) { alert('Enter a week start date.'); return; }
     setSavingProgress(true);
@@ -116,7 +113,6 @@ export default function ConsultantBrief() {
     if (res.ok) {
       alert('Progress saved!');
       setWeekStart(''); setCalls(0); setBookings(0); setNotes('');
-      // Reload progress
       const pr = await fetch(`/api/progress?url=${encodeURIComponent(audit.target_url)}`);
       if (pr.ok) { const pd = await pr.json(); if (pd?.data) setProgress(pd.data); }
     } else {
@@ -136,6 +132,30 @@ export default function ConsultantBrief() {
   const reviewHelper = audit?.audit_data?.review_helper || null;
   const weeklyActions = audit?.audit_data?.weekly_actions || [];
 
+  // 🔥 DYNAMIC NUMBERING: count only the sections that actually render, so no gaps like "9 → 14".
+  const show1 = !!brief;
+  const show2 = scores && Object.keys(scores).length > 0;
+  const show3 = !!audit;
+  const show4 = !!audit;
+  const show5 = !!audit;
+  const show6 = !!audit;
+  const show7 = competitors.length > 0;
+  const show8 = !!audit;
+  const show9 = findings.length > 0;
+  const show10 = !!(brief?.plan);
+  const show11 = Object.keys(reachability).length > 0 && !!reachability.phone_visible;
+  const show12 = !!reviewHelper;
+  const show13 = weeklyActions.length > 0;
+  const show14 = !!audit?.target_url;
+  const order: [string, boolean][] = [
+    ['1', show1], ['2', show2], ['3', show3], ['4', show4], ['5', show5], ['6', show6],
+    ['7', show7], ['8', show8], ['9', show9], ['10', show10], ['11', show11], ['12', show12],
+    ['13', show13], ['14', show14],
+  ];
+  const NUM: Record<string, number> = {};
+  let n = 0;
+  order.forEach(([k, s]) => { if (s) { n++; NUM[k] = n; } });
+
   const matchFinding = (kws: string[]) => findings.find(f => {
     const t = ((f.category || '') + ' ' + (f.finding || '')).toLowerCase();
     return kws.some(k => t.includes(k));
@@ -154,7 +174,6 @@ export default function ConsultantBrief() {
 
   const ctaFinding = matchFinding(['cta', 'call to action', 'button']);
   const trustFinding = matchFinding(['trust', 'testimonial', 'badge', 'logo']);
-  const footerFinding = matchFinding(['footer']);
 
   const priorityCounts = findings.reduce((acc: any, f: any) => { acc[f.risk] = (acc[f.risk] || 0) + 1; return acc; }, {});
   const pieData = [
@@ -182,7 +201,7 @@ export default function ConsultantBrief() {
       <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
         <div>
           <h1 className="text-xl md:text-2xl font-bold text-slate-900">📋 Consultant Brief</h1>
-          <p className="text-slate-600 mt-1 text-sm">Your evidence-based 10-point growth strategy.</p>
+          <p className="text-slate-600 mt-1 text-sm">Your evidence-based growth strategy.</p>
         </div>
         <div className="flex flex-col sm:flex-row gap-2">
           <button onClick={() => window.open('/dashboard/brief/print', '_blank')} className="px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition shadow-sm flex items-center justify-center gap-2">📄 Download PDF</button>
@@ -194,16 +213,16 @@ export default function ConsultantBrief() {
         <div className="bg-white border border-slate-200 rounded-xl p-6 md:p-12 text-center">
           <div className="text-5xl mb-4">📋</div>
           <h2 className="text-xl font-bold text-slate-900 mb-2">No Data Yet</h2>
-          <p className="text-slate-600 max-w-lg mx-auto mb-6 text-sm">Run an Audit and generate a Brief to see your full 10-point report.</p>
+          <p className="text-slate-600 max-w-lg mx-auto mb-6 text-sm">Run an Audit and generate a Brief to see your full report.</p>
           <button onClick={handleGenerate} disabled={generating} className="px-6 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition disabled:opacity-50">{generating ? 'Writing Brief...' : '📝 Generate My Brief'}</button>
         </div>
       )}
 
       {/* 1. EXECUTIVE SUMMARY */}
-      {brief && (
+      {show1 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">1.</span> Executive Summary</h2>
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">{NUM['1']}.</span> Executive Summary</h2>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full uppercase">AI-Generated</span>
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
@@ -221,7 +240,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* TOP 3 PRIORITY FIXES */}
+      {/* TOP 3 PRIORITY FIXES (unnumbered highlight) */}
       {topFixes.length > 0 && (
         <div className="bg-white border-2 border-indigo-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-2">
@@ -270,9 +289,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 2. WEBSITE PERFORMANCE */}
-      {scores && Object.keys(scores).length > 0 && (
+      {show2 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">2.</span> Website Performance</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['2']}.</span> Website Performance</h2>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             {[
               { label: 'Performance', score: scores.performance, color: 'bg-blue-500' },
@@ -289,9 +308,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 3. ON-PAGE SEO AUDIT */}
-      {audit && (
+      {show3 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">3.</span> On-Page SEO Audit</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">{NUM['3']}.</span> On-Page SEO Audit</h2>
           <p className="text-xs text-slate-500 mb-6">✓/✗/! only appear where the audit flagged an issue. "–" = not assessed by this scan.</p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {seoItems.map((it, i) => (
@@ -306,9 +325,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 4. UI/UX ANALYSIS */}
-      {audit && (
+      {show4 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">4.</span> UI/UX Analysis</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['4']}.</span> UI/UX Analysis</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             <div>
               <h3 className="text-xs font-bold text-slate-500 uppercase mb-2">Desktop (1024px)</h3>
@@ -329,10 +348,10 @@ export default function ConsultantBrief() {
       )}
 
       {/* 5. CONVERSION OPTIMIZATION */}
-      {audit && (
+      {show5 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">5.</span> Conversion Optimization</h2>
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">{NUM['5']}.</span> Conversion Optimization</h2>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full uppercase">From Audit</span>
           </div>
           <div className="mb-4">
@@ -353,9 +372,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 6. CONTENT ANALYSIS */}
-      {audit && (
+      {show6 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">6.</span> Content Analysis</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['6']}.</span> Content Analysis</h2>
           <div className="space-y-3">
             {sections['14_content'] && sections['14_content'] !== 'Data unavailable' && (
               <div className="p-4 bg-slate-50 rounded-lg border border-slate-100"><h3 className="text-sm font-bold text-slate-900 mb-1">Value Proposition</h3><p className="text-sm text-slate-700">{sections['14_content']}</p></div>
@@ -371,10 +390,10 @@ export default function ConsultantBrief() {
       )}
 
       {/* 7. COMPETITOR COMPARISON */}
-      {competitors.length > 0 && (
+      {show7 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">7.</span> Competitor Comparison</h2>
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">{NUM['7']}.</span> Competitor Comparison</h2>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full uppercase">AI Synthesis of Live Search</span>
           </div>
           <div className="space-y-5">
@@ -420,9 +439,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 8. TECHNICAL & MOBILE AUDIT */}
-      {audit && (
+      {show8 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">8.</span> Technical & Mobile Audit</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['8']}.</span> Technical & Mobile Audit</h2>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
             {[
               { label: 'HTTPS', status: (audit.target_url || '').startsWith('https') ? 'pass' : 'fail' },
@@ -441,9 +460,9 @@ export default function ConsultantBrief() {
       )}
 
       {/* 9. PRIORITY ISSUES */}
-      {findings.length > 0 && (
+      {show9 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">9.</span> Priority Issues</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['9']}.</span> Priority Issues</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-6 items-center">
             <div className="h-48">
               <ResponsiveContainer width="100%" height="100%">
@@ -460,10 +479,10 @@ export default function ConsultantBrief() {
       )}
 
       {/* 10. 30-DAY ACTION PLAN */}
-      {brief?.plan && (
+      {show10 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
-            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">10.</span> 30-Day Action Plan</h2>
+            <h2 className="text-lg md:text-xl font-bold text-slate-900 flex items-center gap-2"><span className="text-indigo-600">{NUM['10']}.</span> 30-Day Action Plan</h2>
             <span className="text-[10px] font-bold text-slate-500 bg-slate-100 px-2 py-1 rounded-full uppercase">AI-Generated</span>
           </div>
           <div className="space-y-6">
@@ -480,10 +499,10 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 NEW: 11. REACHABILITY CHECKLIST */}
-      {Object.keys(reachability).length > 0 && reachability.phone_visible && (
+      {/* 11. REACHABILITY CHECKLIST */}
+      {show11 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">11.</span> Can Customers Reach You?</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">{NUM['11']}.</span> Can Customers Reach You?</h2>
           <p className="text-xs text-slate-500 mb-6">✓ Pass · ✗ Fail · – Couldn't check (tool could not verify)</p>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             {[
@@ -510,10 +529,10 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 NEW: 12. REVIEW HELPER */}
-      {reviewHelper && (
+      {/* 12. REVIEW HELPER */}
+      {show12 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">12.</span> Review Helper</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['12']}.</span> Review Helper</h2>
           <div className="mb-6">
             <h3 className="text-sm font-bold text-slate-700 mb-2">📱 WhatsApp Message to Ask for Reviews</h3>
             <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-4 relative">
@@ -540,10 +559,10 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 NEW: 13. WEEKLY 3 ACTIONS */}
-      {weeklyActions.length > 0 && (
+      {/* 13. WEEKLY 3 ACTIONS */}
+      {show13 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">13.</span> This Week's 3 Actions</h2>
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">{NUM['13']}.</span> This Week's 3 Actions</h2>
           <div className="space-y-4">
             {weeklyActions.map((action: any, i: number) => (
               <div key={i} className="bg-indigo-50 border border-indigo-100 rounded-lg p-4 relative">
@@ -558,10 +577,10 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 NEW: 14. PROGRESS TRACKER */}
-      {audit?.target_url && (
+      {/* 14. PROGRESS TRACKER */}
+      {show14 && (
         <div className="bg-slate-900 text-white border border-slate-700 rounded-xl p-4 md:p-8 shadow-sm">
-          <h2 className="text-lg md:text-xl font-bold mb-6 flex items-center gap-2"><span className="text-indigo-400">14.</span> Progress Tracker</h2>
+          <h2 className="text-lg md:text-xl font-bold mb-6 flex items-center gap-2"><span className="text-indigo-400">{NUM['14']}.</span> Progress Tracker</h2>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
             <div>
               <label className="block text-xs font-bold text-slate-400 mb-1">Week Starting</label>
