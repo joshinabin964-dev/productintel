@@ -3,7 +3,6 @@ import { useState, useEffect } from 'react';
 import { supabase } from '../../../lib/supabaseClient';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recharts';
 
-// 🔥 NEW: citation sanitizer
 const stripCitations = (s: string) => (s || '')
   .replace(/\s*\(\s*source\s*\[\[\d+\]\]\s*\)/gi, '')
   .replace(/\s*\(\s*source\s*\[\d+\]\s*\)/gi, '')
@@ -23,10 +22,18 @@ export default function ConsultantBrief() {
   const [audit, setAudit] = useState<any>(null);
   const [competitors, setCompetitors] = useState<any[]>([]);
   const [crawl, setCrawl] = useState<any>(null);
-  const [fixes, setFixes] = useState<any>(null); // 🔥 NEW
+  const [fixes, setFixes] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
-  const [copiedIndex, setCopiedIndex] = useState<number | null>(null); // 🔥 NEW
+  const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  
+  // 🔥 NEW: Progress Tracker state
+  const [progress, setProgress] = useState<any[]>([]);
+  const [weekStart, setWeekStart] = useState('');
+  const [calls, setCalls] = useState(0);
+  const [bookings, setBookings] = useState(0);
+  const [notes, setNotes] = useState('');
+  const [savingProgress, setSavingProgress] = useState(false);
 
   useEffect(() => { loadData(); }, []);
 
@@ -40,12 +47,12 @@ export default function ConsultantBrief() {
         fetch('/api/website-audit', { headers: { 'x-user-id': user.id } }),
         fetch('/api/competitor-spy', { headers: { 'x-user-id': user.id } }),
         fetch('/api/onboarding', { headers: { 'x-user-id': user.id } }).catch(() => null),
-        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }).catch(() => null), // 🔥 NEW
+        fetch('/api/growth-engine', { headers: { 'x-user-id': user.id } }).catch(() => null),
       ]);
-      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json())); // 🔥 sanitized
+      if (briefRes.ok) setBrief(sanitizeBrief(await briefRes.json()));
       if (auditRes.ok) { const a = await auditRes.json(); if (Array.isArray(a) && a.length) setAudit(a[0]); }
       if (compRes.ok) { const c = await compRes.json(); if (Array.isArray(c)) setCompetitors(c.filter((x: any) => x.status === 'completed' || x.analysis)); }
-      if (fixesRes && fixesRes.ok) { const f = await fixesRes.json(); if (f?.fixes) setFixes(f); } // 🔥 NEW
+      if (fixesRes && fixesRes.ok) { const f = await fixesRes.json(); if (f?.fixes) setFixes(f); }
 
       let url = '';
       if (onbRes && onbRes.ok) { const o = await onbRes.json(); url = o?.product_url || ''; }
@@ -68,6 +75,17 @@ export default function ConsultantBrief() {
     }
   }, [audit]);
 
+  // 🔥 NEW: Load progress history when audit loads
+  useEffect(() => {
+    const url = audit?.target_url;
+    if (url) {
+      fetch(`/api/progress?url=${encodeURIComponent(url)}`)
+        .then(r => r.ok ? r.json() : null)
+        .then(d => { if (d?.data) setProgress(d.data); })
+        .catch(() => {});
+    }
+  }, [audit]);
+
   const handleGenerate = async () => {
     setGenerating(true);
     const { data: { user } } = await supabase.auth.getUser();
@@ -78,10 +96,34 @@ export default function ConsultantBrief() {
     setGenerating(false);
   };
 
-  const handleCopy = (text: string, index: number) => { // 🔥 NEW
+  const handleCopy = (text: string, index: number) => {
     navigator.clipboard.writeText(text);
     setCopiedIndex(index);
     setTimeout(() => setCopiedIndex(null), 2000);
+  };
+
+  // 🔥 NEW: Save progress
+  const handleSaveProgress = async () => {
+    if (!audit?.target_url || !weekStart) { alert('Enter a week start date.'); return; }
+    setSavingProgress(true);
+    const { data: { user } } = await supabase.auth.getUser();
+    if (!user) { setSavingProgress(false); return; }
+    const res = await fetch('/api/progress', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
+      body: JSON.stringify({ target_url: audit.target_url, week_start: weekStart, calls, bookings, notes })
+    });
+    if (res.ok) {
+      alert('Progress saved!');
+      setWeekStart(''); setCalls(0); setBookings(0); setNotes('');
+      // Reload progress
+      const pr = await fetch(`/api/progress?url=${encodeURIComponent(audit.target_url)}`);
+      if (pr.ok) { const pd = await pr.json(); if (pd?.data) setProgress(pd.data); }
+    } else {
+      const d = await res.json();
+      alert(d.error || 'Failed to save.');
+    }
+    setSavingProgress(false);
   };
 
   if (loading) return <div className="p-8 text-center text-slate-500">Loading Brief...</div>;
@@ -90,6 +132,9 @@ export default function ConsultantBrief() {
   const totalScore = scores.total || 0;
   const findings = audit?.audit_data?.findings || [];
   const sections = audit?.audit_data?.sections || {};
+  const reachability = audit?.audit_data?.reachability || {};
+  const reviewHelper = audit?.audit_data?.review_helper || null;
+  const weeklyActions = audit?.audit_data?.weekly_actions || [];
 
   const matchFinding = (kws: string[]) => findings.find(f => {
     const t = ((f.category || '') + ' ' + (f.finding || '')).toLowerCase();
@@ -120,8 +165,7 @@ export default function ConsultantBrief() {
   ].filter(d => d.value > 0);
 
   const storyParagraphs = (brief?.story || '').replace(/\\n/g, '\n').split(/\n+/).map((p: string) => p.trim()).filter(Boolean);
-
-  const topFixes = fixes?.fixes ? [...fixes.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 3) : []; // 🔥 NEW
+  const topFixes = fixes?.fixes ? [...fixes.fixes].sort((a: any, b: any) => (b.confidence || 0) - (a.confidence || 0)).slice(0, 3) : [];
 
   const Badge = ({ status }: { status: 'fail' | 'warn' | 'unknown' | 'pass' }) => {
     const map = {
@@ -177,7 +221,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 NEW: TOP 3 PRIORITY FIXES */}
+      {/* TOP 3 PRIORITY FIXES */}
       {topFixes.length > 0 && (
         <div className="bg-white border-2 border-indigo-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-2">
@@ -326,7 +370,7 @@ export default function ConsultantBrief() {
         </div>
       )}
 
-      {/* 🔥 UPDATED: 7. COMPETITOR COMPARISON — full teardown */}
+      {/* 7. COMPETITOR COMPARISON */}
       {competitors.length > 0 && (
         <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
           <div className="flex items-center justify-between mb-6">
@@ -433,6 +477,131 @@ export default function ConsultantBrief() {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* 🔥 NEW: 11. REACHABILITY CHECKLIST */}
+      {Object.keys(reachability).length > 0 && reachability.phone_visible && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-2 flex items-center gap-2"><span className="text-indigo-600">11.</span> Can Customers Reach You?</h2>
+          <p className="text-xs text-slate-500 mb-6">✓ Pass · ✗ Fail · – Couldn't check (tool could not verify)</p>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+            {[
+              { key: 'phone_visible', label: 'Phone number visible' },
+              { key: 'tap_to_call', label: 'Tap-to-call link' },
+              { key: 'whatsapp_button', label: 'WhatsApp button' },
+              { key: 'booking_button', label: 'Booking button' },
+              { key: 'address_and_map', label: 'Address & map' },
+              { key: 'opening_hours', label: 'Opening hours' },
+              { key: 'mobile_friendly', label: 'Mobile-friendly viewport' },
+            ].map((item, i) => {
+              const val = reachability[item.key];
+              const status = val === 'pass' ? 'pass' : val === 'fail' ? 'fail' : 'unknown';
+              return (
+                <div key={i} className="flex items-center gap-3 p-3 bg-slate-50 rounded-lg border border-slate-100">
+                  <Badge status={status} />
+                  <span className="text-sm font-medium text-slate-700">{item.label}</span>
+                  {val === "couldn't check" && <span className="ml-auto text-[10px] text-slate-400">–</span>}
+                </div>
+              );
+            })}
+          </div>
+          {reachability._note && <p className="text-xs text-slate-500 mt-4 italic">Note: {reachability._note}</p>}
+        </div>
+      )}
+
+      {/* 🔥 NEW: 12. REVIEW HELPER */}
+      {reviewHelper && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">12.</span> Review Helper</h2>
+          <div className="mb-6">
+            <h3 className="text-sm font-bold text-slate-700 mb-2">📱 WhatsApp Message to Ask for Reviews</h3>
+            <div className="bg-emerald-50 border border-emerald-100 rounded-lg p-4 relative">
+              <p className="text-sm text-emerald-900 whitespace-pre-wrap pr-10">{reviewHelper.whatsapp_ask}</p>
+              <button onClick={() => handleCopy(reviewHelper.whatsapp_ask, 99)} className="absolute top-3 right-3 p-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded transition" title="Copy">
+                {copiedIndex === 99 ? <span className="text-[10px] font-bold">✓</span> : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>}
+              </button>
+            </div>
+          </div>
+          <div>
+            <h3 className="text-sm font-bold text-slate-700 mb-2">💬 Draft Replies to Reviews</h3>
+            <div className="space-y-3">
+              {reviewHelper.draft_replies?.map((reply: string, i: number) => (
+                <div key={i} className="bg-slate-50 border border-slate-100 rounded-lg p-4 relative">
+                  <div className="text-[10px] font-bold text-slate-500 uppercase mb-1">Reply {i + 1}</div>
+                  <p className="text-sm text-slate-700 whitespace-pre-wrap pr-10">{reply}</p>
+                  <button onClick={() => handleCopy(reply, 100 + i)} className="absolute top-3 right-3 p-1.5 bg-slate-600 hover:bg-slate-700 text-white rounded transition" title="Copy">
+                    {copiedIndex === 100 + i ? <span className="text-[10px] font-bold">✓</span> : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>}
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 NEW: 13. WEEKLY 3 ACTIONS */}
+      {weeklyActions.length > 0 && (
+        <div className="bg-white border border-slate-200 rounded-xl p-4 md:p-8 shadow-sm">
+          <h2 className="text-lg md:text-xl font-bold text-slate-900 mb-6 flex items-center gap-2"><span className="text-indigo-600">13.</span> This Week's 3 Actions</h2>
+          <div className="space-y-4">
+            {weeklyActions.map((action: any, i: number) => (
+              <div key={i} className="bg-indigo-50 border border-indigo-100 rounded-lg p-4 relative">
+                <div className="text-xs font-bold text-indigo-600 uppercase mb-2">{action.platform}</div>
+                <p className="text-sm text-slate-800 whitespace-pre-wrap pr-10">{action.text}</p>
+                <button onClick={() => handleCopy(action.text, 200 + i)} className="absolute top-3 right-3 p-1.5 bg-indigo-600 hover:bg-indigo-700 text-white rounded transition" title="Copy">
+                  {copiedIndex === 200 + i ? <span className="text-[10px] font-bold">✓</span> : <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z" /></svg>}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* 🔥 NEW: 14. PROGRESS TRACKER */}
+      {audit?.target_url && (
+        <div className="bg-slate-900 text-white border border-slate-700 rounded-xl p-4 md:p-8 shadow-sm">
+          <h2 className="text-lg md:text-xl font-bold mb-6 flex items-center gap-2"><span className="text-indigo-400">14.</span> Progress Tracker</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            <div>
+              <label className="block text-xs font-bold text-slate-400 mb-1">Week Starting</label>
+              <input type="date" value={weekStart} onChange={(e) => setWeekStart(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-400 mb-1">Calls This Week</label>
+              <input type="number" value={calls} onChange={(e) => setCalls(Number(e.target.value))} className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-400 mb-1">Bookings This Week</label>
+              <input type="number" value={bookings} onChange={(e) => setBookings(Number(e.target.value))} className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-white" />
+            </div>
+            <div>
+              <label className="block text-xs font-bold text-slate-400 mb-1">Notes</label>
+              <input type="text" value={notes} onChange={(e) => setNotes(e.target.value)} className="w-full px-3 py-2 bg-slate-800 border border-slate-600 rounded-lg text-white" placeholder="Any wins or issues?" />
+            </div>
+          </div>
+          <button onClick={handleSaveProgress} disabled={savingProgress || !weekStart} className="px-6 py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white font-bold rounded-lg transition disabled:opacity-50">
+            {savingProgress ? 'Saving...' : '💾 Save This Week\'s Progress'}
+          </button>
+
+          {progress.length > 0 && (
+            <div className="mt-8 border-t border-slate-700 pt-6">
+              <h3 className="text-sm font-bold text-slate-400 mb-3 uppercase">History</h3>
+              <div className="space-y-2">
+                {progress.map((log: any) => (
+                  <div key={log.id} className="flex justify-between items-center p-3 bg-slate-800 rounded-lg">
+                    <div>
+                      <div className="text-sm font-bold text-slate-200">{log.week_start}</div>
+                      {log.notes && <div className="text-xs text-slate-400 mt-0.5">{log.notes}</div>}
+                    </div>
+                    <div className="text-right">
+                      <div className="text-emerald-400 font-bold">{log.calls} Calls · {log.bookings} Bookings</div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

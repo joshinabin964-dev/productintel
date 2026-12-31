@@ -2,10 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 import { crawlKeyPages, searchWeb } from '../../../lib/enrich';
 
+export const maxDuration = 60; // 🔥 FIX: this route chains 3 parallel calls + orchestrator; default 10s Hobby timeout was killing it
+
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-// 🔥 Bump this whenever the SCRAPER changes (e.g. Jina→Firecrawl). Forces a fresh
-// re-scrape instead of replaying a stale cached audit that missed JS-rendered content.
-const SCRAPER_VERSION = 'firecrawl-js-render-1';
+const SCRAPER_VERSION = 'firecrawl-js-render-2-reachability'; // bumped: forces fresh re-scrape so old caches don't lack the new fields
 
 function industryLens(industry: string): string {
   if (industry === 'local') {
@@ -49,8 +49,78 @@ async function getPageSpeedData(url: string) {
     );
     if (!res.ok) return null;
     const data = await res.json();
-    return data?.lighthouseResult || null;
+    const lab = data?.lighthouseResult;
+    if (!lab) return null;
+    // 🔥 FIX: keep the exact same shape (so all existing pageSpeed.audits / pageSpeed.categories lines still work)
+    // but ALSO attach the real-user (CrUX) data that was previously thrown away.
+    return { ...lab, _field: data?.loadingExperience || null };
   } catch (e) { return null; }
+}
+
+// 🔥 NEW: plain fetch for the homepage HTML, used ONLY for the reachability attribute checks.
+// No dependency on enrich's render chain → cannot break the build. If it returns a bot page or fails,
+// reachability is reported as "couldn't check" (never "missing").
+async function getRawHtml(url: string): Promise<string> {
+  try {
+    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ProductIntelBot/1.0)' } });
+    if (!res.ok) return '';
+    return await res.text();
+  } catch { return ''; }
+}
+
+// 🔥 NEW (point 1): customers-can-reach-you checklist. pass / fail / couldn't check.
+function checkReachability(html: string, text: string) {
+  const blocked = /checking your browser|just a moment|verify you are human|attention required|cf-chl|captcha/i.test((html || '').slice(0, 600));
+  const noHtml = !html || html.length < 200 || blocked;
+  const t = (text || '').toLowerCase();
+  const h = (html || '').toLowerCase();
+  const mk = (verifiable: boolean, ok: boolean) => noHtml || !verifiable ? "couldn't check" : (ok ? 'pass' : 'fail');
+
+  const phoneVisible = /\+?\d[\d\s-]{7,}/.test(text || '');
+  const tapToCall = /href=["']tel:/i.test(html || '');
+  const whatsapp = /(wa\.me|api\.whatsapp\.com|whatsapp\.com\/channel)/i.test(html || '');
+  const bookingReal = (html.match(/<a\s[^>]*href=["'](?!#|javascript:|mailto:)[^"']+["'][^>]*>[\s\S]*?(book|reserve|appointment|order)[\s\S]*?<\/a>/gi) || []).length > 0;
+  const addressMap = /(<iframe[^>]*google\.com\/maps|maps\.google\.com|<address>)/i.test(html || '') || /\d{2,6}\s\w+.*(street|st|road|rd|avenue|ave|blvd|lane|ln)\b/i.test(text || '');
+  const hours = /((mon|tue|wed|thu|fri|sat|sun)[a-z]*\b[\s\S]{0,40}\d{1,2}[:.]\d{2})/i.test(text || '') || /\bhours\b|opening|closed|am\s?-|pm\s?-\s?\d/i.test(text || '');
+  const viewport = /<meta[^>]+name=["']viewport["']/i.test(html || '');
+
+  return {
+    phone_visible: mk(true, phoneVisible),
+    tap_to_call: mk(true, tapToCall),
+    whatsapp_button: mk(true, whatsapp),
+    booking_button: mk(true, bookingReal),
+    address_and_map: mk(true, addressMap),
+    opening_hours: mk(true, hours),
+    mobile_friendly: mk(true, viewport),
+    _note: noHtml ? "Homepage HTML could not be read (bot wall or error); reachability not verifiable." : ""
+  };
+}
+
+// 🔥 NEW (point 3): real-user CWV from loadingExperience. Only report metrics the API returned.
+function getFieldCwv(field: any) {
+  if (!field || !field.metrics) return null;
+  const m = field.metrics;
+  const pick = (k: string) => m[k] ? { value: m[k].percentile, category: m[k].category || 'UNKNOWN' } : null;
+  return { lcp: pick('LCP'), inp: pick('INP'), cls: pick('CLS'), overall: field.overall_category || null };
+}
+
+// 🔥 NEW (point 3): Google Maps/Reviews. Returns couldn't check when no key — never fabricates.
+async function getGooglePlacesData(name: string) {
+  const key = process.env.GOOGLE_PLACES_API_KEY || '';
+  if (!key || !name) return { status: "couldn't check", reason: !key ? 'Google Places API key not configured' : 'Business name could not be determined' };
+  try {
+    const s = await fetch(`https://maps.googleapis.com/maps/api/place/textsearch/json?query=${encodeURIComponent(name)}&key=${key}`);
+    const sd = await s.json();
+    if (!sd.results?.length) return { status: 'not found' };
+    const d = await fetch(`https://maps.googleapis.com/maps/api/place/details/json?place_id=${sd.results[0].place_id}&fields=name,rating,user_ratings_total,reviews,photos&key=${key}`);
+    const dd = await d.json();
+    const p = dd.result || {};
+    return {
+      status: 'found', name: p.name, rating: p.rating ?? null, total_reviews: p.user_ratings_total ?? null,
+      has_photos: (p.photos?.length || 0) > 0,
+      recent_reviews: (p.reviews || []).slice(0, 3).map((r: any) => ({ rating: r.rating, text: (r.text || '').slice(0, 280), owner_replied: !!r.owner_response })),
+    };
+  } catch { return { status: 'error', reason: 'Places request failed' }; }
 }
 
 async function getVisionAudit(url: string) {
@@ -109,6 +179,44 @@ Output ONLY valid JSON:
   } catch (e) { return 'Text audit failed.'; }
 }
 
+// 🔥 NEW (points 4 & 5): one grounded Groq call for the review helper + weekly 3 actions.
+async function getGrowthContent(businessName: string, industry: string, textData: any, reachability: any, places: any) {
+  const contextBits: string[] = [];
+  if (textData?.value_prop) contextBits.push(`Value prop: ${textData.value_prop}`);
+  if (textData?.trust) contextBits.push(`Trust signals: ${textData.trust}`);
+  if (reachability?.tap_to_call === 'fail') contextBits.push('Phone is NOT a tap-to-call link.');
+  if (reachability?.booking_button === 'fail') contextBits.push('No working booking/reservation button found.');
+  if (places?.status === 'found') contextBits.push(`Google rating ${places.rating} from ${places.total_reviews} reviews; ${places.recent_reviews?.length || 0} recent reviews fetched.`);
+  const context = contextBits.join('\n') || 'No additional context captured.';
+  const prompt = `You are a growth assistant for a ${industry} business named "${businessName}".
+Use ONLY the facts below. Do NOT invent reviews, ratings, prices, or names. If a fact is missing, write a generic-but-safe action and mark it with [CUSTOMIZE].
+
+FACTS:
+${context}
+
+Output ONLY valid JSON:
+{
+  "review_helper": {
+    "whatsapp_ask": "A short, warm WhatsApp message (<=280 chars) the owner can send to a happy customer asking for a Google review. Include a placeholder [LINK] for the review URL.",
+    "draft_replies": ["reply to a 5-star review", "reply to a 4-star review", "reply to a critical 1-2 star review, calm and professional"]
+  },
+  "weekly_actions": [
+    { "platform": "Google Business Post", "text": "ready-to-copy post text" },
+    { "platform": "Facebook Offer", "text": "ready-to-copy offer text" },
+    { "platform": "WhatsApp to past customers", "text": "ready-to-copy re-engagement message" }
+  ]
+}`;
+  try {
+    const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: prompt }], temperature: 0.4, max_tokens: 900 })
+    });
+    const d = await res.json();
+    return d.choices?.[0]?.message?.content || '';
+  } catch { return ''; }
+}
+
 function extractObject(text: string): any {
   if (!text) return null;
   const t = text.replace(/```json/gi, '').replace(/```/g, '');
@@ -121,7 +229,6 @@ function extractObject(text: string): any {
   return null;
 }
 
-// 🔥 CWV VERDICT: strict thresholds from numericValue (ms)
 function getCwvVerdict(pageSpeed: any) {
   const lcpMs = pageSpeed?.audits?.['largest-contentful-paint']?.numericValue;
   const inpAudit = pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'];
@@ -214,8 +321,6 @@ export async function POST(request: NextRequest) {
   if (cachedAudit?.created_at && cachedAudit.audit_data) {
     const isFresh = (Date.now() - new Date(cachedAudit.created_at).getTime()) < CACHE_TTL_MS;
     const sameIndustry = cachedAudit.audit_data?.industry === industry;
-    // 🔥 only reuse cache if it was produced by the SAME scraper version. Old Jina/raw
-    // caches (which missed JS-rendered CTAs/H1s) are now ignored → forces a real scrape.
     const sameScraper = cachedAudit.audit_data?.scraper_version === SCRAPER_VERSION;
     if (isFresh && sameIndustry && sameScraper) {
       return NextResponse.json({ ...cachedAudit, cached: true, message: 'Loaded from 24h cache — 0 API calls used.' });
@@ -227,10 +332,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Insufficient credits (need 5 for full audit)', requiresUpgrade: true }, { status: 402 });
   }
 
-  const [pageSpeed, visionRaw, textRaw] = await Promise.all([
+  // 🔥 rawHtml added to the existing parallel batch → no extra latency.
+  const [pageSpeed, visionRaw, textRaw, rawHtml] = await Promise.all([
     getPageSpeedData(url),
     getVisionAudit(url),
-    getTextAudit(url, industry)
+    getTextAudit(url, industry),
+    getRawHtml(url)
   ]);
 
   const visionSkipped = visionRaw === '__VISION_SKIPPED__';
@@ -244,9 +351,16 @@ export async function POST(request: NextRequest) {
   const seoScore = Math.round((pageSpeed?.categories?.seo?.score || 0) * 100);
   const a11yScore = Math.round((pageSpeed?.categories?.accessibility?.score || 0) * 100);
   const cwv = getCwvVerdict(pageSpeed);
+  const cwv_field = getFieldCwv(pageSpeed?._field); // 🔥 NEW real-user numbers
   const lcpDisplay = pageSpeed?.audits?.['largest-contentful-paint']?.displayValue || 'N/A';
   const clsDisplay = pageSpeed?.audits?.['cumulative-layout-shift']?.displayValue || 'N/A';
   const inpDisplay = (pageSpeed?.audits?.['interaction-to-next-paint'] || pageSpeed?.audits?.['interactive'])?.displayValue || 'N/A';
+
+  // 🔥 NEW reachability + business name (from raw HTML title) + maps
+  const reachability = checkReachability(rawHtml, textRaw && !textFailed ? textRaw : '');
+  const titleTag = (rawHtml.match(/<title[^>]*>([\s\S]*?)<\/title>/i) || [])[1] || '';
+  const businessName = clean(titleTag).split(/[|–—-]/)[0].trim().slice(0, 60);
+  const maps = await getGooglePlacesData(businessName);
 
   if (!pageSpeed && textFailed) {
     return NextResponse.json({ error: 'PageSpeed and text scrape both failed. Check the URL is public and try again.' }, { status: 422 });
@@ -254,41 +368,58 @@ export async function POST(request: NextRequest) {
 
   const scores = calculateScores(pageSpeed, visionData, textData);
 
-  const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page).
+  const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page), [[4]] Reachability checklist.
 ${industryLens(industry)}
 REAL DATA:
 - Technical/SEO [[1]]: ${pageSpeed ? `Perf Score: ${perfScore}, SEO Score: ${seoScore}, A11y Score: ${a11yScore}. LCP: ${lcpDisplay} (${cwv.lcp}), CLS: ${clsDisplay} (${cwv.cls}), INP: ${inpDisplay} (${cwv.inp}).` : 'NOT AVAILABLE'}
 - Visual/UI [[2]]: ${visionSkipped ? 'NOT AVAILABLE' : (visionFailed ? 'NOT AVAILABLE' : JSON.stringify(visionData))}
 - Content/Copy [[3]]: ${textFailed ? 'NOT AVAILABLE' : JSON.stringify(textData)}
+- Reachability [[4]]: ${JSON.stringify(reachability)}
 CRITICAL RULES:
 1. CORE WEB VITALS: If ANY metric (LCP, INP, CLS) is "Poor" or "Needs Improvement", you MUST NOT use the word "optimized" or "excellent" for performance. Describe it accurately.
 2. NO "NOT MEASURED": Do not output sections for data that is missing. If Vision data is missing, omit keys '2_ui', '3_typography', etc. Do not write "Not measured" or "Not assessed" as values. Omit the key entirely.
 3. CTA/H1 DETECTION: When analyzing CTA and H1, look specifically at the 'BUTTONS/CTAs' and 'HEADINGS' lists in the text data. Do not claim a CTA is missing if it appears in the BUTTONS list.
-4. COMPETITOR FLAWS: If no flaws are found for a competitor, omit the "Fatal Flaws" section entirely. Do not write "No flaws identified".
+4. REACHABILITY: Use [[4]] to state whether customers can reach the business (phone, tap-to-call, WhatsApp, booking, address/map, hours, mobile). If a value is "couldn't check", say the tool could not verify it — do NOT call it "missing".
+5. COMPETITOR FLAWS: If no flaws are found for a competitor, omit the "Fatal Flaws" section entirely. Do not write "No flaws identified".
 Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
-For each finding, state which data source it came from ([[1]], [[2]], or [[3]]) and which page it was on.
+For each finding, state which data source it came from ([[1]], [[2]], [[3]], or [[4]]) and which page it was on.
 NEVER invent metrics or content for a page that was not found.
 Output ONLY valid JSON matching this structure:
 {
   "sections": { "1_overview": "...", "2_ui": "...", "3_typography": "...", "4_color": "...", "5_spacing": "...", "6_header": "...", "7_hero": "...", "8_buttons": "...", "9_images": "...", "10_responsive": "...", "11_seo": "...", "12_performance": "...", "13_accessibility": "...", "14_content": "...", "15_footer": "...", "16_security": "...", "17_ux": "..." },
-  "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]" } ],
+  "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]|[[4]]" } ],
   "scores": { "ui": ${scores.ui}, "typography": ${scores.typography}, "ux": ${scores.ux}, "responsive": ${scores.responsive}, "seo": ${scores.seo}, "performance": ${scores.performance}, "accessibility": ${scores.accessibility}, "security": ${scores.security}, "content": ${scores.content}, "total": ${scores.total} },
   "summary": { "strengths": ["...", "..."], "weaknesses": ["...", "..."], "improvements": ["...", "..."], "conclusion": "..." }
 }`;
 
-  const orchestratorRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-    method: 'POST',
-    headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: finalPrompt }], temperature: 0.3, max_tokens: 3000 })
-  });
+  const growthPromptPromise = getGrowthContent(businessName || url, industry, textData, reachability, maps);
+
+  const [orchestratorRes, growthRaw] = await Promise.all([
+    fetch('https://api.groq.com/openai/v1/chat/completions', {
+      method: 'POST',
+      headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: [{ role: 'user', content: finalPrompt }], temperature: 0.3, max_tokens: 3000 })
+    }),
+    growthPromptPromise
+  ]);
+
   const orchData = await orchestratorRes.json();
   let finalReport = extractObject(orchData.choices?.[0]?.message?.content || '');
   if (!finalReport) finalReport = buildFallbackReport(pageSpeed, visionData, textData, scores);
 
-  finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated.";
-  finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed };
+  // 🔥 NEW top-level fields (additive — your brief page ignores unknown keys, so it won't break)
+  const growth = extractObject(growthRaw) || { review_helper: { whatsapp_ask: '[CUSTOMIZE] Hi! We loved having you. Could you leave a quick Google review? [LINK]', draft_replies: ['Thank you for the kind words!', 'Glad you enjoyed it — see you soon!', 'We\'re sorry to hear that. Please reach us at [PHONE] so we can make it right.'] }, weekly_actions: [] };
+  finalReport.reachability = reachability;
+  finalReport.cwv_field = cwv_field;
+  finalReport.maps = maps;
+  finalReport.review_helper = growth.review_helper;
+  finalReport.weekly_actions = growth.weekly_actions || [];
+  finalReport.business_name = businessName || null;
+
+  finalReport.audit_notice = "This is an automated audit generated by AI using real data sources (Google PageSpeed, Vision AI, Text AI, Reachability checks). It is not a substitute for a human expert review. Scores are calculated from actual metrics, not estimated. Fields marked \"couldn't check\" mean the tool could not verify them — not that they are missing.";
+  finalReport.data_coverage = { pagespeed: !!pageSpeed, vision: !visionSkipped && !visionFailed, text: !textFailed, reachability: !!rawHtml && rawHtml.length > 200, maps: maps.status === 'found' };
   finalReport.industry = industry;
-  finalReport.scraper_version = SCRAPER_VERSION; // 🔥 stamped so cache invalidates on scraper change
+  finalReport.scraper_version = SCRAPER_VERSION;
   finalReport.scores = scores;
 
   await supabaseAdmin.from('profiles').update({ credits: profile.credits - 5 }).eq('id', userId);
