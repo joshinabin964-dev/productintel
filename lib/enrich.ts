@@ -150,3 +150,9 @@ export async function searchWeb(query: string, maxResults = 3): Promise<string> 
   } catch (e) { console.warn('Tavily failed:', e); }
   return '';
 }
+
+// 🔥 NEW: Returns the rendered HTML string for reachability checks in the audit route.
+export async function getRenderedHtml(url: string): Promise<string> {
+  const r = await renderPage(url);
+  return r.html || '';
+}

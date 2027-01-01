@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
-import { crawlKeyPages, searchWeb } from '../../../lib/enrich';
+import { crawlKeyPages, searchWeb, getRenderedHtml } from '../../../lib/enrich';
 
 export const maxDuration = 60;
 
@@ -63,14 +63,6 @@ async function getPageSpeedData(url: string) {
     if (!lab) return null;
     return { ...lab, _field: data?.loadingExperience || null };
   } catch (e) { return null; }
-}
-
-async function getRawHtml(url: string): Promise<string> {
-  try {
-    const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; ProductIntelBot/1.0)' } });
-    if (!res.ok) return '';
-    return await res.text();
-  } catch { return ''; }
 }
 
 function checkReachability(html: string, text: string) {
@@ -334,11 +326,12 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: 'Insufficient credits (need 5 for full audit)', requiresUpgrade: true }, { status: 402 });
   }
 
+  // 🔥 Phase 2: Use getRenderedHtml from enrich.ts instead of local getRawHtml
   const [pageSpeed, visionRaw, textRaw, rawHtml] = await Promise.all([
     getPageSpeedData(url),
     getVisionAudit(url),
     getTextAudit(url, industry),
-    getRawHtml(url)
+    getRenderedHtml(url)
   ]);
 
   // 🔥 NEW (Phase 1): was the plain-HTML fetch blocked? (used to suppress vision on a captcha screenshot)
