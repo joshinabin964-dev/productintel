@@ -5,7 +5,7 @@ import { crawlKeyPages, searchWeb, getRenderedHtml } from '../../../lib/enrich';
 export const maxDuration = 60;
 
 const CACHE_TTL_MS = 24 * 60 * 60 * 1000;
-const SCRAPER_VERSION = 'firecrawl-js-render-4-bot-blocker'; // bumped: invalidates any cache built on a challenge page
+const SCRAPER_VERSION = 'firecrawl-js-render-5-quote-enforcement'; // Bumped: forces fresh scans with new strict prompts
 
 // 🔥 THE FIX: this helper was used but never defined → ReferenceError: clean is not defined
 const clean = (s: string) => (s || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
@@ -182,8 +182,12 @@ async function getGrowthContent(businessName: string, industry: string, textData
   if (reachability?.booking_button === 'fail') contextBits.push('No working booking/reservation button found.');
   if (places?.status === 'found') contextBits.push(`Google rating ${places.rating} from ${places.total_reviews} reviews; ${places.recent_reviews?.length || 0} recent reviews fetched.`);
   const context = contextBits.join('\n') || 'No additional context captured.';
+  
+  // 🔥 Phase 3: Stricter prompt for growth content.
   const prompt = `You are a growth assistant for a ${industry} business named "${businessName}".
-Use ONLY the facts below. Do NOT invent reviews, ratings, prices, or names. If a fact is missing, write a generic-but-safe action and mark it with [CUSTOMIZE].
+Use ONLY the facts below. Do NOT invent reviews, ratings, prices, or names. 
+If the data does not contain a specific detail (e.g., no phone number is listed), DO NOT suggest an action that requires it (e.g., do not suggest "Call us"). Only suggest actions that are directly supported by the provided data.
+If a fact is missing, write a generic-but-safe action and mark it with [CUSTOMIZE].
 
 FACTS:
 ${context}
@@ -374,6 +378,7 @@ export async function POST(request: NextRequest) {
 
   const scores = calculateScores(pageSpeed, visionData, textData);
 
+  // 🔥 Phase 3: Quote Enforcement. The AI MUST provide a direct quote for every finding.
   const finalPrompt = `You are a Senior Web Auditor. You have REAL data from a website audit. Cite your sources using [[1]] PageSpeed, [[2]] Vision AI, [[3]] Text AI (multi-page), [[4]] Reachability checklist.
 ${industryLens(industry)}
 REAL DATA:
@@ -387,13 +392,14 @@ CRITICAL RULES:
 3. CTA/H1 DETECTION: When analyzing CTA and H1, look specifically at the 'BUTTONS/CTAs' and 'HEADINGS' lists in the text data. Do not claim a CTA is missing if it appears in the BUTTONS list.
 4. REACHABILITY: Use [[4]] to state whether customers can reach the business (phone, tap-to-call, WhatsApp, booking, address/map, hours, mobile). If a value is "couldn't check", say the tool could not verify it — do NOT call it "missing".
 5. COMPETITOR FLAWS: If no flaws are found for a competitor, omit the "Fatal Flaws" section entirely. Do not write "No flaws identified".
+6. QUOTE ENFORCEMENT: Every finding MUST have a "quote" field containing the exact text from the provided data that proves the finding. If you cannot find a direct quote in the data to support a finding, you are FORBIDDEN from including it. No quotes = no finding.
 Generate a comprehensive audit report. Focus on: Findings & Recommendations, Priority Classification, and Final Summary.
 For each finding, state which data source it came from ([[1]], [[2]], [[3]], or [[4]]) and which page it was on.
 NEVER invent metrics or content for a page that was not found.
 Output ONLY valid JSON matching this structure:
 {
   "sections": { "1_overview": "...", "2_ui": "...", "3_typography": "...", "4_color": "...", "5_spacing": "...", "6_header": "...", "7_hero": "...", "8_buttons": "...", "9_images": "...", "10_responsive": "...", "11_seo": "...", "12_performance": "...", "13_accessibility": "...", "14_content": "...", "15_footer": "...", "16_security": "...", "17_ux": "..." },
-  "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]|[[4]]" } ],
+  "findings": [ { "page": "...", "category": "...", "finding": "...", "risk": "Critical|High|Medium|Low", "recommendation": "...", "source": "[[1]]|[[2]]|[[3]]|[[4]]", "quote": "..." } ],
   "scores": { "ui": ${scores.ui}, "typography": ${scores.typography}, "ux": ${scores.ux}, "responsive": ${scores.responsive}, "seo": ${scores.seo}, "performance": ${scores.performance}, "accessibility": ${scores.accessibility}, "security": ${scores.security}, "content": ${scores.content}, "total": ${scores.total} },
   "summary": { "strengths": ["...", "..."], "weaknesses": ["...", "..."], "improvements": ["...", "..."], "conclusion": "..." }
 }`;
