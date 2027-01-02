@@ -22,7 +22,7 @@ async function jinaSearch(query: string) {
     if (!res.ok) return '';
     const data = await res.json();
     const arr = Array.isArray(data?.data) ? data.data : (data?.data?.content ? [data.data] : []);
-    return arr.map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim()).filter(Boolean).join('\n\n---\n\n').substring(0, 4000);
+    return arr.map((d: any) => `${d.title || ''}\n${d.content || d.description || ''}`.trim().substring(0, 1500)).filter(Boolean).join('\n\n---\n\n');
   } catch (e) { return ''; }
 }
 
@@ -39,13 +39,12 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b', maxToken
   } catch (e) { return '⚠️ Network error.'; }
 }
 
-// 🔥 NEW: The Silent Critic for Self-Correction
 async function critiqueResponse(initialResponse: string, context: string) {
   const criticPrompt = `You are a strict Quality Assurance AI. Review the following DRAFT response against the provided CONTEXT.
   
   CHECK FOR:
   1. Hallucinations: Did the draft invent facts, numbers, or features not explicitly in the context?
-  2. Citations: Did it use [[1]], [[2]], [[3]], or [[4]] correctly? If it makes a claim without a citation, it fails.
+  2. Citations: Did it use [[1]], [[2]], [[3]], or [[4]] correctly?
   3. Verification: Did it use the "**Evidence:** ... **Conclusion:** ..." format for business claims?
   
   RULES:
@@ -60,7 +59,7 @@ async function critiqueResponse(initialResponse: string, context: string) {
 
   const result = await callGroq([{ role: 'user', content: criticPrompt }], 'openai/gpt-oss-120b', 2000);
   if (result.trim() === 'PASS') return initialResponse;
-  return result; // Return the corrected version
+  return result; 
 }
 
 async function fetchVisualData(userId: string, connectedUrl: string) {
@@ -73,6 +72,34 @@ async function fetchVisualData(userId: string, connectedUrl: string) {
     const mobileUrl = `https://image.thum.io/get/width/375/crop/800/noanimate/${encodeURIComponent(connectedUrl)}`;
     return { uiAnalysis, mobileAnalysis, screenshots: { desktop: desktopUrl, mobile: mobileUrl } };
   } catch (e) { return null; }
+}
+
+// 🔥 NEW: Agent Orchestrator for Parallel Execution
+async function runParallelAgents(message: string, connectedUrl: string, userId: string) {
+  const needsVision = /mobile|desktop|design|ui|ux|look|screenshot|hero|layout/i.test(message);
+  const needsSearch = /trend|latest|news|recent|2024|2025|competitor/i.test(message);
+  const needsAudit = /audit|score|performance|speed|seo|lcp|cls/i.test(message);
+
+  const activeAgents = [];
+  if (needsVision && connectedUrl) activeAgents.push('Vision');
+  if (needsSearch) activeAgents.push('Search');
+  if (needsAudit && connectedUrl) activeAgents.push('Audit');
+
+  if (activeAgents.length === 0) return { reports: {}, activeAgents: [] };
+
+  const promises = [];
+  if (needsVision && connectedUrl) promises.push(fetchVisualData(userId, connectedUrl));
+  if (needsSearch) promises.push(jinaSearch(message));
+  if (needsAudit && connectedUrl) promises.push(scrapeUrl(connectedUrl));
+
+  const results = await Promise.all(promises);
+  
+  const reports: any = {};
+  if (needsVision && connectedUrl) reports.vision = results[0];
+  if (needsSearch) reports.search = results[needsVision ? 1 : 0];
+  if (needsAudit && connectedUrl) reports.audit = results[activeAgents.length - 1];
+
+  return { reports, activeAgents };
 }
 
 export async function GET(request: NextRequest) {
@@ -106,19 +133,14 @@ export async function POST(request: NextRequest) {
     const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
     let deepContext = "";
-    let toolData = "";
-    let usedLiveScan = false;
     let conversationSummary = "";
-    let needsSearch = false;
-    let visualContext = ""; 
+    let connectedUrl = "";
 
     if (!isSimpleChat) {
-      let connectedUrl = "";
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
       const isLongConversation = history && history.length > 25;
-      
       const [cacheResult, summaryResult] = await Promise.all([
         supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
         isLongConversation 
@@ -152,86 +174,8 @@ export async function POST(request: NextRequest) {
       if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
       deepContext += `--------------------------------------------------`;
 
-      if (connectedUrl) {
-        const visuals = await fetchVisualData(userId, connectedUrl);
-        if (visuals) {
-          visualContext = `--- VISUAL & UI CONTEXT (SOURCE [[4]]) ---\n`;
-          visualContext += `DESKTOP UI ANALYSIS: ${visuals.uiAnalysis}\n`;
-          visualContext += `MOBILE UI ANALYSIS: ${visuals.mobileAnalysis}\n`;
-          visualContext += `DESKTOP SCREENSHOT URL: ${visuals.screenshots.desktop}\n`;
-          visualContext += `MOBILE SCREENSHOT URL: ${visuals.screenshots.mobile}\n`;
-          visualContext += `--------------------------------------------------\n`;
-        }
-      }
-
       conversationSummary = summaryResult || '';
-
-      const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
-      needsSearch = searchTriggers.some(t => message.toLowerCase().includes(t));
-
-      if (fileContent && fileName) {
-        toolData = `UPLOADED FILE DATA (SOURCE [[3]] - ${fileName}):\n${fileContent.substring(0, 15000)}`;
-      } else if (needsSearch) {
-        toolData = `LIVE WEB SCAN RESULTS (SOURCE [[2]]):\n${await jinaSearch(message)}`;
-        usedLiveScan = true;
-      }
     }
-
-    let systemPrompt = "";
-    if (isSimpleChat) {
-      systemPrompt = "You are ProductIntel AI. Reply briefly, naturally, and helpfully. Do not use complex frameworks for simple greetings or short questions.";
-    } else {
-      systemPrompt = `You are ProductIntel AI, a highly precise and structured universal assistant.
-
-      CORE DIRECTIVES:
-      1. TRUTH & GROUNDING: You must be factually accurate. NEVER invent data or hallucinate features. 
-      2. STRICT CITATIONS: 
-         - Use [[1]] when referencing the USER'S BUSINESS CONTEXT.
-         - Use [[2]] when referencing LIVE WEB SCAN results.
-         - Use [[3]] when referencing UPLOADED FILE data.
-         - Use [[4]] when referencing VISUAL & UI CONTEXT.
-      3. STRUCTURED THINKING: 
-         If the user asks a complex question, break it down into clear steps using bold headings. Use bullet points for lists.
-      4. DIRECTNESS:
-         If the user asks a simple factual question, answer directly and concisely.
-      
-      5. VERIFICATION PROTOCOL (CRITICAL):
-         Before making a definitive claim about the user's business, market, or data, you MUST prove it.
-         Use this exact format for claims:
-         > **Evidence:** "[Exact quote or data point from the provided context]"
-         > **Conclusion:** [Your analysis based on that evidence]
-         If you cannot find direct evidence, state: *"I cannot verify this claim with the current data."*
-
-      6. LONG-RUNNING TASK TRACKING:
-         If a CONVERSATION STATE TRACKER is provided below, you MUST align your response with that ongoing goal. 
-         Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress.
-
-      7. ACTION BUTTONS (REAL-WORLD INTERACTION):
-         If you suggest a concrete next step the user can take right now, you MUST output a JSON code block at the VERY END of your response.
-         Format:
-         \`\`\`json
-         {"actions": [{"label": "Button Label", "id": "action_id"}]}
-         \`\`\`
-         Supported IDs: "search" (Search Live Web), "audit" (Run Website Audit), "competitor" (Run Competitor Spy).
-
-      8. VISUAL UNDERSTANDING (UI/UX):
-         If the user asks about the visual design, UI, mobile view, hero section, or layout, you MUST use the VISUAL & UI CONTEXT [[4]].
-         You MUST output a JSON code block at the VERY END of your response to display the screenshots.
-         Format:
-         \`\`\`json
-         {"visuals": [{"type": "desktop", "url": "DESKTOP_SCREENSHOT_URL", "caption": "Desktop View"}, {"type": "mobile", "url": "MOBILE_SCREENSHOT_URL", "caption": "Mobile View"}]}
-         \`\`\`
-         Do not write any text after this JSON block.
-
-      CONTEXT PROVIDED:
-      ${deepContext}
-      ${visualContext}
-      CONVERSATION STATE TRACKER: ${conversationSummary || 'None (New Session)'}
-      TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
-    }
-
-    const recentHistory = (history || []).slice(-8).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
-    const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
     let currentSessionId = sessionId;
     if (!currentSessionId) {
@@ -254,11 +198,14 @@ export async function POST(request: NextRequest) {
         try {
           if (isSimpleChat) {
             sendStatus('thinking', 'Replying...');
-            // Simple chat doesn't need the critic, stream directly
             const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: 300, stream: true })
+              body: JSON.stringify({ 
+                model: 'openai/gpt-oss-120b', 
+                messages: [{ role: 'system', content: "You are ProductIntel AI. Reply briefly, naturally, and helpfully." }, { role: 'user', content: message }], 
+                temperature: 0.3, max_tokens: 300, stream: true 
+              })
             });
             if (!res.ok || !res.body) throw new Error('Failed to stream');
             const reader = res.body.getReader();
@@ -287,10 +234,47 @@ export async function POST(request: NextRequest) {
             }
             if (buffer) processLine(buffer);
           } else {
-            // 🔥 COMPLEX QUERY: Generate -> Critique -> Stream Final
-            sendStatus('analyzing', 'Generating initial draft...');
+            // 🔥 COMPLEX QUERY: Orchestrate Agents -> Synthesize -> Critique -> Stream
             
-            // 1. Generate Draft (Non-streaming to capture full text for Critic)
+            // 1. Router: Spawn Parallel Agents
+            sendStatus('coordinating', 'Spawning specialized agents...');
+            const { reports, activeAgents } = await runParallelAgents(message, connectedUrl, userId);
+            
+            let agentReportsText = "";
+            if (activeAgents.length > 0) {
+              agentReportsText = `\n--- SPECIALIZED AGENT REPORTS ---\n`;
+              if (reports.vision) {
+                agentReportsText += `[VISION AGENT]: UI Analysis: ${reports.vision.uiAnalysis}. Mobile Analysis: ${reports.vision.mobileAnalysis}. Desktop Screenshot: ${reports.vision.screenshots.desktop}. Mobile Screenshot: ${reports.vision.screenshots.mobile}\n`;
+              }
+              if (reports.search) {
+                agentReportsText += `[SEARCH AGENT]: Live Web Data: ${reports.search.substring(0, 1500)}\n`;
+              }
+              if (reports.audit) {
+                agentReportsText += `[AUDIT AGENT]: Raw Site Content: ${reports.audit.substring(0, 1500)}\n`;
+              }
+              agentReportsText += `---------------------------------\n`;
+            }
+
+            // 2. Synthesizer: Combine Context + Agent Reports
+            sendStatus('synthesizing', 'Synthesizing agent reports...');
+            const systemPrompt = `You are ProductIntel AI, a highly precise universal assistant.
+
+            CORE DIRECTIVES:
+            1. TRUTH & GROUNDING: NEVER invent data. 
+            2. STRICT CITATIONS: Use [[1]] for Business Context, [[2]] for Agent Reports.
+            3. STRUCTURED THINKING: Use bold headings and bullet points.
+            4. VERIFICATION PROTOCOL: Use "**Evidence:** ... **Conclusion:** ..." for claims.
+            5. ACTION BUTTONS: Output JSON at the end for actions: {"actions": [{"label": "Label", "id": "search|audit|competitor"}]}
+            6. VISUAL UNDERSTANDING: If Vision Agent provided screenshots, output JSON at the end: {"visuals": [{"type": "desktop", "url": "...", "caption": "Desktop View"}, {"type": "mobile", "url": "...", "caption": "Mobile View"}]}
+
+            CONTEXT:
+            ${deepContext}
+            ${agentReportsText}
+            CONVERSATION STATE TRACKER: ${conversationSummary || 'None'}`;
+
+            const finalMessages = [{ role: 'system', content: systemPrompt }, { role: 'user', content: message }];
+
+            // 3. Generate Draft
             const draftRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
@@ -299,26 +283,23 @@ export async function POST(request: NextRequest) {
             const draftData = await draftRes.json();
             let initialDraft = draftData.choices?.[0]?.message?.content || '';
 
-            // 2. Run Silent Critic
+            // 4. Silent Critic
             sendStatus('verifying', 'Self-correcting & verifying facts...');
-            const fullContextForCritic = `${deepContext}\n${visualContext}\n${toolData}`;
-            finalResponseText = await critiqueResponse(initialDraft, fullContextForCritic);
+            finalResponseText = await critiqueResponse(initialDraft, `${deepContext}\n${agentReportsText}`);
 
-            // 3. Stream the Final, Verified Text
+            // 5. Stream Final Verified Text
             sendStatus('finalizing', 'Delivering verified response...');
-            // Simulate streaming for the corrected text so the UI looks natural
             const words = finalResponseText.split(' ');
             for (let i = 0; i < words.length; i++) {
               const word = words[i] + (i < words.length - 1 ? ' ' : '');
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: word })}\n\n`));
-              // Tiny delay to simulate natural typing speed
-              await new Promise(r => setTimeout(r, 15)); 
+              await new Promise(r => setTimeout(r, 10)); 
             }
           }
 
-          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } }).then(() => {}).catch(() => {});
+          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: true, intent: 'COORDINATED', fileName: fileName || null } }).then(() => {}).catch(() => {});
           
-          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, usedLiveScan })}\n\n`));
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId })}\n\n`));
           controller.close();
         } catch (error: any) {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ error: error.message })}\n\n`));
