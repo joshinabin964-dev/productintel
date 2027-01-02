@@ -34,7 +34,7 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 500 })
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 300 }) // 🔥 Reduced max_tokens for speed
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
@@ -86,16 +86,13 @@ export async function POST(request: NextRequest) {
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
-      // 🔥 Problem #3 Fix: Rolling State Summarization for long conversations
-      // If history is long, we summarize the older messages into a "State Tracker" so the AI never loses the goal.
-      const isLongConversation = history && history.length > 10;
+      // 🔥 SPEED FIX: Only summarize if the conversation is truly massive (>25 messages)
+      const isLongConversation = history && history.length > 25;
       
       const [cacheResult, summaryResult] = await Promise.all([
         supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
         isLongConversation 
-          ? callGroq([{ role: 'user', content: `You are a state tracker. Summarize the following conversation history into a concise "Task State". 
-            Include: 1. The User's Main Goal. 2. Current Progress. 3. Any Pending Steps or Unresolved Questions. 
-            Keep it under 150 words. Return ONLY the summary.\n\n${history.slice(0, -4).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
+          ? callGroq([{ role: 'user', content: `Summarize this chat history concisely. Focus ONLY on: 1. User's main goal. 2. Current progress. 3. Pending steps. Keep it under 100 words.\n\n${history.slice(0, -4).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
           : Promise.resolve('')
       ]);
 
@@ -139,7 +136,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. SYSTEM PROMPT (🔥 UPDATED FOR LONG-RUNNING TASKS)
+    // 4. SYSTEM PROMPT
     let systemPrompt = "";
     if (isSimpleChat) {
       systemPrompt = "You are ProductIntel AI. Reply briefly, naturally, and helpfully. Do not use complex frameworks for simple greetings or short questions.";
@@ -164,9 +161,9 @@ export async function POST(request: NextRequest) {
          > **Conclusion:** [Your analysis based on that evidence]
          If you cannot find direct evidence, state: *"I cannot verify this claim with the current data."*
 
-      🔥 6. LONG-RUNNING TASK TRACKING:
-         If a CONVERSATION SUMMARY is provided below, you MUST align your response with that ongoing goal. 
-         Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress (e.g., "Step 1 complete. Moving to Step 2...").
+      6. LONG-RUNNING TASK TRACKING:
+         If a CONVERSATION STATE TRACKER is provided below, you MUST align your response with that ongoing goal. 
+         Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress.
 
       CONTEXT PROVIDED:
       ${deepContext}
@@ -174,7 +171,7 @@ export async function POST(request: NextRequest) {
       TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
     }
 
-    // Only send the most recent messages to save tokens, relying on the Summary for older context
+    // Only send the most recent messages to save tokens
     const recentHistory = (history || []).slice(-8).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
     const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
@@ -199,21 +196,16 @@ export async function POST(request: NextRequest) {
         };
 
         try {
+          // 🔥 SPEED FIX: Removed all fake setTimeout delays. We stream immediately.
           if (isSimpleChat) {
             sendStatus('thinking', 'Replying...');
           } else {
-            sendStatus('analyzing', 'Scanning your workspace context...');
-            await new Promise(r => setTimeout(r, 200)); 
-
             if (usedLiveScan) {
-              sendStatus('searching', `Searching live web for: "${message.substring(0, 50)}..."`);
-              await new Promise(r => setTimeout(r, 300));
+              sendStatus('searching', `Searching live web...`);
             } else if (fileContent) {
-              sendStatus('analyzing', `Analyzing uploaded file: ${fileName}...`);
-              await new Promise(r => setTimeout(r, 200));
+              sendStatus('analyzing', `Analyzing uploaded file...`);
             } else {
-              sendStatus('thinking', 'Synthesizing structured response...');
-              await new Promise(r => setTimeout(r, 150));
+              sendStatus('analyzing', 'Processing...');
             }
           }
 
