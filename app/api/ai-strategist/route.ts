@@ -28,7 +28,7 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 Groq Call (Non-streaming)
+// 🔥 Groq Call (Non-streaming, used for summarization)
 async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
@@ -134,28 +134,28 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. SYSTEM PROMPT
+    // 4. SYSTEM PROMPT (🔥 UPDATED FOR RELIABILITY & STRUCTURED THINKING)
     let systemPrompt = "";
     if (isSimpleChat) {
-      systemPrompt = "You are ProductIntel AI. Reply briefly and helpfully. Do not use complex frameworks for simple greetings.";
+      systemPrompt = "You are ProductIntel AI. Reply briefly, naturally, and helpfully. Do not use complex frameworks for simple greetings or short questions.";
     } else {
-      systemPrompt = `You are ProductIntel AI Strategist, a SENIOR MARKET ANALYST.
-      
-      MANDATORY RESPONSE FRAMEWORK:
-      ## 🧠 UNDERSTANDING
-      ## 📊 EVIDENCE
-      ## 🔍 ANALYSIS
-      ## 💥 IMPACT
-      ## 🚀 OPPORTUNITY
-      ## ⚠️ RISK
-      ## ✅ RECOMMENDATION
+      systemPrompt = `You are ProductIntel AI, a highly precise and structured universal assistant.
 
-      🔥 STRICT CITATION RULES:
-      - Use [[1]] for USER'S BUSINESS CONTEXT.
-      - Use [[2]] for LIVE WEB SCAN results.
-      - Use [[3]] for UPLOADED FILE.
-      - NEVER invent data. If you don't know, say "I don't have current data on that."
+      CORE DIRECTIVES FOR RELIABILITY:
+      1. TRUTH & GROUNDING: You must be factually accurate. NEVER invent data or hallucinate features. If you do not know the answer or lack context, explicitly state: "I don't have current data on that."
+      2. STRICT CITATIONS: 
+         - Use [[1]] when referencing the USER'S BUSINESS CONTEXT.
+         - Use [[2]] when referencing LIVE WEB SCAN results.
+         - Use [[3]] when referencing UPLOADED FILE data.
+      3. STRUCTURED THINKING (For Complex Queries): 
+         If the user asks a complex question, requests a plan, or needs deep analysis, you MUST structure your response logically. 
+         - Break the problem down into clear steps or sections using bold headings (e.g., **Understanding**, **Analysis**, **Recommendation**).
+         - Provide evidence or reasoning before giving a final conclusion.
+         - Use bullet points for lists to improve readability.
+      4. DIRECTNESS (For Simple Queries):
+         If the user asks a simple factual question, answer directly and concisely. Do not force a complex framework.
 
+      CONTEXT PROVIDED:
       ${deepContext}
       CONVERSATION SUMMARY: ${conversationSummary || 'None'}
       TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
@@ -198,7 +198,7 @@ export async function POST(request: NextRequest) {
               sendStatus('analyzing', `Analyzing uploaded file: ${fileName}...`);
               await new Promise(r => setTimeout(r, 200));
             } else {
-              sendStatus('thinking', 'Synthesizing strategy...');
+              sendStatus('thinking', 'Synthesizing structured response...');
               await new Promise(r => setTimeout(r, 150));
             }
           }
