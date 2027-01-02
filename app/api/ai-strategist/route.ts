@@ -39,11 +39,8 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b', maxToken
   } catch (e) { return '⚠️ Network error.'; }
 }
 
-// 🔥 NEW: Message Router — decides if a question is "general" or "business"
 function classifyMessage(message: string): 'general' | 'business' {
   const lower = message.toLowerCase();
-
-  // General-topic keywords (geography, math, coding, science, writing, general knowledge)
   const generalPatterns = [
     /\b(what is|who is|when did|where is|how does|how do|explain|define|describe|calculate|solve|write|code|program|python|javascript|java|c\+\+|rust|go|ruby|php|swift|kotlin)\b/i,
     /\b(area|capital|population|history|science|math|mathematics|physics|chemistry|biology|geography|country|city|continent|ocean|mountain|river|planet|star|galaxy|universe)\b/i,
@@ -53,27 +50,19 @@ function classifyMessage(message: string): 'general' | 'business' {
     /\b(recipe|cooking|food|ingredient|nutrition|calorie|diet|exercise|workout|yoga|meditation)\b/i,
     /\b(movie|film|actor|actress|director|song|music|album|artist|band|concert|game|video game|sport|football|basketball|cricket|soccer|tennis)\b/i,
   ];
-
-  // Business-topic keywords (only matters if user explicitly references their own business)
   const businessPatterns = [
     /\b(my (site|website|product|business|company|brand|app|store|shop|client|customer))\b/i,
     /\b(audit|seo|meta (description|tag)|h1|h2|alt (text|tag)|booking (button|calendar)|conversion (rate|funnel)|pricing (strategy|page)|competitor (analysis|spy|weakness))\b/i,
     /\b(pitch (email|deck|client)|proposal|quote|estimate|invoice|freelance|upwork|fiverr)\b/i,
     /\b(fix (my|the) (site|website|page|button|link|menu|form|checkout|cart))\b/i,
   ];
-
   const generalScore = generalPatterns.filter(p => p.test(lower)).length;
   const businessScore = businessPatterns.filter(p => p.test(lower)).length;
-
-  // If general keywords strongly match AND business keywords don't, it's general
   if (generalScore >= 1 && businessScore === 0) return 'general';
-  // If business keywords match, it's business
   if (businessScore >= 1) return 'business';
-  // Default: business (our core use case)
   return 'business';
 }
 
-// 🔥 NEW: Detect if the critic leaked its internal review notes
 function isCritiqueLeak(text: string): boolean {
   const leakPhrases = [
     'draft response', 'not acceptable', 'hallucinated content', 'contains hallucinated',
@@ -85,7 +74,6 @@ function isCritiqueLeak(text: string): boolean {
   return leakPhrases.some(phrase => lower.includes(phrase));
 }
 
-// 🔥 FIXED: Critic now has a strict "no commentary" rule + leak detection backup
 async function critiqueResponse(initialResponse: string, context: string): Promise<string> {
   const criticPrompt = `You are a silent rewriter. You will receive a DRAFT and CONTEXT.
   
@@ -100,13 +88,8 @@ async function critiqueResponse(initialResponse: string, context: string): Promi
   ${initialResponse}`;
 
   const result = await callGroq([{ role: 'user', content: criticPrompt }], 'openai/gpt-oss-120b', 2000);
-  
-  // If critic passed, use original
   if (result.trim() === 'PASS') return initialResponse;
-  
-  // 🔥 SAFETY: If critic leaked its notes, discard and use original
   if (isCritiqueLeak(result)) return initialResponse;
-  
   return result;
 }
 
@@ -126,26 +109,20 @@ async function runParallelAgents(message: string, connectedUrl: string, userId: 
   const needsVision = /mobile|desktop|design|ui|ux|look|screenshot|hero|layout/i.test(message);
   const needsSearch = /trend|latest|news|recent|2024|2025|competitor/i.test(message);
   const needsAudit = /audit|score|performance|speed|seo|lcp|cls/i.test(message);
-
   const activeAgents = [];
   if (needsVision && connectedUrl) activeAgents.push('Vision');
   if (needsSearch) activeAgents.push('Search');
   if (needsAudit && connectedUrl) activeAgents.push('Audit');
-
   if (activeAgents.length === 0) return { reports: {}, activeAgents: [] };
-
   const promises = [];
   if (needsVision && connectedUrl) promises.push(fetchVisualData(userId, connectedUrl));
   if (needsSearch) promises.push(jinaSearch(message));
   if (needsAudit && connectedUrl) promises.push(scrapeUrl(connectedUrl));
-
   const results = await Promise.all(promises);
-  
   const reports: any = {};
   if (needsVision && connectedUrl) reports.vision = results[0];
   if (needsSearch) reports.search = results[needsVision ? 1 : 0];
   if (needsAudit && connectedUrl) reports.audit = results[activeAgents.length - 1];
-
   return { reports, activeAgents };
 }
 
@@ -179,14 +156,12 @@ export async function POST(request: NextRequest) {
     const simpleGreetings = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'ok', 'yes', 'no', 'good morning', 'good night', 'how are you', 'how do you do', 'what can you do', 'hi there', 'hey there'];
     const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
-    // 🔥 ROUTER: Classify message as general or business
     const messageLane = isSimpleChat ? 'general' : classifyMessage(message);
 
     let deepContext = "";
     let conversationSummary = "";
     let connectedUrl = "";
 
-    // Only load business context if it's a business question
     if (messageLane === 'business' && !isSimpleChat) {
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
@@ -247,29 +222,35 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          // 🔥 GENERAL LANE: Clean, direct answers. No business context. No critic.
           if (isSimpleChat || messageLane === 'general') {
             sendStatus('thinking', 'Thinking...');
-            
-            // For general factual questions, optionally do a live search for fresh facts
-            const needsFreshFact = /\b(current|latest|today|this year|2025|2026|recent|now|right now)\b/i.test(message);
+
+            // 🔥 BROADENED: catch news / yesterday / happening / breaking / updates / years
+            const needsFreshFact = /\b(current|latest|today|yesterday|this week|this month|this year|2025|2026|2027|recent|now|right now|news|happening|breaking|update|updates|headlines)\b/i.test(message);
+
             let searchContext = '';
             if (needsFreshFact) {
-              sendStatus('searching', 'Checking latest info...');
+              sendStatus('searching', 'Checking live sources...');
               const searchResult = await jinaSearch(message);
-              if (searchResult) searchContext = `\n\nLATEST WEB INFO:\n${searchResult.substring(0, 2000)}`;
+              if (searchResult && searchResult.trim().length > 80) {
+                searchContext = `\n\nLIVE WEB DATA (fetched just now — trust this over your memory):\n${searchResult.substring(0, 2500)}`;
+              }
             }
 
-            const systemPrompt = `You are ProductIntel AI, a knowledgeable and helpful universal assistant.
-            
-            RULES:
-            - Answer directly and clearly. No fluff.
-            - If you don't know something, say so honestly.
-            - Use bullet points or short paragraphs for readability.
-            - For math/calculations, show your work step by step.
-            - Do NOT mention audits, websites, competitors, or business context unless the user explicitly asks about them.
-            ${searchContext ? '- Use the LATEST WEB INFO above if it helps answer the question.' : ''}
-            `;
+            const todayStr = new Date().toISOString().slice(0, 10);
+
+            const systemPrompt = `You are ProductIntel AI, a knowledgeable universal assistant. Today's date is ${todayStr}.
+
+RULES:
+- Answer directly and clearly. No fluff.
+- Use bullet points or short paragraphs for readability.
+- For math/calculations, show your work step by step.
+- Do NOT mention audits, websites, competitors, or business context unless the user explicitly asks about them.
+${needsFreshFact
+  ? (searchContext
+      ? '- This is a time-sensitive question. Use ONLY the LIVE WEB DATA above for any specific events, dates, numbers, or headlines. If the data does not cover something, say you could not verify it. Do NOT fill gaps from memory.'
+      : '- This is a time-sensitive question but live search returned NO usable data. You MUST NOT invent news, events, dates, or headlines. Tell the user plainly that you could not fetch live information right now, and suggest they retry or click the Search action. Keep it short.')
+  : '- For anything about current events or dates after 2025, if you lack live data, say so honestly. NEVER invent headlines, events, or statistics.'}`;
 
             const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
@@ -310,9 +291,7 @@ export async function POST(request: NextRequest) {
               for (const line of parts) processLine(line);
             }
             if (buffer) processLine(buffer);
-          } 
-          // 🔥 BUSINESS LANE: Full pipeline with agents, verification, critic
-          else {
+          } else {
             sendStatus('coordinating', 'Spawning specialized agents...');
             const { reports, activeAgents } = await runParallelAgents(message, connectedUrl, userId);
             
