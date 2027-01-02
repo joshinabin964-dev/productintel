@@ -39,27 +39,75 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b', maxToken
   } catch (e) { return '⚠️ Network error.'; }
 }
 
-async function critiqueResponse(initialResponse: string, context: string) {
-  const criticPrompt = `You are a strict Quality Assurance AI. Review the following DRAFT response against the provided CONTEXT.
-  
-  CHECK FOR:
-  1. Hallucinations: Did the draft invent facts, numbers, or features not explicitly in the context?
-  2. Citations: Did it use [[1]], [[2]], [[3]], or [[4]] correctly?
-  3. Verification: Did it use the "**Evidence:** ... **Conclusion:** ..." format for business claims?
-  
-  RULES:
-  - If the draft is PERFECT and follows all rules, reply with EXACTLY the word: "PASS"
-  - If there are ANY errors, hallucinations, or missing citations, reply with the FULL CORRECTED response. Do not explain your corrections, just output the fixed text.
+// 🔥 NEW: Message Router — decides if a question is "general" or "business"
+function classifyMessage(message: string): 'general' | 'business' {
+  const lower = message.toLowerCase();
 
+  // General-topic keywords (geography, math, coding, science, writing, general knowledge)
+  const generalPatterns = [
+    /\b(what is|who is|when did|where is|how does|how do|explain|define|describe|calculate|solve|write|code|program|python|javascript|java|c\+\+|rust|go|ruby|php|swift|kotlin)\b/i,
+    /\b(area|capital|population|history|science|math|mathematics|physics|chemistry|biology|geography|country|city|continent|ocean|mountain|river|planet|star|galaxy|universe)\b/i,
+    /\b(economics|economy|gdp|inflation|supply|demand|market (theory|structure)|game theory|nash|keynes|smith|marshall)\b/i,
+    /\b(essay|poem|story|novel|book|author|literature|philosophy|psychology|sociology|political science)\b/i,
+    /\b(translate|grammar|spelling|vocabulary|word meaning|synonym|antonym)\b/i,
+    /\b(recipe|cooking|food|ingredient|nutrition|calorie|diet|exercise|workout|yoga|meditation)\b/i,
+    /\b(movie|film|actor|actress|director|song|music|album|artist|band|concert|game|video game|sport|football|basketball|cricket|soccer|tennis)\b/i,
+  ];
+
+  // Business-topic keywords (only matters if user explicitly references their own business)
+  const businessPatterns = [
+    /\b(my (site|website|product|business|company|brand|app|store|shop|client|customer))\b/i,
+    /\b(audit|seo|meta (description|tag)|h1|h2|alt (text|tag)|booking (button|calendar)|conversion (rate|funnel)|pricing (strategy|page)|competitor (analysis|spy|weakness))\b/i,
+    /\b(pitch (email|deck|client)|proposal|quote|estimate|invoice|freelance|upwork|fiverr)\b/i,
+    /\b(fix (my|the) (site|website|page|button|link|menu|form|checkout|cart))\b/i,
+  ];
+
+  const generalScore = generalPatterns.filter(p => p.test(lower)).length;
+  const businessScore = businessPatterns.filter(p => p.test(lower)).length;
+
+  // If general keywords strongly match AND business keywords don't, it's general
+  if (generalScore >= 1 && businessScore === 0) return 'general';
+  // If business keywords match, it's business
+  if (businessScore >= 1) return 'business';
+  // Default: business (our core use case)
+  return 'business';
+}
+
+// 🔥 NEW: Detect if the critic leaked its internal review notes
+function isCritiqueLeak(text: string): boolean {
+  const leakPhrases = [
+    'draft response', 'not acceptable', 'hallucinated content', 'contains hallucinated',
+    'does not follow the prescribed', 'therefore not acceptable', 'review the following draft',
+    'check for:', 'did the draft', 'if the draft is perfect', 'reply with exactly the word',
+    'full corrected response', 'do not explain your corrections',
+  ];
+  const lower = text.toLowerCase();
+  return leakPhrases.some(phrase => lower.includes(phrase));
+}
+
+// 🔥 FIXED: Critic now has a strict "no commentary" rule + leak detection backup
+async function critiqueResponse(initialResponse: string, context: string): Promise<string> {
+  const criticPrompt = `You are a silent rewriter. You will receive a DRAFT and CONTEXT.
+  
+  YOUR ONLY JOB: If the draft has ANY errors (hallucinations, missing citations, wrong format), output the FULL CORRECTED version. Do NOT explain. Do NOT review. Do NOT say "the draft contains". Just output the fixed text.
+  
+  If the draft is PERFECT, output EXACTLY: PASS
+  
   CONTEXT:
   ${context.substring(0, 2000)}
 
-  DRAFT RESPONSE:
+  DRAFT:
   ${initialResponse}`;
 
   const result = await callGroq([{ role: 'user', content: criticPrompt }], 'openai/gpt-oss-120b', 2000);
+  
+  // If critic passed, use original
   if (result.trim() === 'PASS') return initialResponse;
-  return result; 
+  
+  // 🔥 SAFETY: If critic leaked its notes, discard and use original
+  if (isCritiqueLeak(result)) return initialResponse;
+  
+  return result;
 }
 
 async function fetchVisualData(userId: string, connectedUrl: string) {
@@ -74,7 +122,6 @@ async function fetchVisualData(userId: string, connectedUrl: string) {
   } catch (e) { return null; }
 }
 
-// 🔥 NEW: Agent Orchestrator for Parallel Execution
 async function runParallelAgents(message: string, connectedUrl: string, userId: string) {
   const needsVision = /mobile|desktop|design|ui|ux|look|screenshot|hero|layout/i.test(message);
   const needsSearch = /trend|latest|news|recent|2024|2025|competitor/i.test(message);
@@ -132,11 +179,15 @@ export async function POST(request: NextRequest) {
     const simpleGreetings = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'ok', 'yes', 'no', 'good morning', 'good night', 'how are you', 'how do you do', 'what can you do', 'hi there', 'hey there'];
     const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
+    // 🔥 ROUTER: Classify message as general or business
+    const messageLane = isSimpleChat ? 'general' : classifyMessage(message);
+
     let deepContext = "";
     let conversationSummary = "";
     let connectedUrl = "";
 
-    if (!isSimpleChat) {
+    // Only load business context if it's a business question
+    if (messageLane === 'business' && !isSimpleChat) {
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
@@ -196,15 +247,41 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          if (isSimpleChat) {
-            sendStatus('thinking', 'Replying...');
+          // 🔥 GENERAL LANE: Clean, direct answers. No business context. No critic.
+          if (isSimpleChat || messageLane === 'general') {
+            sendStatus('thinking', 'Thinking...');
+            
+            // For general factual questions, optionally do a live search for fresh facts
+            const needsFreshFact = /\b(current|latest|today|this year|2025|2026|recent|now|right now)\b/i.test(message);
+            let searchContext = '';
+            if (needsFreshFact) {
+              sendStatus('searching', 'Checking latest info...');
+              const searchResult = await jinaSearch(message);
+              if (searchResult) searchContext = `\n\nLATEST WEB INFO:\n${searchResult.substring(0, 2000)}`;
+            }
+
+            const systemPrompt = `You are ProductIntel AI, a knowledgeable and helpful universal assistant.
+            
+            RULES:
+            - Answer directly and clearly. No fluff.
+            - If you don't know something, say so honestly.
+            - Use bullet points or short paragraphs for readability.
+            - For math/calculations, show your work step by step.
+            - Do NOT mention audits, websites, competitors, or business context unless the user explicitly asks about them.
+            ${searchContext ? '- Use the LATEST WEB INFO above if it helps answer the question.' : ''}
+            `;
+
             const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
               body: JSON.stringify({ 
                 model: 'openai/gpt-oss-120b', 
-                messages: [{ role: 'system', content: "You are ProductIntel AI. Reply briefly, naturally, and helpfully." }, { role: 'user', content: message }], 
-                temperature: 0.3, max_tokens: 300, stream: true 
+                messages: [
+                  { role: 'system', content: systemPrompt },
+                  ...(history || []).slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' })),
+                  { role: 'user', content: message }
+                ], 
+                temperature: 0.3, max_tokens: 1500, stream: true 
               })
             });
             if (!res.ok || !res.body) throw new Error('Failed to stream');
@@ -233,10 +310,9 @@ export async function POST(request: NextRequest) {
               for (const line of parts) processLine(line);
             }
             if (buffer) processLine(buffer);
-          } else {
-            // 🔥 COMPLEX QUERY: Orchestrate Agents -> Synthesize -> Critique -> Stream
-            
-            // 1. Router: Spawn Parallel Agents
+          } 
+          // 🔥 BUSINESS LANE: Full pipeline with agents, verification, critic
+          else {
             sendStatus('coordinating', 'Spawning specialized agents...');
             const { reports, activeAgents } = await runParallelAgents(message, connectedUrl, userId);
             
@@ -255,7 +331,6 @@ export async function POST(request: NextRequest) {
               agentReportsText += `---------------------------------\n`;
             }
 
-            // 2. Synthesizer: Combine Context + Agent Reports
             sendStatus('synthesizing', 'Synthesizing agent reports...');
             const systemPrompt = `You are ProductIntel AI, a highly precise universal assistant.
 
@@ -274,7 +349,6 @@ export async function POST(request: NextRequest) {
 
             const finalMessages = [{ role: 'system', content: systemPrompt }, { role: 'user', content: message }];
 
-            // 3. Generate Draft
             const draftRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
@@ -283,11 +357,9 @@ export async function POST(request: NextRequest) {
             const draftData = await draftRes.json();
             let initialDraft = draftData.choices?.[0]?.message?.content || '';
 
-            // 4. Silent Critic
             sendStatus('verifying', 'Self-correcting & verifying facts...');
             finalResponseText = await critiqueResponse(initialDraft, `${deepContext}\n${agentReportsText}`);
 
-            // 5. Stream Final Verified Text
             sendStatus('finalizing', 'Delivering verified response...');
             const words = finalResponseText.split(' ');
             for (let i = 0; i < words.length; i++) {
@@ -297,7 +369,7 @@ export async function POST(request: NextRequest) {
             }
           }
 
-          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: true, intent: 'COORDINATED', fileName: fileName || null } }).then(() => {}).catch(() => {});
+          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: messageLane === 'business', intent: messageLane === 'general' ? 'GENERAL' : 'COORDINATED', fileName: fileName || null } }).then(() => {}).catch(() => {});
           
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId })}\n\n`));
           controller.close();
