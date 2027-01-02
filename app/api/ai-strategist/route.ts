@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { supabaseAdmin } from '../../../lib/supabaseServer';
 
-// 🔥 Jina Reader (Scrapes specific URLs)
 async function scrapeUrl(url: string) {
   try {
     const cleanUrl = url.startsWith('http') ? url : `https://${url}`;
@@ -12,7 +11,6 @@ async function scrapeUrl(url: string) {
   } catch (e) { return null; }
 }
 
-// 🔥 Jina Search (Live Web)
 async function jinaSearch(query: string) {
   try {
     const res = await fetch(`https://s.jina.ai/${encodeURIComponent(query)}`, {
@@ -28,13 +26,12 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-// 🔥 Groq Call (Non-streaming, used for summarization)
 async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 300 }) // 🔥 Reduced max_tokens for speed
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 300 })
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
@@ -66,11 +63,9 @@ export async function POST(request: NextRequest) {
     const { message, history, sessionId, fileContent, fileName } = await request.json();
     if (!message) return NextResponse.json({ error: 'No message' }, { status: 400 });
 
-    // 1. CREDIT CHECK
     const { data: profile } = await supabaseAdmin.from('profiles').select('credits').eq('id', userId).single();
     if (!profile || profile.credits < 1) return NextResponse.json({ error: 'Insufficient credits' }, { status: 402 });
 
-    // 🔥 FAST LANE: Detect simple greetings/short messages
     const simpleGreetings = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'ok', 'yes', 'no', 'good morning', 'good night', 'how are you', 'how do you do', 'what can you do', 'hi there', 'hey there'];
     const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
@@ -81,12 +76,10 @@ export async function POST(request: NextRequest) {
     let needsSearch = false;
 
     if (!isSimpleChat) {
-      // 2. LOAD CONTEXT (Only for real questions)
       let connectedUrl = "";
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
-      // 🔥 SPEED FIX: Only summarize if the conversation is truly massive (>25 messages)
       const isLongConversation = history && history.length > 25;
       
       const [cacheResult, summaryResult] = await Promise.all([
@@ -124,7 +117,6 @@ export async function POST(request: NextRequest) {
 
       conversationSummary = summaryResult || '';
 
-      // 3. SMART TRIGGER
       const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
       needsSearch = searchTriggers.some(t => message.toLowerCase().includes(t));
 
@@ -136,7 +128,6 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. SYSTEM PROMPT
     let systemPrompt = "";
     if (isSimpleChat) {
       systemPrompt = "You are ProductIntel AI. Reply briefly, naturally, and helpfully. Do not use complex frameworks for simple greetings or short questions.";
@@ -165,17 +156,24 @@ export async function POST(request: NextRequest) {
          If a CONVERSATION STATE TRACKER is provided below, you MUST align your response with that ongoing goal. 
          Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress.
 
+      🔥 7. ACTION BUTTONS (REAL-WORLD INTERACTION):
+         If you suggest a concrete next step the user can take right now, you MUST output a JSON code block at the VERY END of your response.
+         Format:
+         \`\`\`json
+         {"actions": [{"label": "Button Label", "id": "action_id"}]}
+         \`\`\`
+         Supported IDs: "search" (Search Live Web), "audit" (Run Website Audit), "competitor" (Run Competitor Spy).
+         Do not write any text after this JSON block.
+
       CONTEXT PROVIDED:
       ${deepContext}
       CONVERSATION STATE TRACKER: ${conversationSummary || 'None (New Session)'}
       TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
     }
 
-    // Only send the most recent messages to save tokens
     const recentHistory = (history || []).slice(-8).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
     const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
-    // 5. DB SESSION
     let currentSessionId = sessionId;
     if (!currentSessionId) {
       const { data: newSession } = await supabaseAdmin.from('chat_sessions').insert({ user_id: userId, title: message.substring(0, 50) }).select().single();
@@ -185,7 +183,6 @@ export async function POST(request: NextRequest) {
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
     await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'user', content: fileName ? `[Uploaded: ${fileName}]\n${message}` : message });
 
-    // 6. STREAM RESPONSE
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
@@ -196,17 +193,12 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          // 🔥 SPEED FIX: Removed all fake setTimeout delays. We stream immediately.
           if (isSimpleChat) {
             sendStatus('thinking', 'Replying...');
           } else {
-            if (usedLiveScan) {
-              sendStatus('searching', `Searching live web...`);
-            } else if (fileContent) {
-              sendStatus('analyzing', `Analyzing uploaded file...`);
-            } else {
-              sendStatus('analyzing', 'Processing...');
-            }
+            if (usedLiveScan) sendStatus('searching', `Searching live web...`);
+            else if (fileContent) sendStatus('analyzing', `Analyzing uploaded file...`);
+            else sendStatus('analyzing', 'Processing...');
           }
 
           const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {

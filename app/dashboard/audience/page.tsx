@@ -16,6 +16,7 @@ interface Message {
   metadata?: { isLive?: boolean; intent?: string; fileName?: string };
 }
 interface Session { id: string; title: string; updated_at: string; }
+interface ActionButton { label: string; id: string; }
 
 export default function AIUniversalChat() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -29,7 +30,7 @@ export default function AIUniversalChat() {
   const [showPaywall, setShowPaywall] = useState(false);
   const [showCreditsModal, setShowCreditsModal] = useState(false);
   const [isExporting, setIsExporting] = useState(false);
-  const [showHistory, setShowHistory] = useState(false); // 🔥 replaces the colliding sidebar
+  const [showHistory, setShowHistory] = useState(false);
 
   const [aiStatus, setAiStatus] = useState('');
 
@@ -46,7 +47,6 @@ export default function AIUniversalChat() {
     }
   }, [input]);
 
-  // 🔥 close history dropdown on outside click
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (historyRef.current && !historyRef.current.contains(e.target as Node)) setShowHistory(false);
@@ -101,6 +101,17 @@ export default function AIUniversalChat() {
   const handleExport = () => { if (messages.length === 0) return; setIsExporting(true); };
   const handlePrint = () => { window.print(); };
 
+  // 🔥 Action Button Handler
+  const handleActionClick = (actionId: string, label: string) => {
+    let triggerMsg = "";
+    if (actionId === 'search') triggerMsg = "Please perform a live web search to find the latest information and trends regarding our current topic.";
+    else if (actionId === 'audit') triggerMsg = "Please run a full website audit on my connected product and summarize the top 3 critical fixes.";
+    else if (actionId === 'competitor') triggerMsg = "Please analyze my top competitors and identify their biggest weaknesses.";
+    else triggerMsg = `Execute the suggested action: ${label}`;
+    
+    sendMessage(triggerMsg);
+  };
+
   const sendMessage = async (text?: string) => {
     const msgText = text || input;
     if (!msgText.trim() || loading) return;
@@ -145,6 +156,21 @@ export default function AIUniversalChat() {
     finally { setLoading(false); }
   };
 
+  // 🔥 Parse JSON Action Blocks from AI response
+  const parseActions = (content: string): { text: string; actions: ActionButton[] } => {
+    const jsonMatch = content.match(/```json\s*([\s\S]*?)\s*```/);
+    if (jsonMatch) {
+      try {
+        const parsed = JSON.parse(jsonMatch[1]);
+        if (parsed.actions && Array.isArray(parsed.actions)) {
+          const textWithoutJson = content.replace(jsonMatch[0], '').trim();
+          return { text: textWithoutJson, actions: parsed.actions };
+        }
+      } catch (e) {}
+    }
+    return { text: content, actions: [] };
+  };
+
   const markdownComponents = {
     h2: ({ children }: any) => { const text = String(children); const icon = text.match(/^(🧠|📊|🔍|💥|🚀|⚠️|✅|🎯|🛠️|📏)/)?.[1] || '📌'; const title = text.replace(/^[^\w\s]*\s*/, '').toUpperCase(); return (<div className="flex items-center gap-2 mt-6 mb-3 pb-2 border-b border-slate-100"><span className="text-lg">{icon}</span><h4 className="font-bold text-slate-800 uppercase tracking-wide text-xs">{title}</h4></div>); },
     table: ({ children }: any) => (<div className="overflow-x-auto my-4 border border-slate-200 rounded-lg"><table className="min-w-full divide-y divide-slate-200 text-sm">{children}</table></div>),
@@ -163,24 +189,19 @@ export default function AIUniversalChat() {
     <div className="flex flex-col h-full bg-white relative">
       <input type="file" ref={fileInputRef} onChange={handleFileChange} className="hidden" accept=".csv,.txt,.json,.md" />
 
-      {/* HEADER */}
       <div className="h-14 md:h-16 border-b border-slate-200 flex items-center justify-between px-3 md:px-6 bg-white flex-shrink-0 print:hidden">
         <div className="flex items-center gap-2 min-w-0">
           <h1 className="text-base md:text-lg font-bold text-slate-900 whitespace-nowrap">AI Strategist</h1>
         </div>
         <div className="flex items-center gap-1.5 md:gap-2 flex-shrink-0 relative">
           <button onClick={startNewSession} className="px-2.5 md:px-3 py-1.5 text-xs font-bold bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg transition whitespace-nowrap">+ New</button>
-
-          {/* 🔥 History dropdown (replaces the colliding sidebar) */}
           <div ref={historyRef} className="relative">
             <button onClick={() => setShowHistory(v => !v)} className="px-2.5 md:px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition whitespace-nowrap">🕒 <span className="hidden sm:inline">History</span></button>
             {showHistory && (
               <div className="absolute right-0 mt-2 w-72 max-w-[85vw] bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
                 <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider px-4 py-2 bg-slate-50 border-b border-slate-100">Recent Sessions</div>
                 <div className="max-h-80 overflow-y-auto p-2 space-y-1">
-                  {sessions.length === 0 ? (
-                    <div className="px-3 py-6 text-xs text-slate-400 text-center">No sessions yet.</div>
-                  ) : sessions.map(session => (
+                  {sessions.length === 0 ? (<div className="px-3 py-6 text-xs text-slate-400 text-center">No sessions yet.</div>) : sessions.map(session => (
                     <button key={session.id} onClick={() => loadSession(session.id)} className={`w-full text-left px-3 py-2.5 rounded-lg text-sm transition border ${sessionId === session.id ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'border-transparent text-slate-600 hover:bg-slate-100'}`}>
                       <div className="truncate font-medium">{session.title}</div>
                       <div className="text-[10px] text-slate-400 mt-0.5">{new Date(session.updated_at).toLocaleDateString()}</div>
@@ -190,14 +211,12 @@ export default function AIUniversalChat() {
               </div>
             )}
           </div>
-
           <button onClick={() => setShowCreditsModal(true)} className={`px-2.5 md:px-3 py-1.5 rounded-full text-xs font-bold border transition whitespace-nowrap ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}>⚡ {credits}</button>
           <button onClick={() => fileInputRef.current?.click()} className="hidden sm:flex px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition items-center gap-1">📁</button>
           <button onClick={handleExport} className="px-2.5 md:px-3 py-1.5 text-xs font-medium bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition whitespace-nowrap">📄 <span className="hidden md:inline">Export</span></button>
         </div>
       </div>
 
-      {/* MESSAGES */}
       <div className="flex-1 min-h-0 overflow-y-auto">
         <div className="max-w-3xl mx-auto px-3 md:px-6 py-6 space-y-5">
           {messages.length === 0 && (
@@ -214,18 +233,39 @@ export default function AIUniversalChat() {
               </div>
             </div>
           )}
-          {messages.map((msg, i) => (
-            <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
-              <div className={`max-w-[88%] md:max-w-[80%] rounded-2xl px-4 py-3 md:px-5 md:py-4 shadow-sm border ${msg.role === 'user' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
-                {msg.role === 'assistant' ? (
-                  <div className="prose prose-slate max-w-none prose-sm">
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content || (loading && i === messages.length - 1 ? '' : '')}</ReactMarkdown>
-                    {msg.metadata?.isLive && <span className="inline-block mt-2 text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full">🔍 Live web data</span>}
-                  </div>
-                ) : (<div className="whitespace-pre-wrap text-sm md:text-[15px] leading-relaxed">{msg.content}</div>)}
+          {messages.map((msg, i) => {
+            const { text: cleanText, actions } = parseActions(msg.content);
+            return (
+              <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
+                <div className={`max-w-[88%] md:max-w-[80%] rounded-2xl px-4 py-3 md:px-5 md:py-4 shadow-sm border ${msg.role === 'user' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
+                  {msg.role === 'assistant' ? (
+                    <div className="prose prose-slate max-w-none prose-sm">
+                      <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanText || (loading && i === messages.length - 1 ? '' : '')}</ReactMarkdown>
+                      {msg.metadata?.isLive && <span className="inline-block mt-2 text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full">🔍 Live web data</span>}
+                      {/* 🔥 Action Buttons UI */}
+                      {actions.length > 0 && (
+                        <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100">
+                          {actions.map((action, idx) => (
+                            <button
+                              key={idx}
+                              onClick={() => handleActionClick(action.id, action.label)}
+                              disabled={loading}
+                              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
+                            >
+                              {action.id === 'search' && '🔍'}
+                              {action.id === 'audit' && '📊'}
+                              {action.id === 'competitor' && '🕵️'}
+                              {action.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  ) : (<div className="whitespace-pre-wrap text-sm md:text-[15px] leading-relaxed">{msg.content}</div>)}
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           {loading && messages[messages.length - 1]?.role === 'user' && (
             <div className="flex justify-start">
               <div className="bg-white border border-slate-200 rounded-2xl px-5 py-4 shadow-sm"><div className="flex gap-1.5"><div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce"></div><div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{animationDelay:'75ms'}}></div><div className="w-2 h-2 bg-slate-400 rounded-full animate-bounce" style={{animationDelay:'150ms'}}></div></div></div>
@@ -235,7 +275,6 @@ export default function AIUniversalChat() {
         </div>
       </div>
 
-      {/* INPUT (normal flex footer — no absolute, no stray cursor) */}
       <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 md:px-6 py-3">
         <div className="max-w-3xl mx-auto">
           {attachedFile && (
@@ -269,7 +308,6 @@ export default function AIUniversalChat() {
         </div>
       </div>
 
-      {/* PAYWALL */}
       {showPaywall && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 md:p-8 text-center relative">
@@ -285,7 +323,6 @@ export default function AIUniversalChat() {
         </div>
       )}
 
-      {/* CREDITS */}
       {showCreditsModal && (
         <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 md:p-8 relative">
@@ -307,7 +344,6 @@ export default function AIUniversalChat() {
         </div>
       )}
 
-      {/* EXPORT */}
       {isExporting && (
         <div className="fixed inset-0 z-50 bg-slate-100 overflow-y-auto">
           <div className="sticky top-0 z-10 bg-white border-b border-slate-200 px-4 md:px-8 py-4 flex items-center justify-between shadow-sm no-print">
@@ -330,7 +366,7 @@ export default function AIUniversalChat() {
                   {msg.role === 'user' ? (
                     <div className="mb-6"><div className="flex items-center gap-2 mb-2"><div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-600">U</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">User Query</h3></div><p className="text-slate-700 pl-8 font-medium">{msg.content.replace(/\[Uploaded:.*?\]\n?/, '')}</p></div>
                   ) : (
-                    <div className="mb-8"><div className="flex items-center gap-2 mb-4"><div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">AI Response</h3></div><div className="pl-8"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{msg.content}</ReactMarkdown></div></div>
+                    <div className="mb-8"><div className="flex items-center gap-2 mb-4"><div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">AI Response</h3></div><div className="pl-8"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{parseActions(msg.content).text}</ReactMarkdown></div></div>
                   )}
                 </div>
               ))}
