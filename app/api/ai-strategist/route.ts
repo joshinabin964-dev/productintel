@@ -86,11 +86,16 @@ export async function POST(request: NextRequest) {
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
-      // 🔥 Parallel execution for speed
+      // 🔥 Problem #3 Fix: Rolling State Summarization for long conversations
+      // If history is long, we summarize the older messages into a "State Tracker" so the AI never loses the goal.
+      const isLongConversation = history && history.length > 10;
+      
       const [cacheResult, summaryResult] = await Promise.all([
         supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
-        (history && history.length > 15)
-          ? callGroq([{ role: 'user', content: `Summarize this concisely. Retain ALL key business facts. Return ONLY summary.\n\n${history.slice(0, -4).slice(-15).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
+        isLongConversation 
+          ? callGroq([{ role: 'user', content: `You are a state tracker. Summarize the following conversation history into a concise "Task State". 
+            Include: 1. The User's Main Goal. 2. Current Progress. 3. Any Pending Steps or Unresolved Questions. 
+            Keep it under 150 words. Return ONLY the summary.\n\n${history.slice(0, -4).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
           : Promise.resolve('')
       ]);
 
@@ -134,7 +139,7 @@ export async function POST(request: NextRequest) {
       }
     }
 
-    // 4. SYSTEM PROMPT (🔥 UPDATED FOR VERIFICATION)
+    // 4. SYSTEM PROMPT (🔥 UPDATED FOR LONG-RUNNING TASKS)
     let systemPrompt = "";
     if (isSimpleChat) {
       systemPrompt = "You are ProductIntel AI. Reply briefly, naturally, and helpfully. Do not use complex frameworks for simple greetings or short questions.";
@@ -152,22 +157,25 @@ export async function POST(request: NextRequest) {
       4. DIRECTNESS:
          If the user asks a simple factual question, answer directly and concisely.
       
-      🔥 5. VERIFICATION PROTOCOL (CRITICAL):
+      5. VERIFICATION PROTOCOL (CRITICAL):
          Before making a definitive claim about the user's business, market, or data, you MUST prove it.
          Use this exact format for claims:
          > **Evidence:** "[Exact quote or data point from the provided context]"
          > **Conclusion:** [Your analysis based on that evidence]
-         
-         If you cannot find direct evidence in the provided context to support a claim, you MUST state: 
-         *"I cannot verify this claim with the current data."* Do not guess.
+         If you cannot find direct evidence, state: *"I cannot verify this claim with the current data."*
+
+      🔥 6. LONG-RUNNING TASK TRACKING:
+         If a CONVERSATION SUMMARY is provided below, you MUST align your response with that ongoing goal. 
+         Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress (e.g., "Step 1 complete. Moving to Step 2...").
 
       CONTEXT PROVIDED:
       ${deepContext}
-      CONVERSATION SUMMARY: ${conversationSummary || 'None'}
+      CONVERSATION STATE TRACKER: ${conversationSummary || 'None (New Session)'}
       TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
     }
 
-    const recentHistory = (history || []).slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
+    // Only send the most recent messages to save tokens, relying on the Summary for older context
+    const recentHistory = (history || []).slice(-8).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' }));
     const finalMessages = [{ role: 'system', content: systemPrompt }, ...recentHistory, { role: 'user', content: message }];
 
     // 5. DB SESSION
