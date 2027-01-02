@@ -194,7 +194,7 @@ export default function AIUniversalChat() {
     finally { setLoading(false); }
   };
 
-  const parseAIResponse = (content: string): { text: string; actions: ActionButton[]; visuals: VisualCard[] } => {
+    const parseAIResponse = (content: string): { text: string; actions: ActionButton[]; visuals: VisualCard[] } => {
     let text = content;
     let actions: ActionButton[] = [];
     let visuals: VisualCard[] = [];
@@ -207,6 +207,8 @@ export default function AIUniversalChat() {
         if (parsed.visuals && Array.isArray(parsed.visuals)) visuals = parsed.visuals;
       } catch (e) {}
     }
+    // 🔥 strip [[1]] [[2]] citation markers from displayed chat text
+    text = text.replace(/\s*\[\[\d+\]\]/g, '');
     return { text, actions, visuals };
   };
 

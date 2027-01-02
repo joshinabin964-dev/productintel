@@ -39,6 +39,23 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b', maxToken
   } catch (e) { return '⚠️ Network error.'; }
 }
 
+// 🔥 FIXED ROUTER: default = GENERAL. Business only on explicit "my ..." or the toggle.
+function classifyMessage(message: string): 'general' | 'business' {
+  const lower = message.toLowerCase();
+
+  // Business ONLY when user explicitly references THEIR OWN business/product/site
+  const explicitBusiness = [
+    /\bmy (site|website|product|business|company|brand|app|store|shop|client|customer|audit|report|plan|pitch|proposal)\b/i,
+    /\bmy (website|site|url|link)\b/i,
+    /\b(audit|seo|meta description|h1|h2|alt text|core web vitals|lcp|cls|conversion rate)\b.*\b(my|our|this site|our site)\b/i,
+    /\b(my|our) (competitor|competitors)\b/i,
+  ];
+  if (explicitBusiness.some(p => p.test(lower))) return 'business';
+
+  // Everything else is general (knowledge, books, math, coding, "their website", etc.)
+  return 'general';
+}
+
 function isCritiqueLeak(text: string): boolean {
   const leakPhrases = [
     'draft response', 'not acceptable', 'hallucinated content', 'contains hallucinated',
@@ -52,11 +69,11 @@ function isCritiqueLeak(text: string): boolean {
 
 async function critiqueResponse(initialResponse: string, context: string): Promise<string> {
   const criticPrompt = `You are a silent rewriter. You will receive a DRAFT and CONTEXT.
-  
+
   YOUR ONLY JOB: If the draft has ANY errors (hallucinations, missing citations, wrong format), output the FULL CORRECTED version. Do NOT explain. Do NOT review. Do NOT say "the draft contains". Just output the fixed text.
-  
+
   If the draft is PERFECT, output EXACTLY: PASS
-  
+
   CONTEXT:
   ${context.substring(0, 2000)}
 
@@ -132,28 +149,29 @@ export async function POST(request: NextRequest) {
     const simpleGreetings = ['hi', 'hello', 'hey', 'thanks', 'thank you', 'ok', 'yes', 'no', 'good morning', 'good night', 'how are you', 'how do you do', 'what can you do', 'hi there', 'hey there'];
     const isSimpleChat = simpleGreetings.includes(message.toLowerCase().trim()) || (message.length < 20 && !message.includes('?'));
 
-    // 🔥 MODE-OVERRIDE: If user explicitly selected modes, respect them
     const userModes = modes || {};
     const forceLiveWeb = userModes.liveWeb === true;
     const forceDeepDive = userModes.deepDive === true;
     const forceUseMyData = userModes.useMyData === true;
     const forceThinkThrough = userModes.thinkThrough === true;
 
+    // 🔥 LANE DECISION: general by default; business only on explicit "my ..." or the toggle
+    const lane = isSimpleChat ? 'general' : (forceUseMyData || classifyMessage(message) === 'business' ? 'business' : 'general');
+    const isGeneralLane = lane === 'general';
+
     let deepContext = "";
     let conversationSummary = "";
     let connectedUrl = "";
 
-    // 🔥 Load business context ONLY if user toggled "Use my data" OR it's a business question
-    const shouldLoadBusinessContext = forceUseMyData || (!isSimpleChat && !forceLiveWeb);
-    
-    if (shouldLoadBusinessContext) {
+    // 🔥 Business context loads ONLY in business lane
+    if (!isGeneralLane) {
       const { data: onboarding } = await supabaseAdmin.from('onboarding').select('product_url').eq('user_id', userId).single();
       if (onboarding?.product_url) connectedUrl = onboarding.product_url;
 
       const isLongConversation = history && history.length > 25;
       const [cacheResult, summaryResult] = await Promise.all([
         supabaseAdmin.from('market_intel_cache').select('*').eq('user_id', userId).single(),
-        isLongConversation 
+        isLongConversation
           ? callGroq([{ role: 'user', content: `Summarize this chat history concisely. Focus ONLY on: 1. User's main goal. 2. Current progress. 3. Pending steps. Keep it under 100 words.\n\n${history.slice(0, -4).map((msg: any) => `${msg.role.toUpperCase()}: ${msg.content}`).join('\n')}` }])
           : Promise.resolve('')
       ]);
@@ -176,7 +194,7 @@ export async function POST(request: NextRequest) {
         await supabaseAdmin.from('market_intel_cache').upsert({ user_id: userId, niche: intel?.niche || null, competitors: intel?.competitors || [], weaknesses: intel?.weaknesses || [], site_content: site || null, updated_at: new Date().toISOString() });
       }
 
-      deepContext = `--- USER'S BUSINESS CONTEXT (SOURCE [[1]]) ---\n`;
+      deepContext = `--- USER'S OWN BUSINESS CONTEXT (SOURCE [[1]]) — this is ONLY about the user's connected product ---\n`;
       if (intelData?.niche) deepContext += `NICHE: ${intelData.niche}\n`;
       if (intelData?.competitors?.length) deepContext += `COMPETITORS: ${intelData.competitors.join(', ')}\n`;
       if (intelData?.weaknesses?.length) deepContext += `COMPETITOR WEAKNESSES: ${JSON.stringify(intelData.weaknesses)}\n`;
@@ -192,7 +210,7 @@ export async function POST(request: NextRequest) {
       const { data: newSession } = await supabaseAdmin.from('chat_sessions').insert({ user_id: userId, title: message.substring(0, 50) }).select().single();
       currentSessionId = newSession.id;
     }
-    
+
     await supabaseAdmin.from('profiles').update({ credits: profile.credits - 1 }).eq('id', userId);
     await supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'user', content: fileName ? `[Uploaded: ${fileName}]\n${message}` : message });
 
@@ -206,13 +224,9 @@ export async function POST(request: NextRequest) {
         };
 
         try {
-          // 🔥 GENERAL LANE: No business context, no agents
-          const isGeneralLane = isSimpleChat || (forceLiveWeb && !forceUseMyData && !forceDeepDive);
-          
           if (isGeneralLane) {
             sendStatus('thinking', 'Thinking...');
 
-            // 🔥 Live web if user toggled it OR question is time-sensitive
             const needsFreshFact = forceLiveWeb || /\b(current|latest|today|yesterday|this week|this month|this year|2025|2026|2027|recent|now|right now|news|happening|breaking|update|updates|headlines)\b/i.test(message);
 
             let searchContext = '';
@@ -230,27 +244,27 @@ export async function POST(request: NextRequest) {
             const systemPrompt = `You are ProductIntel AI, a knowledgeable universal assistant. Today's date is ${todayStr}.
 
 RULES:
-- Answer directly and clearly. No fluff.
-- Use bullet points or short paragraphs for readability.
+- Answer directly and clearly. No fluff. Use bullet points or short paragraphs.
 - For math/calculations, show your work step by step.
-- Do NOT mention audits, websites, competitors, or business context unless the user explicitly asks about them.
+- This is a GENERAL question. Do NOT mention the user's website, audits, competitors, or any connected business context. Do NOT use [[1]]-style citations here.
+- If the user asks for a link/URL/website of an external entity (a book, author, publisher, company, person), give the correct official URL if you are confident, otherwise say you cannot verify the exact URL. NEVER substitute the user's own connected website for an external entity's site.
 ${needsFreshFact
   ? (searchContext
-      ? '- This is a time-sensitive question. Use ONLY the LIVE WEB DATA above for any specific events, dates, numbers, or headlines. If the data does not cover something, say you could not verify it. Do NOT fill gaps from memory.'
-      : '- This is a time-sensitive question but live search returned NO usable data. You MUST NOT invent news, events, dates, or headlines. Tell the user plainly that you could not fetch live information right now, and suggest they retry. Keep it short.')
+      ? '- This is time-sensitive. Use ONLY the LIVE WEB DATA above for specific events/dates/numbers. If it does not cover something, say you could not verify it. Do NOT fill gaps from memory.'
+      : '- This is time-sensitive but live search returned NO usable data. You MUST NOT invent news, events, dates, or headlines. Tell the user plainly you could not fetch live info right now and suggest retrying. Keep it short.')
   : '- For anything about current events or dates after 2025, if you lack live data, say so honestly. NEVER invent headlines, events, or statistics.'}${thinkInstruction}`;
 
             const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
               method: 'POST',
               headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-              body: JSON.stringify({ 
-                model: 'openai/gpt-oss-120b', 
+              body: JSON.stringify({
+                model: 'openai/gpt-oss-120b',
                 messages: [
                   { role: 'system', content: systemPrompt },
                   ...(history || []).slice(-6).map((msg: any) => ({ role: msg.role === 'user' ? 'user' : 'assistant', content: msg.content || '' })),
                   { role: 'user', content: message }
-                ], 
-                temperature: forceThinkThrough ? 0.5 : 0.3, max_tokens: 1500, stream: true 
+                ],
+                temperature: forceThinkThrough ? 0.5 : 0.3, max_tokens: 1500, stream: true
               })
             });
             if (!res.ok || !res.body) throw new Error('Failed to stream');
@@ -279,12 +293,10 @@ ${needsFreshFact
               for (const line of parts) processLine(line);
             }
             if (buffer) processLine(buffer);
-          } 
-          // 🔥 BUSINESS LANE: Full pipeline with agents, verification, critic
-          else {
+          } else {
             sendStatus('coordinating', 'Spawning specialized agents...');
             const { reports, activeAgents } = await runParallelAgents(message, connectedUrl, userId);
-            
+
             let agentReportsText = "";
             if (activeAgents.length > 0) {
               agentReportsText = `\n--- SPECIALIZED AGENT REPORTS ---\n`;
@@ -302,16 +314,18 @@ ${needsFreshFact
 
             sendStatus('synthesizing', 'Synthesizing agent reports...');
             const thinkInstruction = forceThinkThrough ? '\n- Think step-by-step. Break the problem into clear parts before answering.' : '';
-            
+
             const systemPrompt = `You are ProductIntel AI, a highly precise universal assistant.
 
             CORE DIRECTIVES:
-            1. TRUTH & GROUNDING: NEVER invent data. 
-            2. STRICT CITATIONS: Use [[1]] for Business Context, [[2]] for Agent Reports.
+            1. TRUTH & GROUNDING: NEVER invent data.
+            2. STRICT CITATIONS: Use [[1]] for the USER'S OWN business context, [[2]] for Agent Reports.
             3. STRUCTURED THINKING: Use bold headings and bullet points.${thinkInstruction}
-            4. VERIFICATION PROTOCOL: Use "**Evidence:** ... **Conclusion:** ..." for claims.
+            4. VERIFICATION PROTOCOL: Use "**Evidence:** ... **Conclusion:** ..." for claims about the user's business.
             5. ACTION BUTTONS: Output JSON at the end for actions: {"actions": [{"label": "Label", "id": "search|audit|competitor"}]}
             6. VISUAL UNDERSTANDING: If Vision Agent provided screenshots, output JSON at the end: {"visuals": [{"type": "desktop", "url": "...", "caption": "Desktop View"}, {"type": "mobile", "url": "...", "caption": "Mobile View"}]}
+
+            🔥 7. SCOPE GUARD (CRITICAL): The connected website in [[1]] belongs ONLY to the user's own business. NEVER use it to answer questions about external entities (books, authors, publishers, other companies, "their website", "the author's site"). If the question is about an external entity, answer from general knowledge or say you cannot verify — do NOT paste the user's connected URL.
 
             CONTEXT:
             ${deepContext}
@@ -336,12 +350,12 @@ ${needsFreshFact
             for (let i = 0; i < words.length; i++) {
               const word = words[i] + (i < words.length - 1 ? ' ' : '');
               controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: word })}\n\n`));
-              await new Promise(r => setTimeout(r, 10)); 
+              await new Promise(r => setTimeout(r, 10));
             }
           }
 
           supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: forceLiveWeb || forceDeepDive, intent: isGeneralLane ? 'GENERAL' : 'COORDINATED', fileName: fileName || null } }).then(() => {}).catch(() => {});
-          
+
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId })}\n\n`));
           controller.close();
         } catch (error: any) {
