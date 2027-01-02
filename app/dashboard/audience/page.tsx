@@ -19,6 +19,23 @@ interface Session { id: string; title: string; updated_at: string; }
 interface ActionButton { label: string; id: string; }
 interface VisualCard { type: string; url: string; caption: string; }
 
+// 🔥 NEW: Mode toggles (ChatGPT-style menu)
+interface ChatModes {
+  attach: boolean;
+  useMyData: boolean;
+  liveWeb: boolean;
+  deepDive: boolean;
+  thinkThrough: boolean;
+}
+
+const MODE_OPTIONS = [
+  { id: 'attach', label: 'Attach', desc: 'Upload files', icon: '📎', color: 'text-slate-600' },
+  { id: 'useMyData', label: 'Use my data', desc: 'Pull audit & business context', icon: '📊', color: 'text-indigo-600' },
+  { id: 'liveWeb', label: 'Live web', desc: 'Search for fresh facts', icon: '🌐', color: 'text-blue-600' },
+  { id: 'deepDive', label: 'Deep dive', desc: 'Full analysis with verification', icon: '🔬', color: 'text-purple-600' },
+  { id: 'thinkThrough', label: 'Think it through', desc: 'Step-by-step reasoning', icon: '🧠', color: 'text-emerald-600' },
+];
+
 export default function AIUniversalChat() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
@@ -34,11 +51,22 @@ export default function AIUniversalChat() {
   const [showHistory, setShowHistory] = useState(false);
 
   const [aiStatus, setAiStatus] = useState('');
+  
+  // 🔥 NEW: Mode menu state
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const [modes, setModes] = useState<ChatModes>({
+    attach: false,
+    useMyData: false,
+    liveWeb: false,
+    deepDive: false,
+    thinkThrough: false,
+  });
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const historyRef = useRef<HTMLDivElement>(null);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => { messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [messages]);
   useEffect(() => {
@@ -51,10 +79,11 @@ export default function AIUniversalChat() {
   useEffect(() => {
     const onClick = (e: MouseEvent) => {
       if (historyRef.current && !historyRef.current.contains(e.target as Node)) setShowHistory(false);
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) setModeMenuOpen(false);
     };
-    if (showHistory) document.addEventListener('mousedown', onClick);
+    if (showHistory || modeMenuOpen) document.addEventListener('mousedown', onClick);
     return () => document.removeEventListener('mousedown', onClick);
-  }, [showHistory]);
+  }, [showHistory, modeMenuOpen]);
 
   useEffect(() => { loadSessions(); loadCredits(); }, []);
 
@@ -85,7 +114,10 @@ export default function AIUniversalChat() {
     } catch (e) { console.error(e); }
   };
 
-  const startNewSession = () => { setMessages([]); setSessionId(null); setInput(''); setAttachedFile(null); setShowHistory(false); };
+  const startNewSession = () => { 
+    setMessages([]); setSessionId(null); setInput(''); setAttachedFile(null); setShowHistory(false);
+    setModes({ attach: false, useMyData: false, liveWeb: false, deepDive: false, thinkThrough: false });
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -108,7 +140,6 @@ export default function AIUniversalChat() {
     else if (actionId === 'audit') triggerMsg = "Please run a full website audit on my connected product and summarize the top 3 critical fixes.";
     else if (actionId === 'competitor') triggerMsg = "Please analyze my top competitors and identify their biggest weaknesses.";
     else triggerMsg = `Execute the suggested action: ${label}`;
-    
     sendMessage(triggerMsg);
   };
 
@@ -127,7 +158,14 @@ export default function AIUniversalChat() {
     try {
       const res = await fetch('/api/ai-strategist', {
         method: 'POST', headers: { 'Content-Type': 'application/json', 'x-user-id': user.id },
-        body: JSON.stringify({ message: msgText, history: messages, sessionId, fileContent: attachedFile?.content, fileName: attachedFile?.name })
+        body: JSON.stringify({ 
+          message: msgText, 
+          history: messages, 
+          sessionId, 
+          fileContent: attachedFile?.content, 
+          fileName: attachedFile?.name,
+          modes // 🔥 NEW: send selected modes to API
+        })
       });
       if (res.status === 402) { setShowPaywall(true); setLoading(false); setAiStatus(''); return; }
       if (!res.ok) throw new Error('Failed');
@@ -156,12 +194,10 @@ export default function AIUniversalChat() {
     finally { setLoading(false); }
   };
 
-  // 🔥 Parse JSON Action Blocks AND Visual Cards from AI response
   const parseAIResponse = (content: string): { text: string; actions: ActionButton[]; visuals: VisualCard[] } => {
     let text = content;
     let actions: ActionButton[] = [];
     let visuals: VisualCard[] = [];
-
     const jsonMatch = content.match(/```json\s*([\s\S]*?)\s*```/);
     if (jsonMatch) {
       try {
@@ -187,6 +223,8 @@ export default function AIUniversalChat() {
     strong: ({ children }: any) => <strong className="font-semibold text-slate-900">{children}</strong>,
     code: ({ className, children, ...props }: any) => { const isInline = !className; if (isInline) return <code className="bg-slate-100 text-indigo-600 px-1.5 py-0.5 rounded text-xs font-mono" {...props}>{children}</code>; return (<pre className="bg-slate-900 text-slate-100 p-4 rounded-lg overflow-x-auto my-4 text-sm font-mono"><code {...props}>{children}</code></pre>); },
   };
+
+  const activeModeCount = Object.values(modes).filter(Boolean).length;
 
   return (
     <div className="flex flex-col h-full bg-white relative">
@@ -215,7 +253,6 @@ export default function AIUniversalChat() {
             )}
           </div>
           <button onClick={() => setShowCreditsModal(true)} className={`px-2.5 md:px-3 py-1.5 rounded-full text-xs font-bold border transition whitespace-nowrap ${credits > 10 ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : 'bg-red-50 text-red-700 border-red-200'}`}>⚡ {credits}</button>
-          <button onClick={() => fileInputRef.current?.click()} className="hidden sm:flex px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 text-slate-700 rounded-lg hover:bg-slate-50 transition items-center gap-1">📁</button>
           <button onClick={handleExport} className="px-2.5 md:px-3 py-1.5 text-xs font-medium bg-slate-100 text-slate-700 rounded-lg hover:bg-slate-200 transition whitespace-nowrap">📄 <span className="hidden md:inline">Export</span></button>
         </div>
       </div>
@@ -245,8 +282,6 @@ export default function AIUniversalChat() {
                     <div className="prose prose-slate max-w-none prose-sm">
                       <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanText || (loading && i === messages.length - 1 ? '' : '')}</ReactMarkdown>
                       {msg.metadata?.isLive && <span className="inline-block mt-2 text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full">🔍 Live web data</span>}
-                      
-                      {/* 🔥 Visual Cards UI */}
                       {visuals.length > 0 && (
                         <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3">
                           {visuals.map((visual, idx) => (
@@ -259,17 +294,10 @@ export default function AIUniversalChat() {
                           ))}
                         </div>
                       )}
-
-                      {/* 🔥 Action Buttons UI */}
                       {actions.length > 0 && (
                         <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100">
                           {actions.map((action, idx) => (
-                            <button
-                              key={idx}
-                              onClick={() => handleActionClick(action.id, action.label)}
-                              disabled={loading}
-                              className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50"
-                            >
+                            <button key={idx} onClick={() => handleActionClick(action.id, action.label)} disabled={loading} className="px-3 py-1.5 bg-indigo-50 hover:bg-indigo-100 border border-indigo-200 text-indigo-700 rounded-lg text-xs font-bold transition flex items-center gap-1.5 disabled:opacity-50">
                               {action.id === 'search' && '🔍'}
                               {action.id === 'audit' && '📊'}
                               {action.id === 'competitor' && '🕵️'}
@@ -293,6 +321,7 @@ export default function AIUniversalChat() {
         </div>
       </div>
 
+      {/* 🔥 INPUT AREA with Mode Menu */}
       <div className="flex-shrink-0 border-t border-slate-200 bg-white px-3 md:px-6 py-3">
         <div className="max-w-3xl mx-auto">
           {attachedFile && (
@@ -301,12 +330,72 @@ export default function AIUniversalChat() {
               <button onClick={() => setAttachedFile(null)} className="text-indigo-400 hover:text-indigo-700">✕</button>
             </div>
           )}
+          
+          {/* 🔥 Active mode chips */}
+          {activeModeCount > 0 && (
+            <div className="mb-2 flex flex-wrap gap-1.5">
+              {MODE_OPTIONS.filter(m => modes[m.id as keyof ChatModes]).map(m => (
+                <span key={m.id} className="inline-flex items-center gap-1 px-2 py-1 bg-slate-100 border border-slate-200 rounded-md text-[10px] font-bold text-slate-700">
+                  {m.icon} {m.label}
+                  <button onClick={() => setModes(prev => ({ ...prev, [m.id]: false }))} className="text-slate-400 hover:text-slate-700 ml-1">✕</button>
+                </span>
+              ))}
+            </div>
+          )}
+
           {aiStatus && (
             <div className="mb-2 text-xs text-indigo-600 flex items-center gap-2">
               <div className="w-2 h-2 bg-indigo-500 rounded-full animate-pulse"></div>{aiStatus}
             </div>
           )}
+          
           <div className="flex items-end gap-2 bg-white border border-slate-200 rounded-xl p-2 focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500 transition">
+            {/* 🔥 Mode Menu Button */}
+            <div ref={modeMenuRef} className="relative">
+              <button 
+                onClick={() => setModeMenuOpen(v => !v)}
+                className={`p-2 rounded-lg transition flex-shrink-0 ${activeModeCount > 0 ? 'bg-indigo-100 text-indigo-700' : 'bg-slate-100 text-slate-600 hover:bg-slate-200'}`}
+                title="Select modes"
+              >
+                <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+              </button>
+              
+              {/* 🔥 Mode Menu Popover */}
+              {modeMenuOpen && (
+                <div className="absolute bottom-full left-0 mb-2 w-72 bg-white border border-slate-200 rounded-xl shadow-xl z-50 overflow-hidden">
+                  <div className="px-4 py-2 bg-slate-50 border-b border-slate-100">
+                    <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">Enhance your question</div>
+                  </div>
+                  <div className="p-2 space-y-1 max-h-80 overflow-y-auto">
+                    {MODE_OPTIONS.map(option => {
+                      const isActive = modes[option.id as keyof ChatModes];
+                      return (
+                        <button
+                          key={option.id}
+                          onClick={() => {
+                            if (option.id === 'attach') {
+                              fileInputRef.current?.click();
+                              setModeMenuOpen(false);
+                            } else {
+                              setModes(prev => ({ ...prev, [option.id]: !prev[option.id as keyof ChatModes] }));
+                            }
+                          }}
+                          className={`w-full text-left px-3 py-2.5 rounded-lg transition flex items-start gap-3 ${isActive ? 'bg-indigo-50 border border-indigo-200' : 'hover:bg-slate-50 border border-transparent'}`}
+                        >
+                          <span className={`text-lg flex-shrink-0 mt-0.5 ${option.color}`}>{option.icon}</span>
+                          <div className="flex-1 min-w-0">
+                            <div className={`text-sm font-bold ${isActive ? 'text-indigo-700' : 'text-slate-900'}`}>{option.label}</div>
+                            <div className="text-[10px] text-slate-500 mt-0.5">{option.desc}</div>
+                          </div>
+                          {isActive && <span className="text-indigo-600 text-xs font-bold flex-shrink-0">✓</span>}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+
             <textarea
               ref={textareaRef}
               value={input}
