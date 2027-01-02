@@ -17,6 +17,7 @@ interface Message {
 }
 interface Session { id: string; title: string; updated_at: string; }
 interface ActionButton { label: string; id: string; }
+interface VisualCard { type: string; url: string; caption: string; }
 
 export default function AIUniversalChat() {
   const [messages, setMessages] = useState<Message[]>([]);
@@ -101,7 +102,6 @@ export default function AIUniversalChat() {
   const handleExport = () => { if (messages.length === 0) return; setIsExporting(true); };
   const handlePrint = () => { window.print(); };
 
-  // 🔥 Action Button Handler
   const handleActionClick = (actionId: string, label: string) => {
     let triggerMsg = "";
     if (actionId === 'search') triggerMsg = "Please perform a live web search to find the latest information and trends regarding our current topic.";
@@ -156,19 +156,22 @@ export default function AIUniversalChat() {
     finally { setLoading(false); }
   };
 
-  // 🔥 Parse JSON Action Blocks from AI response
-  const parseActions = (content: string): { text: string; actions: ActionButton[] } => {
+  // 🔥 Parse JSON Action Blocks AND Visual Cards from AI response
+  const parseAIResponse = (content: string): { text: string; actions: ActionButton[]; visuals: VisualCard[] } => {
+    let text = content;
+    let actions: ActionButton[] = [];
+    let visuals: VisualCard[] = [];
+
     const jsonMatch = content.match(/```json\s*([\s\S]*?)\s*```/);
     if (jsonMatch) {
       try {
         const parsed = JSON.parse(jsonMatch[1]);
-        if (parsed.actions && Array.isArray(parsed.actions)) {
-          const textWithoutJson = content.replace(jsonMatch[0], '').trim();
-          return { text: textWithoutJson, actions: parsed.actions };
-        }
+        text = content.replace(jsonMatch[0], '').trim();
+        if (parsed.actions && Array.isArray(parsed.actions)) actions = parsed.actions;
+        if (parsed.visuals && Array.isArray(parsed.visuals)) visuals = parsed.visuals;
       } catch (e) {}
     }
-    return { text: content, actions: [] };
+    return { text, actions, visuals };
   };
 
   const markdownComponents = {
@@ -234,7 +237,7 @@ export default function AIUniversalChat() {
             </div>
           )}
           {messages.map((msg, i) => {
-            const { text: cleanText, actions } = parseActions(msg.content);
+            const { text: cleanText, actions, visuals } = parseAIResponse(msg.content);
             return (
               <div key={msg.id || i} className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}>
                 <div className={`max-w-[88%] md:max-w-[80%] rounded-2xl px-4 py-3 md:px-5 md:py-4 shadow-sm border ${msg.role === 'user' ? 'bg-indigo-600 border-indigo-600 text-white' : 'bg-white border-slate-200 text-slate-800'}`}>
@@ -242,6 +245,21 @@ export default function AIUniversalChat() {
                     <div className="prose prose-slate max-w-none prose-sm">
                       <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{cleanText || (loading && i === messages.length - 1 ? '' : '')}</ReactMarkdown>
                       {msg.metadata?.isLive && <span className="inline-block mt-2 text-[10px] font-bold text-emerald-600 bg-emerald-50 border border-emerald-100 px-2 py-0.5 rounded-full">🔍 Live web data</span>}
+                      
+                      {/* 🔥 Visual Cards UI */}
+                      {visuals.length > 0 && (
+                        <div className="mt-4 pt-3 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-3">
+                          {visuals.map((visual, idx) => (
+                            <div key={idx} className="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                              <div className="bg-slate-100 px-3 py-1.5 text-[10px] font-bold text-slate-600 uppercase tracking-wider border-b border-slate-200 flex items-center gap-2">
+                                {visual.type === 'mobile' ? '📱' : '🖥️'} {visual.caption}
+                              </div>
+                              <img src={visual.url} alt={visual.caption} className="w-full h-auto object-cover" loading="lazy" />
+                            </div>
+                          ))}
+                        </div>
+                      )}
+
                       {/* 🔥 Action Buttons UI */}
                       {actions.length > 0 && (
                         <div className="flex flex-wrap gap-2 mt-4 pt-3 border-t border-slate-100">
@@ -366,7 +384,7 @@ export default function AIUniversalChat() {
                   {msg.role === 'user' ? (
                     <div className="mb-6"><div className="flex items-center gap-2 mb-2"><div className="w-6 h-6 rounded-full bg-slate-200 flex items-center justify-center text-xs font-bold text-slate-600">U</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">User Query</h3></div><p className="text-slate-700 pl-8 font-medium">{msg.content.replace(/\[Uploaded:.*?\]\n?/, '')}</p></div>
                   ) : (
-                    <div className="mb-8"><div className="flex items-center gap-2 mb-4"><div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">AI Response</h3></div><div className="pl-8"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{parseActions(msg.content).text}</ReactMarkdown></div></div>
+                    <div className="mb-8"><div className="flex items-center gap-2 mb-4"><div className="w-6 h-6 rounded-full bg-indigo-600 flex items-center justify-center text-xs font-bold text-white">AI</div><h3 className="text-sm font-bold text-slate-900 uppercase tracking-wide">AI Response</h3></div><div className="pl-8"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{parseAIResponse(msg.content).text}</ReactMarkdown></div></div>
                   )}
                 </div>
               ))}

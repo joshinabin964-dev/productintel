@@ -39,6 +39,40 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   } catch (e) { return '⚠️ Network error.'; }
 }
 
+// 🔥 NEW: Fetch visual data (screenshots & vision audit) for the connected product
+async function fetchVisualData(userId: string, connectedUrl: string) {
+  try {
+    // 1. Get latest audit for vision text data
+    const { data: audit } = await supabaseAdmin
+      .from('website_audits')
+      .select('audit_data')
+      .eq('user_id', userId)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .single();
+    
+    const visionData = audit?.audit_data?.sections || {};
+    const uiAnalysis = visionData['2_ui'] || 'No UI analysis available.';
+    const mobileAnalysis = visionData['10_responsive'] || 'No mobile analysis available.';
+
+    // 2. Get screenshots from crawl metrics (using a public screenshot API as fallback if local crawl isn't ready)
+    // We use thum.io for reliable, instant screenshots of the connected URL
+    const desktopUrl = `https://image.thum.io/get/width/1024/crop/800/noanimate/${encodeURIComponent(connectedUrl)}`;
+    const mobileUrl = `https://image.thum.io/get/width/375/crop/800/noanimate/${encodeURIComponent(connectedUrl)}`;
+
+    return {
+      uiAnalysis,
+      mobileAnalysis,
+      screenshots: {
+        desktop: desktopUrl,
+        mobile: mobileUrl
+      }
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
 export async function GET(request: NextRequest) {
   try {
     const userId = request.headers.get('x-user-id');
@@ -74,6 +108,7 @@ export async function POST(request: NextRequest) {
     let usedLiveScan = false;
     let conversationSummary = "";
     let needsSearch = false;
+    let visualContext = ""; // 🔥 NEW
 
     if (!isSimpleChat) {
       let connectedUrl = "";
@@ -115,6 +150,19 @@ export async function POST(request: NextRequest) {
       if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
       deepContext += `--------------------------------------------------`;
 
+      // 🔥 NEW: Fetch visual context if a URL is connected
+      if (connectedUrl) {
+        const visuals = await fetchVisualData(userId, connectedUrl);
+        if (visuals) {
+          visualContext = `--- VISUAL & UI CONTEXT (SOURCE [[4]]) ---\n`;
+          visualContext += `DESKTOP UI ANALYSIS: ${visuals.uiAnalysis}\n`;
+          visualContext += `MOBILE UI ANALYSIS: ${visuals.mobileAnalysis}\n`;
+          visualContext += `DESKTOP SCREENSHOT URL: ${visuals.screenshots.desktop}\n`;
+          visualContext += `MOBILE SCREENSHOT URL: ${visuals.screenshots.mobile}\n`;
+          visualContext += `--------------------------------------------------\n`;
+        }
+      }
+
       conversationSummary = summaryResult || '';
 
       const searchTriggers = ['latest', 'news', 'trends', 'recent', 'new books', 'current', 'today', 'this year', 'update', 'live'];
@@ -140,6 +188,7 @@ export async function POST(request: NextRequest) {
          - Use [[1]] when referencing the USER'S BUSINESS CONTEXT.
          - Use [[2]] when referencing LIVE WEB SCAN results.
          - Use [[3]] when referencing UPLOADED FILE data.
+         - Use [[4]] when referencing VISUAL & UI CONTEXT.
       3. STRUCTURED THINKING: 
          If the user asks a complex question, break it down into clear steps using bold headings. Use bullet points for lists.
       4. DIRECTNESS:
@@ -156,17 +205,26 @@ export async function POST(request: NextRequest) {
          If a CONVERSATION STATE TRACKER is provided below, you MUST align your response with that ongoing goal. 
          Do not repeat steps the user has already completed. If the user is working on a multi-step project, explicitly track the progress.
 
-      🔥 7. ACTION BUTTONS (REAL-WORLD INTERACTION):
+      7. ACTION BUTTONS (REAL-WORLD INTERACTION):
          If you suggest a concrete next step the user can take right now, you MUST output a JSON code block at the VERY END of your response.
          Format:
          \`\`\`json
          {"actions": [{"label": "Button Label", "id": "action_id"}]}
          \`\`\`
          Supported IDs: "search" (Search Live Web), "audit" (Run Website Audit), "competitor" (Run Competitor Spy).
+
+      🔥 8. VISUAL UNDERSTANDING (UI/UX):
+         If the user asks about the visual design, UI, mobile view, hero section, or layout, you MUST use the VISUAL & UI CONTEXT [[4]].
+         You MUST output a JSON code block at the VERY END of your response to display the screenshots.
+         Format:
+         \`\`\`json
+         {"visuals": [{"type": "desktop", "url": "DESKTOP_SCREENSHOT_URL", "caption": "Desktop View"}, {"type": "mobile", "url": "MOBILE_SCREENSHOT_URL", "caption": "Mobile View"}]}
+         \`\`\`
          Do not write any text after this JSON block.
 
       CONTEXT PROVIDED:
       ${deepContext}
+      ${visualContext}
       CONVERSATION STATE TRACKER: ${conversationSummary || 'None (New Session)'}
       TOOL DATA: ${toolData.substring(0, 3500) || 'None'}`;
     }
