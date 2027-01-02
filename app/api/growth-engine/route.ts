@@ -4,7 +4,7 @@ import { scrapePageDetailed } from '../../../lib/enrich';
 
 export const maxDuration = 60;
 
-const ENGINE_VERSION = 'v27-defining-gate';
+const ENGINE_VERSION = 'v28-accuracy-fixes';
 const PSI = (u: string) => `https://pagespeed.web.dev/analysis?url=${encodeURIComponent(u)}`;
 const CTA_RE = /\b(book|call|contact|appointment|whatsapp|buy|sign ?up|get started|start|schedule|reserve|order|quote|estimate|request)\b/i;
 const SCAN_LIMIT = 3;
@@ -64,12 +64,61 @@ function footerInfo(html: string, pageText: string): { elementPresent: boolean; 
   return { elementPresent: !!block, textHasFooter, links };
 }
 
+// 🔥 FIX #1: contact path found if ANY anchor text/href has these, OR mailto:/tel:/email/phone in raw HTML or rendered text.
+const CONTACT_ANCHOR_RE = /contact|about|hire|book|get[-_ ]?started|work[-_ ]?with[-_ ]?me/i;
+const EMAIL_RE = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
+const PHONE_RE = /tel:|\+?\d[\d\s-]{7,}/i;
+function contactPathFound(html: string, text: string): boolean {
+  const h = html || '', t = text || '';
+  if (anchors(h).some(a => CONTACT_ANCHOR_RE.test(a.text) || CONTACT_ANCHOR_RE.test(a.href))) return true;
+  if (/href=["']mailto:/i.test(h) || /href=["']tel:/i.test(h)) return true;
+  if (EMAIL_RE.test(h) || EMAIL_RE.test(t)) return true;
+  if (PHONE_RE.test(h) || PHONE_RE.test(t)) return true;
+  if (CONTACT_ANCHOR_RE.test(t)) return true;
+  return false;
+}
+
+// 🔥 FIX #2: meta must be complete sentence(s), <=160, end with period, never ellipsis.
+const normMeta = (s: string) => (s || '').replace(/\s+/g, ' ').replace(/[…]+$/, '').trim();
+const ensurePeriodMeta = (s: string) => { const t = normMeta(s); if (!t) return ''; return /[.!?]$/.test(t) ? t : t + '.'; };
+function extractSentences(text: string): string[] {
+  const t = (text || '').replace(/\s+/g, ' ');
+  return (t.match(/[^.!?]+[.!?]+/g) || []).map(s => s.trim()).filter(s => s.length > 15);
+}
+function finalizeMeta(existing: string, sentences: string[]): { text: string; count: number } {
+  const base = normMeta(existing);
+  if (base) {
+    if (base.length <= 160) { const t = ensurePeriodMeta(base); return { text: t, count: t.length }; }
+    const sents = base.match(/[^.!?]+[.!?]+/g) || [base];
+    let acc = '';
+    for (const s of sents) { const cand = (acc ? acc + ' ' : '') + s.trim(); if (cand.length <= 157) acc = cand; else break; }
+    if (!acc) { const cut = base.slice(0, 157); const sp = cut.lastIndexOf(' '); acc = sp > 40 ? cut.slice(0, sp) : cut; }
+    const t = ensurePeriodMeta(acc); return { text: t, count: t.length };
+  }
+  let acc = '';
+  for (const s of (sentences || [])) { const cand = (acc ? acc + ' ' : '') + s; if (cand.length <= 157) acc = cand; else break; }
+  const t = ensurePeriodMeta(acc); return { text: t, count: t.length };
+}
+
+// 🔥 FIX #4: first 3 file names of images with bad/empty alt.
+function badAltImageNames(html: string): string[] {
+  const imgs = html.match(/<img\s[^>]*>/gi) || [];
+  const bad = imgs.filter(i => { const alt = (i.match(/alt=["']([^"']*)["']/i) || [])[1] || ''; return !alt.trim() || /image not found|placeholder|untitled/i.test(alt); });
+  return bad.map(i => { const s = (i.match(/src=["']([^"']+)["']/i) || [])[1] || ''; const c = s.split('?')[0].split('#')[0]; return (c.split('/').pop() || '').trim(); }).filter(Boolean).slice(0, 3);
+}
+
+// 🔥 FIX #5: service-signal regex for the blog hint.
+const SERVICE_HINT_RE = /\bi (fix|build|make|design)\b|\bpricing\b|\bprice list\b|get started|hire me|work with me|no deposit|no quote/i;
+
 const ALT_NOISE = /^(image not found|logo|banner|icon|placeholder|untitled|the image|img)$/i;
-function brandFrom(title: string, h1: string, nav: string[]): string {
-  const fromTitle = (title || '').split(/[|–—-]/)[0].replace(/\s+/g, ' ').trim();
-  if (fromTitle && fromTitle.length >= 3 && fromTitle.length <= 50 && !ALT_NOISE.test(fromTitle)) return fromTitle;
-  if (h1 && h1.length >= 3 && h1.length <= 50 && !ALT_NOISE.test(h1)) return h1;
-  const navName = nav.find(n => n.length >= 3 && n.length <= 30 && !ALT_NOISE.test(n) && !/^(home|about|contact|services|pricing|blog)$/i.test(n));
+// 🔥 FIX #3: brand = title part matching the domain core. NEVER the H1.
+function brandFrom(title: string, domain: string, nav: string[]): string {
+  const core = (domain || '').replace(/^https?:\/\//, '').replace(/^www\./, '').split('.')[0].toLowerCase().replace(/[^a-z0-9]/g, '');
+  const parts = (title || '').split(/[|–—·\-]/).map(s => s.trim()).filter(Boolean);
+  const norm = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, '');
+  if (core) { const m = parts.find(p => norm(p).includes(core) || core.includes(norm(p))); if (m) return m; }
+  if (parts.length) return parts.slice().sort((a, b) => a.split(/\s+/).length - b.split(/\s+/).length)[0];
+  const navName = (nav || []).find(n => n.length >= 3 && n.length <= 30 && !ALT_NOISE.test(n) && !/^(home|about|contact|services|pricing|blog)$/i.test(n));
   return navName || '';
 }
 function topicFrom(nav: string[], text: string): string {
@@ -80,7 +129,6 @@ function topicFrom(nav: string[], text: string): string {
   return '';
 }
 
-// 🔥 DEFINING words = niche-specific (count toward confidence). GENERIC = shared across niches (ignored for deciding type).
 type SiteType = 'hotel' | 'clinic' | 'restaurant' | 'shop' | 'blog' | 'service' | 'portfolio' | 'education' | 'entertainment' | 'coworking' | 'other';
 const VALID_TYPES: SiteType[] = ['hotel', 'clinic', 'restaurant', 'shop', 'blog', 'service', 'portfolio', 'education', 'entertainment', 'coworking', 'other'];
 const DEFINING: Record<string, string[]> = {
@@ -115,7 +163,6 @@ function detectSiteType(url: string, title: string, meta: string, h1: string, bo
   const ranked = Object.entries(score).sort((a, b) => b[1] - a[1]);
   const top = ranked[0];
   const runner = ranked[1] ? ranked[1][1] : 0;
-  // 🔥 Need >=2 defining hits AND a margin over runner-up; otherwise 'other' (universal-only).
   if (top && top[1] >= 2 && top[1] >= runner + 1) return { type: top[0] as SiteType, confidence: 0.8 };
   return { type: 'other', confidence: 0.4 };
 }
@@ -171,14 +218,19 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
   const footer = footerInfo(html, readableText);
   const detected = detectSiteType(productUrl, title, metaDesc, h1, readableText);
   const siteType: SiteType = userChoice || (detected.confidence >= 0.8 ? detected.type : 'other');
-  const brand = brandFrom(title, h1, nav);
+  const brand = brandFrom(title, productUrl, nav); // 🔥 FIX #3: domain-matched, never H1
   const topic = topicFrom(nav, readableText);
   const metaVerifiable = !!html;
 
   const low = readableText.toLowerCase();
-  const hasContactForm = /get in touch|send your message|contact us|contact form|email us|book now|reserve|request a quote/i.test(low);
-  const hasEmail = /[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i.test(readableText);
-  const hasPhone = /tel:|call us|whatsapp|\+?\d[\d\s-]{7,}/i.test(readableText);
+  const contactFound = contactPathFound(html, readableText); // 🔥 FIX #1
+
+  // 🔥 FIX #2: build the meta copy once, complete sentence, <=160, period, no ellipsis.
+  const sentences = extractSentences(readableText);
+  const metaFinal = finalizeMeta(metaDesc, sentences);
+  let metaCopy = metaFinal.text;
+  if (!metaCopy) { const fb = normMeta(`${brand} — ${topic}`).slice(0, 157); metaCopy = ensurePeriodMeta(fb); }
+  const metaCount = metaCopy.length;
 
   const probs: Prob[] = [];
 
@@ -194,15 +246,14 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     strategy: 'Write a page title that names the site and its topic.', severity: 3 });
 
   if (!metaDesc && metaVerifiable) probs.push({ theme: 'SEO', title: 'Add a meta description', source: 'Live SEO check',
-    evidence: 'No meta description found in the page metadata or HTML head.',
+    evidence: `No meta description found in the page metadata or HTML head. Recommended (${metaCount} chars): "${metaCopy}"`,
     before: 'Search results show a random snippet instead of a clear one-line pitch, which lowers clicks.',
     after: 'Add a 1–2 sentence meta description that says what the site offers.',
-    copy: cap(`${brand || '[your site name]'} — ${topic || '[what you offer]'}`, 158),
-    strategy: 'Add a one-line meta description so Google shows a clear pitch.', severity: 2 });
+    copy: metaCopy, strategy: 'Add a one-line meta description so Google shows a clear pitch.', severity: 2 });
   else if (metaDesc && metaDesc.length > 160) probs.push({ theme: 'SEO', title: 'Shorten your meta description', source: 'Live SEO check',
-    evidence: `Meta description is ${metaDesc.length} characters; Google cuts it off around 160.`,
+    evidence: `Meta description is ${metaDesc.length} characters; Google cuts it off around 160. Recommended (${metaCount} chars): "${metaCopy}"`,
     before: 'The part past 160 characters is hidden in search results.', after: 'Trim the meta description to about 150–160 characters.',
-    copy: cap(metaDesc.slice(0, 155) + '…', 158), strategy: 'Keep the meta description under 160 characters.', severity: 1 });
+    copy: metaCopy, strategy: 'Keep the meta description under 160 characters.', severity: 1 });
 
   if (!h1) probs.push({ theme: 'SEO', title: 'Add a clear main heading (H1)', source: 'Live page scan',
     evidence: 'No main H1 heading found in the rendered page or markdown.',
@@ -211,9 +262,11 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     copy: '[Add a one-line heading describing this page]', strategy: 'Give the page one clear main heading.', severity: 2 });
 
   const imgs = html.match(/<img\s[^>]*>/gi) || [];
-  const badAlt = imgs.filter(i => { const alt = (i.match(/alt=["']([^"']*)["']/i) || [])[1] || ''; return !alt.trim() || /image not found|placeholder|untitled/i.test(alt); }).length;
+  const badImgTags = imgs.filter(i => { const alt = (i.match(/alt=["']([^"']*)["']/i) || [])[1] || ''; return !alt.trim() || /image not found|placeholder|untitled/i.test(alt); });
+  const badAlt = badImgTags.length;
+  const badAltNames = badAltImageNames(html); // 🔥 FIX #4
   if (badAlt > 0) probs.push({ theme: 'Accessibility', title: 'Fix missing or broken image descriptions', source: 'Live check',
-    evidence: `${badAlt} image${badAlt > 1 ? 's' : ''} have empty alt text or alt "Image not found".`,
+    evidence: `${badAlt} image${badAlt > 1 ? 's' : ''} have empty alt text or alt "Image not found".${badAltNames.length ? ` Files: ${badAltNames.join(', ')}.` : ''}`,
     before: 'Screen readers and search engines cannot tell what those images show.',
     after: 'Add a short, real description to each image, or fix the broken image files.', copy: '', strategy: 'Give every image a real alt description.', severity: 2 });
 
@@ -234,8 +287,8 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     evidence: `Found "${typoHit[0]}" — should be "${typoHit[1]}".`, before: 'A visible typo on the page makes the business look careless.',
     after: `Correct "${typoHit[0]}" to "${typoHit[1]}".`, copy: typoHit[1], strategy: 'Fix the typo so the page reads professionally.', severity: 1 });
 
-  if (!hasContactForm && !hasEmail && !hasPhone) probs.push({ theme: 'Contact', title: 'Add contact details', source: 'Live page scan',
-    evidence: 'No phone, email or contact form found on the page.', before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
+  if (!contactFound) probs.push({ theme: 'Contact', title: 'Add contact details', source: 'Live page scan', // 🔥 FIX #1
+    evidence: 'No phone, email or contact path found on the page.', before: 'Visitors who want to reach you have no way to do it, so you lose leads.',
     after: 'Add a phone number, an email address, or a short contact form.', copy: '[Add your phone and email here]', strategy: 'Make it easy for visitors to reach you.', severity: 2 });
 
   if (ps) {
@@ -262,7 +315,6 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
     }
   }
 
-  // 🔥 Niche-specific cards ONLY for the well-defined buckets. entertainment/coworking/other/service = universal only.
   if (siteType === 'shop') {
     if (!/add to cart|buy now/i.test(low)) probs.push({ theme: 'CTA', title: 'Make "Add to cart" obvious', source: 'Live page scan', evidence: 'No clear add-to-cart button found on product pages.', before: "Shoppers can't see how to buy, so they leave.", after: 'Put a clear "Add to cart" button on product pages.', copy: '[Add an "Add to cart" button]', strategy: 'Make the buy step obvious on product pages.', severity: 3 });
     if (!/shipping|delivery|free ship/i.test(low)) probs.push({ theme: 'Trust', title: 'Show shipping before checkout', source: 'Live page scan', evidence: 'No shipping info found.', before: 'Hidden shipping costs cause cart abandonment.', after: 'Show shipping cost or a free-shipping threshold early.', copy: '[Add your real shipping policy]', strategy: 'Show shipping cost early.', severity: 2 });
@@ -281,22 +333,23 @@ function analyze(opts: { html: string; markdown: string; metadata: { title: stri
   } else if (siteType === 'clinic' || siteType === 'restaurant') {
     if (!/tel:|call us|phone|whatsapp|book/i.test(low)) probs.push({ theme: 'CTA', title: 'Make the phone number clickable', source: 'Live page scan', evidence: 'No tap-to-call number found.', before: "Mobile visitors can't call with one tap, so you lose leads.", after: 'Add a tappable phone number near the top.', copy: '[Add your real phone number as a tap-to-call link]', strategy: 'Give visitors one tap to call you.', severity: 3 });
   } else if (siteType === 'blog' || siteType === 'portfolio') {
-    if (!hasContactForm) probs.push({ theme: 'Contact', title: 'Add a clear contact path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you.', severity: 2 });
+    if (!contactFound) probs.push({ theme: 'Contact', title: 'Add a clear contact path', source: 'Live page scan', evidence: 'No contact or "work with me" link found.', before: 'Readers who want to reach you have no obvious way to do it.', after: 'Add a visible "Contact" or "Work with me" link in the menu and footer.', copy: '[Add a contact or work-with-me link here]', strategy: 'Make it easy for readers to reach you.', severity: 2 }); // 🔥 FIX #1
   } else if (siteType === 'education') {
     if (!/admissions|apply|enroll/i.test(low)) probs.push({ theme: 'CTA', title: 'Add an admissions or application link', source: 'Live page scan', evidence: 'No clear admissions or application path found.', before: 'Prospective students cannot easily apply.', after: 'Add a prominent "Apply Now" or "Admissions" button.', copy: '[Add an "Apply Now" button]', strategy: 'Make the application process clear.', severity: 3 });
     if (!/program|course|degree|faculty/i.test(low)) probs.push({ theme: 'Content', title: 'List your programs or courses', source: 'Live page scan', evidence: 'No academic programs or courses listed.', before: 'Students cannot see what you offer.', after: 'Add a section listing your degrees, courses, or faculties.', copy: '[Add a "Programs" section]', strategy: 'Showcase your academic offerings.', severity: 2 });
   }
-  // entertainment / coworking / service / other → universal checks only (no wrong niche cards).
+
+  const serviceHint = siteType === 'blog' && SERVICE_HINT_RE.test(readableText); // 🔥 FIX #5
 
   const top = probs.sort((a, b) => b.severity - a.severity).slice(0, 3);
   const fixes = top.map(p => ({
     theme: p.theme, title: p.title, sources: [p.source], confidence: 1, evidence: [p.evidence],
     action: p.strategy, before: cap(p.before, 150), after: cap(p.after, 160),
-    copy_ready: isInstructionOnly(p.copy) ? '' : cap(p.copy, 100),
+    copy_ready: isInstructionOnly(p.copy) ? '' : cap(p.copy, 160),
     psUrl: p.psUrl || '', data_source: 'live-only', site_type: siteType,
   }));
 
-  return { fixes, siteType, detection: detected, footerStatus: (footer.elementPresent || footer.textHasFooter) ? 'yes' : 'no', debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, siteType, userChoice: userChoice || null, detectedType: detected.type, detectedConfidence: detected.confidence } };
+  return { fixes, siteType, serviceHint, detection: detected, footerStatus: (footer.elementPresent || footer.textHasFooter) ? 'yes' : 'no', debug: { titleRead: title || '(none)', metaRead: metaDesc || '(none)', h1Read: h1 || '(none)', brand, topic, ctas, nav, siteType, userChoice: userChoice || null, detectedType: detected.type, detectedConfidence: detected.confidence, serviceHint } };
 }
 
 export async function GET(request: NextRequest) {
@@ -316,8 +369,8 @@ export async function POST(request: NextRequest) {
 
   if (pastedText) {
     if (isBlockedLocal(pastedText)) return NextResponse.json({ engine_version: ENGINE_VERSION, fixes: [], read_failed: true, blocked: true, message: "That pasted text looks like a bot-verification page, not your homepage. Paste the visible text of your real homepage instead.", generated_at: new Date().toISOString(), debug: { status: 'blocked', reader: 'paste', error: 'bot-challenge', footerStatus: 'could not check' } });
-    const { fixes, siteType, debug } = analyze({ html: '', markdown: pastedText, metadata: { title: '', description: '' }, ps: null, productUrl: '', userChoice });
-    const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, generated_at: new Date().toISOString(), live_data: true, mode: 'pasted', message: fixes.length === 0 ? 'No critical issues found in the text you pasted.' : undefined, debug: { status: 'ok', reader: 'paste', error: null, ...debug } };
+    const { fixes, siteType, serviceHint, debug } = analyze({ html: '', markdown: pastedText, metadata: { title: '', description: '' }, ps: null, productUrl: '', userChoice });
+    const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, service_hint: serviceHint, generated_at: new Date().toISOString(), live_data: true, mode: 'pasted', message: fixes.length === 0 ? 'No critical issues found in the text you pasted.' : undefined, debug: { status: 'ok', reader: 'paste', error: null, ...debug } };
     await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId);
     await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
     return NextResponse.json(plan);
@@ -353,8 +406,8 @@ export async function POST(request: NextRequest) {
   }
 
   const ps = await getLivePageSpeed(productUrl);
-  const { fixes, siteType, footerStatus, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl, userChoice });
-  const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, industry_hint: industryHint, generated_at: new Date().toISOString(), live_data: true, message: fixes.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined, debug: { status: 'ok', reader: home.source, error: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, footerStatus, readerBreakdown: (home as any).readerBreakdown, ...debug } };
+  const { fixes, siteType, serviceHint, footerStatus, debug } = analyze({ html: home.html, markdown: home.markdown, metadata: home.metadata, ps, productUrl, userChoice });
+  const plan = { engine_version: ENGINE_VERSION, fixes, site_type: siteType, service_hint: serviceHint, industry_hint: industryHint, generated_at: new Date().toISOString(), live_data: true, message: fixes.length === 0 ? 'No critical issues found — your site looks healthy.' : undefined, debug: { status: 'ok', reader: home.source, error: null, httpStatus: home.httpStatus, charsRead: home.textLen, totalChars: home.totalChars, truncated: home.truncated, last300: home.last300, footerStatus, readerBreakdown: (home as any).readerBreakdown, ...debug } };
 
   await supabaseAdmin.from('growth_plans').delete().eq('user_id', userId); await supabaseAdmin.from('growth_plans').insert({ user_id: userId, plan_data: plan });
   try {

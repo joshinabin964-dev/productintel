@@ -28,6 +28,7 @@ export default function GrowthEngine() {
   const [scanned, setScanned] = useState(false);
   const [pastedText, setPastedText] = useState('');
   const [pasting, setPasting] = useState(false);
+  const [dismissedHint, setDismissedHint] = useState(false); // 🔥 FIX #5: let user close the hint
 
   useEffect(() => {
     const fetchOnboarding = async () => {
@@ -52,6 +53,14 @@ export default function GrowthEngine() {
   const handleGenerate = async () => { if (!url.trim()) { setError('Please enter a website URL'); return; } await runScan({ url: url.trim(), businessType }); };
   const handlePaste = async () => { if (!pastedText.trim()) { setError('Paste your homepage text first.'); return; } setPasting(true); await runScan({ pastedText, businessType }); setPasting(false); };
   const handleCopy = (text: string, index: number) => { navigator.clipboard.writeText(text); setCopiedIndex(index); setTimeout(() => setCopiedIndex(null), 2000); };
+
+  // 🔥 FIX #5: re-run with a different business type from the hint banner
+  const handleHintChangeType = (newType: string) => {
+    setBusinessType(newType);
+    setDismissedHint(true);
+    const payload = strategy?.mode === 'pasted' ? { pastedText, businessType: newType } : { url: url.trim(), businessType: newType };
+    runScan(payload);
+  };
 
   const renderDebug = (d: any) => d ? (
     <div className="bg-slate-900 text-emerald-400 font-mono text-xs p-4 rounded-lg mb-6 whitespace-pre-wrap">
@@ -112,7 +121,7 @@ export default function GrowthEngine() {
               <button onClick={handlePaste} disabled={pasting} className="mt-3 px-6 py-2 bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-bold rounded-lg transition disabled:opacity-50">{pasting ? 'Checking...' : 'Run checks on pasted text'}</button>
             </div>
           )}
-          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); }} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-lg">↺ Try again</button>
+          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); setDismissedHint(false); }} className="px-8 py-3 bg-indigo-600 hover:bg-indigo-700 text-white font-bold rounded-lg transition shadow-lg">↺ Try again</button>
         </div>
       </div>
     );
@@ -131,9 +140,26 @@ export default function GrowthEngine() {
         </div>
         <div className="flex items-center gap-3">
           <span className="text-[10px] font-mono text-slate-400 bg-slate-100 px-2 py-1 rounded">{strategy.engine_version || 'v27-defining-gate'}</span>
-          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">↺ New Scan</button>
+          <button onClick={() => { setScanned(false); setStrategy(null); setError(null); setPastedText(''); setDismissedHint(false); }} className="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-sm font-bold rounded-lg transition">↺ New Scan</button>
         </div>
       </div>
+
+      {/* 🔥 FIX #5: blog-vs-service hint banner. Shows when user picked blog but page reads like a service. */}
+      {strategy.service_hint && !dismissedHint && (
+        <div className="mb-6 p-4 bg-amber-50 border border-amber-200 rounded-xl flex flex-col md:flex-row md:items-center md:justify-between gap-3">
+          <div className="flex items-start gap-3">
+            <div className="text-2xl">💡</div>
+            <div>
+              <div className="text-sm font-bold text-amber-900">This looks like a Service business</div>
+              <div className="text-xs text-amber-800 mt-0.5">The page mentions pricing, "I fix", "get started", or similar service signals — but you scanned it as <b>Blog</b>. Switching type may surface more relevant fixes.</div>
+            </div>
+          </div>
+          <div className="flex gap-2 flex-shrink-0">
+            <button onClick={() => handleHintChangeType('service')} className="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-lg transition">Change to Service</button>
+            <button onClick={() => setDismissedHint(true)} className="px-3 py-1.5 bg-white hover:bg-slate-100 text-amber-900 text-xs font-bold rounded-lg border border-amber-200 transition">Dismiss</button>
+          </div>
+        </div>
+      )}
 
       {renderDebug(strategy.debug)}
 
