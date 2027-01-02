@@ -26,12 +26,12 @@ async function jinaSearch(query: string) {
   } catch (e) { return ''; }
 }
 
-async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
+async function callGroq(messages: any[], model = 'openai/gpt-oss-120b', maxTokens = 300) {
   try {
     const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
       method: 'POST',
       headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: 300 })
+      body: JSON.stringify({ model, messages, temperature: 0.3, max_tokens: maxTokens })
     });
     const data = await res.json();
     if (data.error) return `⚠️ AI Error: ${data.error.message}`;
@@ -39,38 +39,40 @@ async function callGroq(messages: any[], model = 'openai/gpt-oss-120b') {
   } catch (e) { return '⚠️ Network error.'; }
 }
 
-// 🔥 NEW: Fetch visual data (screenshots & vision audit) for the connected product
+// 🔥 NEW: The Silent Critic for Self-Correction
+async function critiqueResponse(initialResponse: string, context: string) {
+  const criticPrompt = `You are a strict Quality Assurance AI. Review the following DRAFT response against the provided CONTEXT.
+  
+  CHECK FOR:
+  1. Hallucinations: Did the draft invent facts, numbers, or features not explicitly in the context?
+  2. Citations: Did it use [[1]], [[2]], [[3]], or [[4]] correctly? If it makes a claim without a citation, it fails.
+  3. Verification: Did it use the "**Evidence:** ... **Conclusion:** ..." format for business claims?
+  
+  RULES:
+  - If the draft is PERFECT and follows all rules, reply with EXACTLY the word: "PASS"
+  - If there are ANY errors, hallucinations, or missing citations, reply with the FULL CORRECTED response. Do not explain your corrections, just output the fixed text.
+
+  CONTEXT:
+  ${context.substring(0, 2000)}
+
+  DRAFT RESPONSE:
+  ${initialResponse}`;
+
+  const result = await callGroq([{ role: 'user', content: criticPrompt }], 'openai/gpt-oss-120b', 2000);
+  if (result.trim() === 'PASS') return initialResponse;
+  return result; // Return the corrected version
+}
+
 async function fetchVisualData(userId: string, connectedUrl: string) {
   try {
-    // 1. Get latest audit for vision text data
-    const { data: audit } = await supabaseAdmin
-      .from('website_audits')
-      .select('audit_data')
-      .eq('user_id', userId)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .single();
-    
+    const { data: audit } = await supabaseAdmin.from('website_audits').select('audit_data').eq('user_id', userId).order('created_at', { ascending: false }).limit(1).single();
     const visionData = audit?.audit_data?.sections || {};
     const uiAnalysis = visionData['2_ui'] || 'No UI analysis available.';
     const mobileAnalysis = visionData['10_responsive'] || 'No mobile analysis available.';
-
-    // 2. Get screenshots from crawl metrics (using a public screenshot API as fallback if local crawl isn't ready)
-    // We use thum.io for reliable, instant screenshots of the connected URL
     const desktopUrl = `https://image.thum.io/get/width/1024/crop/800/noanimate/${encodeURIComponent(connectedUrl)}`;
     const mobileUrl = `https://image.thum.io/get/width/375/crop/800/noanimate/${encodeURIComponent(connectedUrl)}`;
-
-    return {
-      uiAnalysis,
-      mobileAnalysis,
-      screenshots: {
-        desktop: desktopUrl,
-        mobile: mobileUrl
-      }
-    };
-  } catch (e) {
-    return null;
-  }
+    return { uiAnalysis, mobileAnalysis, screenshots: { desktop: desktopUrl, mobile: mobileUrl } };
+  } catch (e) { return null; }
 }
 
 export async function GET(request: NextRequest) {
@@ -108,7 +110,7 @@ export async function POST(request: NextRequest) {
     let usedLiveScan = false;
     let conversationSummary = "";
     let needsSearch = false;
-    let visualContext = ""; // 🔥 NEW
+    let visualContext = ""; 
 
     if (!isSimpleChat) {
       let connectedUrl = "";
@@ -150,7 +152,6 @@ export async function POST(request: NextRequest) {
       if (!intelData && !siteContent) deepContext += `No business data connected yet.\n`;
       deepContext += `--------------------------------------------------`;
 
-      // 🔥 NEW: Fetch visual context if a URL is connected
       if (connectedUrl) {
         const visuals = await fetchVisualData(userId, connectedUrl);
         if (visuals) {
@@ -213,7 +214,7 @@ export async function POST(request: NextRequest) {
          \`\`\`
          Supported IDs: "search" (Search Live Web), "audit" (Run Website Audit), "competitor" (Run Competitor Spy).
 
-      🔥 8. VISUAL UNDERSTANDING (UI/UX):
+      8. VISUAL UNDERSTANDING (UI/UX):
          If the user asks about the visual design, UI, mobile view, hero section, or layout, you MUST use the VISUAL & UI CONTEXT [[4]].
          You MUST output a JSON code block at the VERY END of your response to display the screenshots.
          Format:
@@ -244,7 +245,7 @@ export async function POST(request: NextRequest) {
     const stream = new ReadableStream({
       async start(controller) {
         const encoder = new TextEncoder();
-        let fullResponse = '';
+        let finalResponseText = '';
 
         const sendStatus = (status: string, message: string) => {
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ status, message })}\n\n`));
@@ -253,48 +254,69 @@ export async function POST(request: NextRequest) {
         try {
           if (isSimpleChat) {
             sendStatus('thinking', 'Replying...');
+            // Simple chat doesn't need the critic, stream directly
+            const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: 300, stream: true })
+            });
+            if (!res.ok || !res.body) throw new Error('Failed to stream');
+            const reader = res.body.getReader();
+            const decoder = new TextDecoder();
+            let buffer = '';
+            const processLine = (line: string) => {
+              if (!line.startsWith('data: ')) return;
+              const dataStr = line.slice(6);
+              if (dataStr === '[DONE]') return;
+              try {
+                const parsed = JSON.parse(dataStr);
+                const content = parsed.choices?.[0]?.delta?.content || '';
+                if (content) {
+                  finalResponseText += content;
+                  controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
+                }
+              } catch (e) {}
+            };
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              buffer += decoder.decode(value, { stream: true });
+              const parts = buffer.split('\n');
+              buffer = parts.pop() || '';
+              for (const line of parts) processLine(line);
+            }
+            if (buffer) processLine(buffer);
           } else {
-            if (usedLiveScan) sendStatus('searching', `Searching live web...`);
-            else if (fileContent) sendStatus('analyzing', `Analyzing uploaded file...`);
-            else sendStatus('analyzing', 'Processing...');
+            // 🔥 COMPLEX QUERY: Generate -> Critique -> Stream Final
+            sendStatus('analyzing', 'Generating initial draft...');
+            
+            // 1. Generate Draft (Non-streaming to capture full text for Critic)
+            const draftRes = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+              method: 'POST',
+              headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
+              body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: 2000 })
+            });
+            const draftData = await draftRes.json();
+            let initialDraft = draftData.choices?.[0]?.message?.content || '';
+
+            // 2. Run Silent Critic
+            sendStatus('verifying', 'Self-correcting & verifying facts...');
+            const fullContextForCritic = `${deepContext}\n${visualContext}\n${toolData}`;
+            finalResponseText = await critiqueResponse(initialDraft, fullContextForCritic);
+
+            // 3. Stream the Final, Verified Text
+            sendStatus('finalizing', 'Delivering verified response...');
+            // Simulate streaming for the corrected text so the UI looks natural
+            const words = finalResponseText.split(' ');
+            for (let i = 0; i < words.length; i++) {
+              const word = words[i] + (i < words.length - 1 ? ' ' : '');
+              controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: word })}\n\n`));
+              // Tiny delay to simulate natural typing speed
+              await new Promise(r => setTimeout(r, 15)); 
+            }
           }
 
-          const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-            method: 'POST',
-            headers: { 'Authorization': `Bearer ${process.env.GROQ_API_KEY}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ model: 'openai/gpt-oss-120b', messages: finalMessages, temperature: 0.3, max_tokens: isSimpleChat ? 300 : 2000, stream: true })
-          });
-
-          if (!res.ok || !res.body) throw new Error('Failed to stream');
-          const reader = res.body.getReader();
-          const decoder = new TextDecoder();
-          let buffer = '';
-
-          const processLine = (line: string) => {
-            if (!line.startsWith('data: ')) return;
-            const dataStr = line.slice(6);
-            if (dataStr === '[DONE]') return;
-            try {
-              const parsed = JSON.parse(dataStr);
-              const content = parsed.choices?.[0]?.delta?.content || '';
-              if (content) {
-                fullResponse += content;
-                controller.enqueue(encoder.encode(`data: ${JSON.stringify({ token: content })}\n\n`));
-              }
-            } catch (e) {}
-          };
-
-          while (true) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const parts = buffer.split('\n');
-            buffer = parts.pop() || '';
-            for (const line of parts) processLine(line);
-          }
-          if (buffer) processLine(buffer);
-
-          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: fullResponse, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } }).then(() => {}).catch(() => {});
+          supabaseAdmin.from('chat_messages').insert({ session_id: currentSessionId, role: 'assistant', content: finalResponseText, metadata: { isLive: usedLiveScan, intent: needsSearch ? 'LIVE_SEARCH' : 'GENERAL', fileName: fileName || null } }).then(() => {}).catch(() => {});
           
           controller.enqueue(encoder.encode(`data: ${JSON.stringify({ done: true, sessionId: currentSessionId, usedLiveScan })}\n\n`));
           controller.close();
